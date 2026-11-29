@@ -1,0 +1,227 @@
+{
+ "version": 1,
+ "name": "Phone session packages",
+ "project": "",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 250,
+  "title": "Accept the Field app's session packages: a .field song directory, app.yaml, .history/, .snapshots/, markers.yaml, and artwork.jpg",
+  "head": "7c7c4c3652accc9cf05d322b811aa7db0225a5c7",
+  "headRef": "session-packages",
+  "base": "2f5aa980f07a4be8f0f428792fe6092ee272ba0f",
+  "baseRef": "main"
+ },
+ "overview": {
+  "summary": [
+   "Field stores songs as directories and addresses their tracks with labels such as <code>//songs/creek/track:main</code>. A song copied from the phone can arrive as <code>songs/creek.field/</code>, whose extension lets iOS treat the directory as one item. This change reads it as the song <code>creek</code> without putting the extension into its labels.",
+   "The loaded model now keeps the physical directory and the label package separately. Files stay under <code>songs/creek.field/</code>, while rendered outputs and selectors use <code>songs/creek</code>. Commands that create tracks, import audio, generate variants, or land recordings follow the physical directory.",
+   "Optional marker files and JPEG artwork gain validation. The CLI ignores app state and undo history, and new projects ignore the app’s whole-song snapshots. Per-marker files and marker display remain outside this change."
+  ],
+  "cards": [
+   {
+    "id": "identity",
+    "title": "Two paths for one song",
+    "html": "<ul class=\"tight\"><li><b>Directory:</b> <code>songs/creek.field</code> locates the song’s authored files and audio.</li><li><b>Label package:</b> <code>songs/creek</code> locates graph nodes and rendered outputs.</li><li><b>Song name:</b> <code>creek</code> is the slug used by commands and <code>song.yaml</code>.</li></ul>"
+   },
+   {
+    "id": "verification",
+    "title": "Review result",
+    "html": "<p>The current head is clean. Both earlier P2 findings are fixed: duplicate song names are refused before a command selects a recipe or destination, and recording recognizes its own bed through either path.</p><p>The TypeScript build, typecheck, project-plan check, native daemon build, and all 199 focused tests passed. Isolated probes confirmed both fixes, the package-rate fallback, and qualified insert refusal.</p><p>The full suite, hardware recording, Linux, and Windows were not run.</p>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "marker-contract",
+   "title": "Markers have a checked file format",
+   "kicker": "Optional positions use samples at the song’s rate.",
+   "intro": [
+    "A marker is a position with an optional name. Its sample position stays tied to the audio when the tempo changes. The new schema accepts nonnegative whole-sample positions and supplies the key order used by formatting."
+   ],
+   "files": [
+    {
+     "path": "src/schema/markers.ts",
+     "note": "Defines the optional markers file and its canonical key order.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The new package tests accept named and unnamed markers and reject a fractional sample position."
+      }
+     ]
+    },
+    {
+     "path": "src/schema/index.ts",
+     "note": "Exports the marker schema through the existing schema surface."
+    }
+   ]
+  },
+  {
+   "id": "loaded-song",
+   "title": "Keep disk location separate from identity",
+   "kicker": "A package extension changes the directory, while labels retain the slug.",
+   "intro": [
+    "The project loader removes one <code>.field</code> suffix from a song directory’s name and records both its physical directory and its label package. It reports two directories that resolve to one slug, loads optional markers, and checks artwork’s JPEG signature.",
+    "Commands that write without first requiring a clean project use the same duplicate-name refusal. The disk resolver checks the two possible directories; loaded-model resolvers require exactly one matching name or package. Markers join the generic file list, so formatting reads the same schema and key order as validation."
+   ],
+   "files": [
+    {
+     "path": "src/model/project.ts",
+     "note": "Loads package names, marker files, artwork, and duplicate-name diagnostics.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All 13 package tests and all 104 project-model tests passed."
+      },
+      {
+       "kind": "verify",
+       "line": 160,
+       "text": "Duplicate directories now make the resolver throw. The regression checks track creation, import, generation, variant/take choice, and recording lookup, then verifies neither directory gained outputs. The original generation probe also refuses without writes."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "graph-paths",
+   "title": "Use slug labels throughout the graph",
+   "kicker": "The graph retains physical paths only for authored input files.",
+   "intro": [
+    "Graph nodes now derive their labels from the song’s label package. Their input files still resolve from the physical directory, preserving access to imported audio, recorded takes, and authored parts.",
+    "The live compiler uses those same labels to find track nodes, preserve live-note extent, report dirty tracks, and retrieve frozen stems from the build cache."
+   ],
+   "files": [
+    {
+     "path": "src/graph/graph.ts",
+     "note": "Builds labels from the package and keeps input files scoped to the directory."
+    },
+    {
+     "path": "src/graph/build.ts",
+     "note": "Finds track-level explanations by their label package."
+    },
+    {
+     "path": "src/graph/live.ts",
+     "note": "Uses package labels for live graph lookups and cached stems.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Both focused live-graph tests passed with the rebuilt exact-head daemon."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "song-writers",
+   "title": "Write back into the existing directory",
+   "kicker": "Song commands preserve the session package on disk.",
+   "intro": [
+    "Track creation, import, and generation resolve the directory that already holds a song. The resolvers refuse duplicate slug directories before choosing a target. Generation reports the actual recipe and WAV paths, so command output includes <code>.field</code> when that is where the files live.",
+    "Recording finds its target track through the slug label and writes takes through the loaded physical directory. Its musical-position metadata recognizes both authored-file paths and rendered output paths. Qualified insert editing uses the same duplicate-name refusal."
+   ],
+   "files": [
+    {
+     "path": "src/commands/create.ts",
+     "note": "Refuses an existing package’s name and creates tracks inside that package."
+    },
+    {
+     "path": "src/commands/import.ts",
+     "note": "Writes imported audio and its ledger into the package."
+    },
+    {
+     "path": "src/commands/generate.ts",
+     "note": "Writes and chooses variants in the package, returning actual file paths.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All 36 generation tests passed. The isolated duplicate-slug probe now refuses before writing either song’s output."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/land.ts",
+     "note": "Finds a recording’s target track by the slug label.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 239,
+       "text": "The earlier metadata loss is fixed. The new regression lands over both a rendered bed and authored audio under the package directory and expects [2, 2]; the original isolated rendered-bed probe also passes."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/insert.ts",
+     "note": "Refuses ambiguous song names before qualified track editing chooses a file."
+    }
+   ]
+  },
+  {
+   "id": "graph-readers",
+   "title": "Carry slug labels to playback and cache readers",
+   "kicker": "Remote cache walks, transport context, and timeline peaks share the same identity.",
+   "intro": [
+    "Remote cache warming and artifact offers start from each song’s slug-labelled output track. Transport accepts either the label package or the physical directory when it looks up musical time or falls back to a song’s sample rate. The timeline reads rendered stems under the slug output path while authored assets remain under the package directory."
+   ],
+   "files": [
+    {
+     "path": "src/commands/clone.ts",
+     "note": "Starts cache warming from the slug-labelled output track."
+    },
+    {
+     "path": "src/commands/push.ts",
+     "note": "Starts artifact offers from the same output label."
+    },
+    {
+     "path": "src/commands/transport.ts",
+     "note": "Shares package-or-directory lookup with recording and the sample-rate fallback.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "An isolated package with a 44100 Hz song rate falls back to 44100 Hz for a missing rendered artifact, rather than the project’s 48000 Hz."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/ui-timeline.ts",
+     "note": "Looks up rendered stem peaks under the slug output path.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The transport and timeline tests passed. An isolated package’s timeline also read nonzero peaks from its rendered child stem."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "defaults-and-docs",
+   "title": "Document the accepted package and test its boundaries",
+   "kicker": "New projects ignore app snapshots and retain the CLI’s existing history model.",
+   "intro": [
+    "The new project default ignores <code>.snapshots/</code>, where the app captures whole songs. Documentation distinguishes that directory from <code>.history/</code>, which a project may commit, and <code>app.yaml</code>, which the CLI ignores. It also states that song-writing commands refuse while both directory forms exist.",
+    "The tests cover slug labels, duplicate-directory refusals without writes, ignored app state, marker validation, artwork signature failures, and recording metadata for both paths into a packaged song."
+   ],
+   "files": [
+    {
+     "path": "src/commands/init.ts",
+     "note": "Adds app snapshots to newly created projects’ ignore rules."
+    },
+    {
+     "path": "src/model/session-package.test.ts",
+     "note": "Exercises package identity, writes, app-state exclusions, markers, and artwork."
+    },
+    {
+     "path": "docs/project-model.md",
+     "note": "Documents package names and the optional app files."
+    },
+    {
+     "path": "docs/cli.md",
+     "note": "Lists the snapshot ignore rule created by init."
+    },
+    {
+     "path": "src/commands/land.test.ts",
+     "note": "Checks that a package recording retains musical position over rendered and authored audio beds."
+    }
+   ]
+  }
+ ]
+}
