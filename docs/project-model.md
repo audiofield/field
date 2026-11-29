@@ -36,12 +36,15 @@ project/
 │       │                 # imported, generated — a directory per item
 │       │                 # (audio/<name>/), takes and their pins
 │       │                 # beside the bytes (project-layout.md §4.11)
-│       └── assets.yaml   # the song's ledger
+│       ├── assets.yaml   # the song's ledger
+│       ├── markers.yaml  # named positions, in samples (optional)
+│       └── artwork.jpg   # the song's image (optional)
+├── .snapshots/           # the Field app's song captures, gitignored
 └── .field/               # unversioned: cache, recording transactions, sockets
 ```
 
 Designed but not yet built, arriving with the features that write them:
-`field.lock` (the locked plugin and model environment), `markers.yaml`,
+`field.lock` (the locked plugin and model environment),
 `automation/`, `monitoring/`, and `hardware/apollo.yaml`. Recorded takes
 are deliberately not on that list — they add no directory (see "Takes"
 below) — and neither is hosted plugins' state, whose blobs live under
@@ -89,6 +92,47 @@ track's `notes:` entries place (see "Parts" below).
 Where a file lives declares who may see it (project-layout.md §1.5): an
 entry references its own song's names plus `//shared/asset:` pins, and
 nothing else.
+
+### Sessions from the Field app
+
+The Field app on iPhone and iPad saves each song as a session package,
+a song directory named `songs/<slug>.field/`. iOS shows and sends a
+directory with that extension as one item, so you can AirDrop a session
+to a Mac and copy it into a project's `songs/` as it is. Field reads
+`songs/creek.field/` as the song `creek`: its `song.yaml` says
+`name: creek`, and its labels and selectors spell the slug alone, as in
+`field play creek/track:main`. A project can't hold `songs/creek/` and
+`songs/creek.field/` at once, because both would be the song `creek`.
+Commands that write into a song, such as `field track create` and
+`field import`, write into whichever of the two directories holds it.
+
+A session can carry files that Field doesn't read:
+
+- **`app.yaml`** holds the app's own state, such as its undo position.
+  `field check` ignores it.
+- **`.history/`** holds the app's undo history. `field check` skips it,
+  and a project can commit it or leave it out of Git.
+- **`.snapshots/`**, at the project's top level, holds the app's captures
+  of whole songs. `field init` adds it to `.gitignore`, because Git is
+  the history on a Mac.
+
+The app also writes two files that Field reads and checks:
+
+- **`markers.yaml`** lists the song's markers, each at a position in
+  samples at the song's rate, so a tempo change never moves one against
+  the audio:
+
+  ```yaml
+  # songs/creek/markers.yaml
+  markers:
+    - at: 0
+    - at: 1152000
+      name: Chorus
+  ```
+
+- **`artwork.jpg`** is the song's image, which iOS shows on the Lock
+  Screen and in CarPlay. No key names it. `field check` reports a file of
+  that name that isn't a JPEG and leaves its size and shape to the app.
 
 ## Tracks
 

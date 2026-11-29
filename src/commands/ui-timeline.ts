@@ -196,7 +196,7 @@ export function projectTimeline(
     // the slice the window reads rather than the whole source.
     const sourcePath =
       placedName !== undefined
-        ? join(root, '.field', 'out', song.dir, 'track', `${placedName}.wav`)
+        ? join(root, '.field', 'out', song.pkg, 'track', `${placedName}.wav`)
         : entry.audio !== undefined
           ? assetFile(entry.audio)
           : undefined;

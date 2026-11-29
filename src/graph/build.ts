@@ -559,7 +559,7 @@ export async function explain(
   // placement path would be confidently wrong for a node whose whole
   // point is being a different signal (minjudd on #126).
   const levels =
-    node.spec.type === 'stem' && song && node.label.pkg === `${node.songDir}/track`
+    node.spec.type === 'stem' && song && node.label.pkg === `${song.pkg}/track`
       ? {
           track: node.label.name,
           reaches: reaches(song, node.label.name),

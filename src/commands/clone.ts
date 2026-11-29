@@ -204,7 +204,7 @@ export async function warmCache(
     const before = { fetched: reads.fetched, bytes: reads.fetchedBytes };
     const report: WarmReport = { song: song.name, fetched: 0, bytes: 0 };
     try {
-      const main = resolveLabel(graph, parseLabel(`//${song.dir}/track:${SONG_OUTPUT_NAME}`));
+      const main = resolveLabel(graph, parseLabel(`//${song.pkg}/track:${SONG_OUTPUT_NAME}`));
       await explain(project, graph, main, new Map(), reads);
     } catch (err) {
       // A song whose requests have no takes cannot key its nodes, so the

@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { parseDocument } from 'yaml';
 import type { z } from 'zod';
@@ -8,6 +8,7 @@ import { generatorFor } from '../generators/index.js';
 import { entryRef, expandLoop, generatorName, mintsGenerator, partRenders, placedWindow } from '../generators/stem.js';
 import { validateInstrument } from '../generators/voice-render.js';
 import { isSlug } from '../ids.js';
+import { MARKERS_FILENAME, markersFileOrder, markersFileSchema, type MarkersFile } from '../schema/markers.js';
 import { notesFileOrder, notesFileSchema, type NotesFile } from '../schema/notes.js';
 import { notesLength, placementAnchor, resolveNotes, takeAnchor } from '../time/notes.js';
 import { MeterMap, TempoMap } from '../time/tempo.js';
@@ -85,6 +86,9 @@ export interface LoadedFile<T> {
 export interface LoadedSong {
   name: string;
   dir: string; // project-relative
+  // The label package, songs/<name>: a session package's directory
+  // carries `.field`, which no label spells (songPackageName).
+  pkg: string;
   song?: LoadedFile<Song> | undefined;
   // song.yaml's `time:`, surfaced beside the file it rides in.
   time?: SongTime | undefined;
@@ -100,6 +104,8 @@ export interface LoadedSong {
   // node name: audio/<name>/takes.yaml. Absent means nothing has been
   // recorded yet, which builds as silence (§4).
   recordTakes: Map<string, LoadedFile<RecordTakes>>;
+  // markers.yaml, when the song has one.
+  markers?: LoadedFile<MarkersFile> | undefined;
   // The song's parts (sequencer.md §3.2): songs/<song>/notes/<name>.yaml,
   // keyed by name, whether or not an entry places them.
   parts: Map<string, LoadedFile<NotesFile>>;
@@ -133,6 +139,25 @@ export function findProjectRoot(from: string): string | undefined {
     dir = parent;
   }
 }
+
+// A session package (`songs/<slug>.field/`): the extension makes iOS show
+// and send the directory as one item, and Field reads it as the song
+// <slug>, so every label, selector, and `name:` spells the slug alone.
+export const SESSION_EXTENSION = '.field';
+
+export function songNameOfDir(dirName: string): string {
+  return dirName.endsWith(SESSION_EXTENSION) ? dirName.slice(0, -SESSION_EXTENSION.length) : dirName;
+}
+
+// The directory that holds the song <name>, a session package's where one
+// exists, for commands that write into a song they were given by name.
+export function songDirOf(root: string, name: string): string {
+  const session = join(root, 'songs', `${name}${SESSION_EXTENSION}`);
+  return existsSync(session) ? session : join(root, 'songs', name);
+}
+
+// The song's image: a JPEG at a fixed name, which no key names.
+export const ARTWORK_FILENAME = 'artwork.jpg';
 
 interface FileSpec<T> {
   schema: z.ZodType<T>;
@@ -349,9 +374,11 @@ function loadProjectFiles(root: string): LoadedProject {
     : [];
 
   for (const dir of songDirs) {
+    const name = songNameOfDir(basename(dir));
     const song: LoadedSong = {
-      name: basename(dir),
+      name,
       dir: projectPath(project.root, dir),
+      pkg: `songs/${name}`,
       tracks: [],
       genTakes: new Map(),
       recordTakes: new Map(),
@@ -430,6 +457,11 @@ function loadProjectFiles(root: string): LoadedProject {
       if (part) song.parts.set(basename(file, '.yaml'), part);
     }
 
+    const markersYaml = join(dir, MARKERS_FILENAME);
+    if (existsSync(markersYaml)) {
+      song.markers = loadFile(project, markersYaml, { schema: markersFileSchema, order: markersFileOrder });
+    }
+
     project.songs.push(song);
   }
 
@@ -446,6 +478,7 @@ export function allFiles(project: LoadedProject): LoadedFile<unknown>[] {
     ...project.songs.flatMap((s): (LoadedFile<unknown> | undefined)[] => [
       s.song,
       s.assets,
+      s.markers,
       ...s.genTakes.values(),
       ...s.recordTakes.values(),
       ...s.tracks,
@@ -492,9 +525,19 @@ function validate(project: LoadedProject): void {
     }
   }
 
+  const dirsByName = new Map<string, string[]>();
+  for (const song of project.songs) dirsByName.set(song.name, [...(dirsByName.get(song.name) ?? []), song.dir]);
+  for (const [name, dirs] of dirsByName) {
+    if (dirs.length > 1) push(dirs[1]!, `${dirs.join(' and ')} are both the song "${name}" — keep one`);
+  }
+
   for (const song of project.songs) {
     if (song.song && song.song.data.name !== song.name) {
-      push(song.song.path, `name "${song.song.data.name}" must match directory "${song.name}"`);
+      push(song.song.path, `name "${song.song.data.name}" must match directory "${basename(song.dir)}"`);
+    }
+    const artwork = join(root, song.dir, ARTWORK_FILENAME);
+    if (existsSync(artwork) && !isJpeg(artwork)) {
+      push(`${song.dir}/${ARTWORK_FILENAME}`, `is not a JPEG — the song's image must be one, or remove the file`);
     }
     if (song.song?.data.loop === true && song.song.data.length === undefined) {
       push(song.song.path, 'loop needs a declared length — the loop point is the length');
@@ -1609,4 +1652,18 @@ export async function verifyAssetHashes(project: LoadedProject): Promise<Diagnos
     }
   }
   return diagnostics;
+}
+
+// A JPEG starts with the SOI marker and a second marker byte. The check
+// reads only those, so a truncated or renamed file fails while the size,
+// shape, and metadata stay the writer's to enforce.
+function isJpeg(path: string): boolean {
+  if (!statSync(path).isFile()) return false;
+  const head = Buffer.alloc(3);
+  const fd = openSync(path, 'r');
+  try {
+    return readSync(fd, head, 0, 3, 0) === 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+  } finally {
+    closeSync(fd);
+  }
 }

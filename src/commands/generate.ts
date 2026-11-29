@@ -28,7 +28,7 @@ import { sha256File } from '../hash.js';
 import { isSlug } from '../ids.js';
 import { DEFAULT_SAMPLE_RATE } from '../constants.js';
 import { RESERVED_LABEL_NAME } from '../labels.js';
-import { loadProject, lookupAsset, type LoadedProject } from '../model/project.js';
+import { loadProject, lookupAsset, projectPath, songDirOf, type LoadedProject } from '../model/project.js';
 import { generatorName } from '../generators/stem.js';
 import { takenSongNames } from '../model/namespace.js';
 import {
@@ -375,7 +375,7 @@ export async function generateVariants(
   if (!project.songs.some((s) => s.name === options.song)) {
     throw new Error(`no such song "${options.song}"`);
   }
-  const songDir = join(root, 'songs', options.song);
+  const songDir = songDirOf(root, options.song);
   const outputDir = join(songDir, 'audio', name);
   // Where the request comes from: a generative entry minting this name
   // if one exists (§18 step 3), the flags otherwise — the create path,
@@ -551,7 +551,7 @@ export async function generateVariants(
       for (let i = 0; i < response.paths.length; i++) {
         const target = join(outputDir, `${i + 1}.wav`);
         renameSync(response.paths[i]!, target);
-        files.push(join('songs', request.song, 'audio', name, `${i + 1}.wav`));
+        files.push(projectPath(root, target));
         hashes.push(await sha256File(target));
       }
 
@@ -634,7 +634,7 @@ export async function generateVariants(
         recipePath:
           entryFill !== undefined
             ? entryFill.trackPath
-            : join('songs', request.song, 'tracks', `${name}.yaml`),
+            : projectPath(root, join(songDir, 'tracks', `${name}.yaml`)),
         files,
         seeds: response.seeds,
         model: response.model,
@@ -684,7 +684,7 @@ export async function chooseVariant(
   // Both names build paths; both must be slugs before any join.
   if (!isSlug(name)) throw new Error(`name "${name}" must be a lowercase-slug`);
   if (!isSlug(options.song)) throw new Error(`song "${options.song}" must be a lowercase-slug`);
-  const songDir = join(root, 'songs', options.song);
+  const songDir = songDirOf(root, options.song);
   if (!existsSync(join(songDir, 'song.yaml'))) {
     throw new Error(`song "${options.song}" does not exist`);
   }

@@ -81,10 +81,10 @@ interface StemLike {
 // the transport still has to play them out, so its content ends where they
 // would have. A render is its notes' length and the release tail, which
 // scsynth rounds up by less than a control block, and it never gets built.
-function notesRenderEnds(graph: Graph, songDir: string, tracks: string[]): Map<string, number> {
+function notesRenderEnds(graph: Graph, pkg: string, tracks: string[]): Map<string, number> {
   const ends = new Map<string, number>();
   for (const track of tracks) {
-    const node = graph.nodes.get(`//${songDir}/track:${track}`);
+    const node = graph.nodes.get(`//${pkg}/track:${track}`);
     if (node === undefined || node.kind !== 'rule') continue;
     const spec = node.spec as unknown as StemLike;
     for (const clip of spec.clips) {
@@ -181,7 +181,7 @@ export async function compileSession(
   // An input named `seq:<song>/<track>` (audiod/live-inputs.ts) says the
   // track's notes play live through it.
   const liveNotes = (options.inputs ?? []).filter(({ input }) => input.startsWith('seq:')).map(({ track }) => track);
-  const claimedEnds = liveNotes.length > 0 ? notesRenderEnds(buildGraph(project), song.dir, liveNotes) : new Map<string, number>();
+  const claimedEnds = liveNotes.length > 0 ? notesRenderEnds(buildGraph(project), song.pkg, liveNotes) : new Map<string, number>();
   leaveOutNotes(song, new Set(liveNotes));
   const graph: Graph = buildGraph(project);
 
@@ -189,7 +189,7 @@ export async function compileSession(
   const shapes = new Map<string, TrackShape>();
   const stemNodes = new Map<string, GraphNode>();
   for (const track of song.tracks) {
-    const key = `//${song.dir}/track:${track.data.name}`;
+    const key = `//${song.pkg}/track:${track.data.name}`;
     const node = graph.nodes.get(key);
     if (node === undefined || node.kind !== 'rule') throw new Error(`no stem node for ${key}`);
     stemNodes.set(track.data.name, node);
@@ -347,7 +347,7 @@ export async function compileSession(
   const dirty = [
     ...[...liveReach]
       .filter((n) => candidates.has(n) && !frozen.has(n))
-      .map((n) => `//${song.dir}/track:${n}`),
+      .map((n) => `//${song.pkg}/track:${n}`),
     ...new Set(
       [...liveReach].flatMap((n) =>
         shapes.get(n)!.deps.filter((d) => liveConvert.has(d)),
@@ -366,7 +366,7 @@ export async function compileSession(
   const toBuild = [
     ...new Set([
       ...[...liveReach].flatMap((n) => shapes.get(n)!.deps.filter((d) => !isLive(d))),
-      ...[...frozenUsed].map((n) => `//${song.dir}/track:${n}`),
+      ...[...frozenUsed].map((n) => `//${song.pkg}/track:${n}`),
     ]),
   ];
   const fileByLabel = new Map<string, { path: string; sha256: string }>();
@@ -410,7 +410,7 @@ export async function compileSession(
       // (a stem is final, timeline-aligned from sample 0). The engine
       // needs nothing special — this is ordinary session vocabulary,
       // which is what makes the freeze swap a plain session swap.
-      const built = fileByLabel.get(`//${song.dir}/track:${name}`);
+      const built = fileByLabel.get(`//${song.pkg}/track:${name}`);
       if (built === undefined) throw new Error(`unbuilt frozen stem for "${name}"`);
       const frames = wavFrameCount(join(root, built.path));
       preLength.set(name, frames);

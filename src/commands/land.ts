@@ -43,7 +43,7 @@ export interface RecordNode {
 export function recordNodeFor(project: LoadedProject, trackLabel: string): RecordNode {
   const label = parseLabel(trackLabel);
   const songDir = label.pkg.replace(/\/track$/, '');
-  const song = project.songs.find((s) => s.dir === songDir);
+  const song = project.songs.find((s) => s.pkg === songDir);
   const track = song?.tracks.find((t) => t.data.name === label.name);
   if (song === undefined || track === undefined) {
     throw new Error(`no such track ${trackLabel}`);

@@ -26,7 +26,9 @@ export function musicalContext(
   // response or the artifact's own header (playedRate).
   sampleRate: number,
 ): MusicalContext | undefined {
-  const song = project.songs.find((s) => s.dir === songDir);
+  // A label's package or a path's directory: they differ for a session
+  // package, whose directory carries `.field`.
+  const song = project.songs.find((s) => s.pkg === songDir || s.dir === songDir);
   if (!song?.time) return undefined;
   return {
     tempo: new TempoMap(song.time.tempo, sampleRate),

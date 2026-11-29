@@ -168,7 +168,7 @@ export function buildGraph(project: LoadedProject): Graph {
   }
 
   for (const song of project.songs) {
-    const pkgBase = song.dir;
+    const pkgBase = song.pkg;
     // The song's rate (multi-rate.md decision 3, amended 2026-08-10):
     // what its output renders at and what every track without a `rate:`
     // inherits.

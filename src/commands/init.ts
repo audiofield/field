@@ -31,7 +31,9 @@ const GITATTRIBUTES = [
   '',
 ].join('\n');
 
-const IGNORE_ENTRIES = ['.field/', '.DS_Store'];
+// .snapshots/ holds the Field app's captures of whole songs. On a Mac,
+// the project's own history is its version control, so they stay out.
+const IGNORE_ENTRIES = ['.field/', '.DS_Store', '.snapshots/'];
 
 export interface InitOptions {
   dir: string;
