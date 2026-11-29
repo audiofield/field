@@ -1,0 +1,210 @@
+diff --git a/docs/audio-engine.md b/docs/audio-engine.md
+index ea94f65d..35ac568e 100644
+--- a/docs/audio-engine.md
++++ b/docs/audio-engine.md
+@@ -8,8 +8,8 @@ hosted plugins, the input side of recording — arm, record, stop, a
+ crash-safe transaction and its recovery — described in
+ [architecture.md](architecture.md) and under
+ [Capture as built](#capture-as-built) below, and MIDI outputs that send
+-scheduled MIDI and MIDI clock on time ([MIDI outputs](#midi-outputs)). Takes land in the project
+-and build in place
++scheduled MIDI and MIDI clock on time ([MIDI outputs](#midi-outputs)).
++Takes land in the project and build in place
+ ([projects/recording/readme.md](projects/recording/readme.md));
+ monitoring through the engine is `field record --monitoring host`
+ ([Monitoring](#monitoring-host-vs-apollo-direct)), and comping is later
+@@ -467,7 +467,12 @@ open under that name:
+ | `clock` | Optional. `{pulses}`, the samples of MIDI clock pulses, described below. |
+ 
+ A replaced schedule keeps the output's port, so whatever listens to a
+-source stays connected. The daemon refuses a replacement that names
++source stays connected. A replacement with new events sends them from
++the transport's position, as an output opened there would, so one
++inside the lead the last block already took leaves at the next block's
++start. A loop wrap in that stretch still ends the notes they start,
++while the clock moves the gear at the wrap only once. The daemon
++refuses a replacement that names
+ another port, a second output on a source or destination already in
+ use, and a 65th output. `midi_out_close` with the `name` closes an
+ output, and an output closes on its own when the connection that opened
+diff --git a/docs/projects/sequencer/readme.md b/docs/projects/sequencer/readme.md
+index 9eb9e9ff..1a7dfa8a 100644
+--- a/docs/projects/sequencer/readme.md
++++ b/docs/projects/sequencer/readme.md
+@@ -904,14 +904,15 @@ points, each measured on macOS 27 with JUCE 8.0.4:
+   renders in steps of its own and a resampled file reads through a
+   buffer, so for them a position within a block and 1024 samples of the
+   expected one still continues. A locate is a jump however near it lands,
+-  because the player counts locates and each block carries the count. A block in which the pull missed the live lock is
+-  skipped, because the bed did not move in it. A window holds a wrap at
+-  its end and not one at its start, so a wrap exactly where one block's
+-  window meets the next, as in a loop a whole number of blocks long with
+-  no lead, ends the notes and moves the clock once. A wrapped position
+-  does not say how many whole laps a block crossed, so the comparison
+-  counts as many as come nearest its advance, and a loop one block long
+-  or shorter continues.
++  because the player counts locates and each block carries the count. A
++  block in which the pull missed the live lock is skipped, because the
++  bed did not move in it. A window holds a wrap at its end and not one
++  at its start, so a wrap exactly where one block's window meets the
++  next, as in a loop a whole number of blocks long with no lead, ends
++  the notes and moves the clock once. A wrapped position does not say
++  how many whole laps a block crossed, so the comparison counts as many
++  as come nearest its advance, and a loop one block long or shorter
++  continues.
+ - **A position past the last window's end sends the stretch between
+   them.** Converted delivery steps the bed by 512 samples, so a block's
+   position can land past where the last window ended, and at lead 0 a
+diff --git a/native/audiod/src/midi_out.cpp b/native/audiod/src/midi_out.cpp
+index 97ffc965..b037bafe 100644
+--- a/native/audiod/src/midi_out.cpp
++++ b/native/audiod/src/midi_out.cpp
+@@ -146,6 +146,9 @@ struct MidiOutputs::Output
+     // A new schedule's pulses count the song differently from the ones the
+     // gear followed, so the next block moves the gear as a locate does.
+     bool pulsesMoved = false;
++    // A new schedule's events were never read from the window the last
++    // block took, so the next block reads them from its position.
++    bool eventsMoved = false;
+     // Pulses before this sample wait for the next transport message.
+     juce::int64 pulseFloor = 0;
+ 
+@@ -440,6 +443,7 @@ void MidiOutputs::play (Output& output, const MidiBlock& block) noexcept
+             if (output.rolling)
+             {
+                 output.pulsesMoved = output.pulsesMoved || newPulses;
++                output.eventsMoved = output.eventsMoved || newEvents;
+                 // A new binding of the lead input keeps the notes; new notes
+                 // end the old ones'. Moving the gear ends them on its own.
+                 if (newEvents && ! output.pulsesMoved)
+@@ -463,6 +467,7 @@ void MidiOutputs::play (Output& output, const MidiBlock& block) noexcept
+         }
+         output.rolling = false;
+         output.pulsesMoved = false;
++        output.eventsMoved = false;
+         return;
+     }
+ 
+@@ -470,6 +475,7 @@ void MidiOutputs::play (Output& output, const MidiBlock& block) noexcept
+     if (schedule.leadInput != nullptr)
+         lead += (juce::int64) std::llround ((double) schedule.leadInput->readerMargin() * block.bedPerFrame);
+     juce::int64 from = 0;
++    juce::int64 eventsFrom = 0;
+     if (! output.rolling)
+     {
+         if (schedule.clock)
+@@ -480,6 +486,7 @@ void MidiOutputs::play (Output& output, const MidiBlock& block) noexcept
+     {
+         // Negative when the position landed past the last window's end.
+         from = output.takenAhead - moved;
++        eventsFrom = output.eventsMoved ? std::min<juce::int64> (0, from) : from;
+     }
+     else
+     {
+@@ -488,15 +495,16 @@ void MidiOutputs::play (Output& output, const MidiBlock& block) noexcept
+             resumeClock (output, block.position, block.startMs, true);
+     }
+     const juce::int64 to = lead + block.advance;
+-    take (output, block, from, to, lead);
++    take (output, block, from, eventsFrom, to, lead);
+     output.takenAhead = std::max (from, to);
+     output.lastPosition = block.position;
+     output.lastAdvance = block.advance;
+     output.rolling = true;
+     output.pulsesMoved = false;
++    output.eventsMoved = false;
+ }
+ 
+-void MidiOutputs::take (Output& output, const MidiBlock& block, juce::int64 from, juce::int64 to, juce::int64 lead) noexcept
++void MidiOutputs::take (Output& output, const MidiBlock& block, juce::int64 from, juce::int64 eventsFrom, juce::int64 to, juce::int64 lead) noexcept
+ {
+     const auto& schedule = *output.current;
+     const auto& events = *schedule.events;
+@@ -520,9 +528,12 @@ void MidiOutputs::take (Output& output, const MidiBlock& block, juce::int64 from
+     for (int lap = 0; lap < maxLaps; ++lap)
+     {
+         const juce::int64 end = wraps && segment < block.wrapTo ? block.wrapTo : unbounded;
++        // Events and pulses start where each one's last window ended,
++        // which differ only on the block after new events replace old.
+         const juce::int64 lo = segment + std::max<juce::int64> (0, from - offset);
++        const juce::int64 eventsLo = segment + std::max<juce::int64> (0, eventsFrom - offset);
+         const juce::int64 hi = end == unbounded || to - offset < end - segment ? segment + (to - offset) : end;
+-        auto event = std::lower_bound (events.begin(), events.end(), lo,
++        auto event = std::lower_bound (events.begin(), events.end(), eventsLo,
+                                        [] (const Event& e, juce::int64 s) { return e.sample < s; });
+         auto pulse = std::lower_bound (pulses.begin(), pulses.end(), std::max (lo, output.pulseFloor));
+         for (;;)
+@@ -549,11 +560,13 @@ void MidiOutputs::take (Output& output, const MidiBlock& block, juce::int64 from
+             return;
+         // A window holds a wrap at its end and not one at its start, so a
+         // wrap where one block's window meets the next is pushed once.
+-        if (offset > from)
++        // Events can start behind the clock's window, and the notes they
++        // start still end at a wrap the clock already crossed.
++        if (offset > eventsFrom)
+         {
+             const double ms = msAt (offset);
+             push (output, Entry::wrap (ms));
+-            if (schedule.clock)
++            if (schedule.clock && offset > from)
+             {
+                 push (output, Entry::message (ms, { clockStop }));
+                 positionClock (output, (size_t) (std::lower_bound (pulses.begin(), pulses.end(), block.wrapFrom) - pulses.begin()), ms);
+@@ -1216,6 +1229,44 @@ std::string checkHeld()
+         if (auto error = h.open (R"({"name":"held","destination":"Held","rate":48000,"lead":0,"events":[]})"); error.isEmpty())
+             return "held: a replacement naming another port was accepted";
+     }
++    {
++        // With a lead, the block at 0 takes up to sample 704. A replacement
++        // before the next block sends its note at 600, as an output opened
++        // there would, and the unchanged clock's pulses each leave once.
++        Harness h;
++        const juce::String clock = R"("clock":{"pulses":[0,300,600,900]})";
++        h.open (R"({"name":"held","source":"Held","rate":48000,"lead":192,"events":[],)" + clock + "}");
++        h.block (0, 0.0);
++        h.serve (0.0);
++        h.open (R"({"name":"held","source":"Held","rate":48000,"lead":192,"events":[{"sample":600,"midi":[159,62,100]}],)" + clock + "}");
++        h.block (testBlock, msOf (testBlock));
++        h.serve (1.0e9);
++        if (h.sent() != Bytes { { clockStart }, { clockPulse }, { clockPulse }, { clockPulse }, { 0x9f, 62, 100 }, { clockPulse } })
++            return "held: a replacement's note inside the last block's window did not leave, or a pulse left twice";
++        if (! closeTo (h.log[4].ms, msOf (testBlock)))
++            return "held: a replacement's note inside the last block's window did not leave at the block's start";
++    }
++    {
++        // With lead 512 in a loop to 1200, the block at 512 takes the wrap.
++        // A replacement's note at 1100 is read by the block at 1024, and
++        // the wrap still ends it, as it would for an output opened there.
++        // The unchanged clock moves the gear at that wrap once.
++        Harness h;
++        const juce::String clock = R"("clock":{"pulses":[0,300,600,900]})";
++        h.open (R"({"name":"held","source":"Held","rate":48000,"lead":512,"events":[],)" + clock + "}");
++        h.block (0, 0.0, true, 0, 1200);
++        h.block (testBlock, msOf (testBlock), true, 0, 1200);
++        h.serve (msOf (testBlock));
++        h.open (R"({"name":"held","source":"Held","rate":48000,"lead":512,"events":[{"sample":1100,"midi":[159,62,100]}],)" + clock + "}");
++        h.block (2 * testBlock, msOf (2 * testBlock), true, 0, 1200);
++        h.serve (1.0e9);
++        if (h.sent() != Bytes { { clockStart }, { clockPulse }, { clockPulse }, { clockPulse }, { clockPulse },
++                                { clockStop }, { songPosition, 0, 0 }, { clockContinue }, { clockPulse }, { clockPulse },
++                                { 0x9f, 62, 100 }, { 0x8f, 62, 0 }, { clockPulse } })
++            return "held: a wrap the last block's window took did not end a replacement's note before it, or moved the clock twice";
++        if (! closeTo (h.log[11].ms, msOf (2 * testBlock)))
++            return "held: a replacement's note before a wrap the last block's window took did not end at the block's start";
++    }
+     {
+         Harness h;
+         h.open (heldNote);
+diff --git a/native/audiod/src/midi_out.h b/native/audiod/src/midi_out.h
+index 7d284127..bfafba18 100644
+--- a/native/audiod/src/midi_out.h
++++ b/native/audiod/src/midi_out.h
+@@ -145,7 +145,7 @@ class MidiOutputs
+     // position, continuing at the wrap's start past its end. A negative
+     // `from` reaches back behind the position, and what lies there leaves
+     // at the block's start.
+-    void take (Output& output, const MidiBlock& block, juce::int64 from, juce::int64 to, juce::int64 lead) noexcept;
++    void take (Output& output, const MidiBlock& block, juce::int64 from, juce::int64 eventsFrom, juce::int64 to, juce::int64 lead) noexcept;
+     void push (Output& output, const Entry& entry) noexcept;
+     // The clock's transport messages when the output starts rolling at
+     // `position`, or jumps there while rolling.
