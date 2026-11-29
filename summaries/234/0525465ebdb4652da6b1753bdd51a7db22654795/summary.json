@@ -106,12 +106,12 @@
       },
       {
        "kind": "context",
-       "line": 898,
+       "line": 914,
        "text": "The earlier review reports: A real refusal printed this text, and asking again under a new name printed it again. After <code>field transport quit</code>, the next daemon published a source. A refusal comes from the operating system: a small C program with no Field code saw <code>MIDIClientCreate</code> return <code>-304</code> in 8 of 200 fresh processes with no other MIDI client alive, and 40 more calls in one process did not clear it."
       },
       {
        "kind": "context",
-       "line": 923,
+       "line": 940,
        "text": "The earlier review reports: A refused daemon adds the refusal note here, at once and 60 seconds later. A healthy daemon on a machine with no ports does not, because <code>midiClientRefusalNote</code> now finds out by asking for another client. Both ran on the real daemon, and the healthy daemon went on to publish a source."
       },
       {
