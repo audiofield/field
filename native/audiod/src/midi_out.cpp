@@ -146,6 +146,9 @@ struct MidiOutputs::Output
     // A new schedule's pulses count the song differently from the ones the
     // gear followed, so the next block moves the gear as a locate does.
     bool pulsesMoved = false;
+    // A new schedule's events were never read from the window the last
+    // block took, so the next block reads them from its position.
+    bool eventsMoved = false;
     // Pulses before this sample wait for the next transport message.
     juce::int64 pulseFloor = 0;
 
@@ -440,6 +443,7 @@ void MidiOutputs::play (Output& output, const MidiBlock& block) noexcept
             if (output.rolling)
             {
                 output.pulsesMoved = output.pulsesMoved || newPulses;
+                output.eventsMoved = output.eventsMoved || newEvents;
                 // A new binding of the lead input keeps the notes; new notes
                 // end the old ones'. Moving the gear ends them on its own.
                 if (newEvents && ! output.pulsesMoved)
@@ -463,6 +467,7 @@ void MidiOutputs::play (Output& output, const MidiBlock& block) noexcept
         }
         output.rolling = false;
         output.pulsesMoved = false;
+        output.eventsMoved = false;
         return;
     }
 
@@ -470,6 +475,7 @@ void MidiOutputs::play (Output& output, const MidiBlock& block) noexcept
     if (schedule.leadInput != nullptr)
         lead += (juce::int64) std::llround ((double) schedule.leadInput->readerMargin() * block.bedPerFrame);
     juce::int64 from = 0;
+    juce::int64 eventsFrom = 0;
     if (! output.rolling)
     {
         if (schedule.clock)
@@ -480,6 +486,7 @@ void MidiOutputs::play (Output& output, const MidiBlock& block) noexcept
     {
         // Negative when the position landed past the last window's end.
         from = output.takenAhead - moved;
+        eventsFrom = output.eventsMoved ? std::min<juce::int64> (0, from) : from;
     }
     else
     {
@@ -488,15 +495,16 @@ void MidiOutputs::play (Output& output, const MidiBlock& block) noexcept
             resumeClock (output, block.position, block.startMs, true);
     }
     const juce::int64 to = lead + block.advance;
-    take (output, block, from, to, lead);
+    take (output, block, from, eventsFrom, to, lead);
     output.takenAhead = std::max (from, to);
     output.lastPosition = block.position;
     output.lastAdvance = block.advance;
     output.rolling = true;
     output.pulsesMoved = false;
+    output.eventsMoved = false;
 }
 
-void MidiOutputs::take (Output& output, const MidiBlock& block, juce::int64 from, juce::int64 to, juce::int64 lead) noexcept
+void MidiOutputs::take (Output& output, const MidiBlock& block, juce::int64 from, juce::int64 eventsFrom, juce::int64 to, juce::int64 lead) noexcept
 {
     const auto& schedule = *output.current;
     const auto& events = *schedule.events;
@@ -520,9 +528,12 @@ void MidiOutputs::take (Output& output, const MidiBlock& block, juce::int64 from
     for (int lap = 0; lap < maxLaps; ++lap)
     {
         const juce::int64 end = wraps && segment < block.wrapTo ? block.wrapTo : unbounded;
+        // Events and pulses start where each one's last window ended,
+        // which differ only on the block after new events replace old.
         const juce::int64 lo = segment + std::max<juce::int64> (0, from - offset);
+        const juce::int64 eventsLo = segment + std::max<juce::int64> (0, eventsFrom - offset);
         const juce::int64 hi = end == unbounded || to - offset < end - segment ? segment + (to - offset) : end;
-        auto event = std::lower_bound (events.begin(), events.end(), lo,
+        auto event = std::lower_bound (events.begin(), events.end(), eventsLo,
                                        [] (const Event& e, juce::int64 s) { return e.sample < s; });
         auto pulse = std::lower_bound (pulses.begin(), pulses.end(), std::max (lo, output.pulseFloor));
         for (;;)
@@ -1215,6 +1226,23 @@ std::string checkHeld()
             return "held: a replaced schedule did not end the old one's note before the new one's";
         if (auto error = h.open (R"({"name":"held","destination":"Held","rate":48000,"lead":0,"events":[]})"); error.isEmpty())
             return "held: a replacement naming another port was accepted";
+    }
+    {
+        // With a lead, the block at 0 takes up to sample 704. A replacement
+        // before the next block sends its note at 600, as an output opened
+        // there would, and the unchanged clock's pulses each leave once.
+        Harness h;
+        const juce::String clock = R"("clock":{"pulses":[0,300,600,900]})";
+        h.open (R"({"name":"held","source":"Held","rate":48000,"lead":192,"events":[],)" + clock + "}");
+        h.block (0, 0.0);
+        h.serve (0.0);
+        h.open (R"({"name":"held","source":"Held","rate":48000,"lead":192,"events":[{"sample":600,"midi":[159,62,100]}],)" + clock + "}");
+        h.block (testBlock, msOf (testBlock));
+        h.serve (1.0e9);
+        if (h.sent() != Bytes { { clockStart }, { clockPulse }, { clockPulse }, { clockPulse }, { 0x9f, 62, 100 }, { clockPulse } })
+            return "held: a replacement's note inside the last block's window did not leave, or a pulse left twice";
+        if (! closeTo (h.log[4].ms, msOf (testBlock)))
+            return "held: a replacement's note inside the last block's window did not leave at the block's start";
     }
     {
         Harness h;

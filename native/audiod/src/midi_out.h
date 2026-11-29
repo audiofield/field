@@ -145,7 +145,7 @@ private:
     // position, continuing at the wrap's start past its end. A negative
     // `from` reaches back behind the position, and what lies there leaves
     // at the block's start.
-    void take (Output& output, const MidiBlock& block, juce::int64 from, juce::int64 to, juce::int64 lead) noexcept;
+    void take (Output& output, const MidiBlock& block, juce::int64 from, juce::int64 eventsFrom, juce::int64 to, juce::int64 lead) noexcept;
     void push (Output& output, const Entry& entry) noexcept;
     // The clock's transport messages when the output starts rolling at
     // `position`, or jumps there while rolling.

@@ -467,7 +467,10 @@ open under that name:
 | `clock` | Optional. `{pulses}`, the samples of MIDI clock pulses, described below. |
 
 A replaced schedule keeps the output's port, so whatever listens to a
-source stays connected. The daemon refuses a replacement that names
+source stays connected. A replacement with new events sends them from
+the transport's position, as an output opened there would, so one
+inside the lead the last block already took leaves at the next block's
+start. The daemon refuses a replacement that names
 another port, a second output on a source or destination already in
 use, and a 65th output. `midi_out_close` with the `name` closes an
 output, and an output closes on its own when the connection that opened
