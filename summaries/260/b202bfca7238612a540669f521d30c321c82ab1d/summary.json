@@ -1,0 +1,89 @@
+{
+ "version": 1,
+ "name": "MIDI schedule replacement",
+ "project": "sequencer",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 260,
+  "title": "Send a replaced MIDI schedule's later events when it shortens the lead",
+  "head": "b202bfca7238612a540669f521d30c321c82ab1d",
+  "headRef": "midi-out-shrinking-lead",
+  "base": "1d8ec7d0f5a50b86402ec406ee0235693b4810bf",
+  "baseRef": "main"
+ },
+ "overview": {
+  "summary": [
+   "The playback daemon sends MIDI notes and clock pulses ahead of the audio by a configurable lead. Replacing a playing schedule with a shorter lead used to send its first new notes, then skip later notes until the old lookahead window caught up.",
+   "The callback keeps separate progress for events and clock pulses. New events continue from their own last window, while the unchanged clock continues past the pulses already sent. A fake-clock regression checks both the note times and pulse counts."
+  ],
+  "cards": [
+   {
+    "id": "progress",
+    "title": "Two kinds of progress",
+    "html": "<ul class=\"tight\"><li><b>Events:</b> a replacement starts reading new notes from the transport position, then remembers where each event window ends.</li><li><b>Clock:</b> pulses keep the old window boundary until the shorter lead catches up, so no pulse repeats.</li><li><b>Wraps:</b> note cleanup follows the event window; transport messages still follow clock progress.</li></ul>"
+   },
+   {
+    "id": "validation",
+    "title": "Review validation",
+    "html": "<ul class=\"tight\"><li>CLI and native builds, TypeScript validation, and project validation passed.</li><li>The native self-test and 28 focused MIDI tests passed; one no-source test was skipped because the machine has a MIDI service.</li><li>84 temporary fake-clock cases matched a freshly opened output across loops, stepped delivery, and scheduling sinks.</li><li>The committed regression fails with the pre-fix event window and with a deliberately reset clock window.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "windows",
+   "title": "Keep event and clock windows separate",
+   "kicker": "New notes keep progressing after the replacement shrinks its lead.",
+   "intro": [
+    "Each audio block reads MIDI messages from a window ahead of its transport position. The previous shared cursor could still point thousands of samples ahead after a replacement shortened that lead. The new event cursor advances independently until both windows meet again.",
+    "Loop traversal starts from the event cursor when it lies behind the current position. That keeps skipped timeline spans and wrap cleanup aligned with the events while clock pulses use their own lower bound."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "native/audiod/src/midi_out.cpp",
+     "note": "Adds the event-window cursor, uses it for continuous block selection and loop traversal, and adds a shrinking-lead regression.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 495,
+       "text": "A replacement with lead 4096 changed to 0 sends notes at 600, 1200, and 1800 at their expected times. The committed self-test passes, and replacing this core with the base implementation makes that regression fail."
+      },
+      {
+       "kind": "verify",
+       "line": 532,
+       "text": "84 temporary replacement cases matched a newly opened output for note bytes and times across loop regions, converted-position steps, and immediate or scheduling sinks."
+      },
+      {
+       "kind": "verify",
+       "line": 1298,
+       "text": "Resetting the clock window in an isolated copy makes the new regression fail because pulses repeat; the exact-head self-test passes."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "contract",
+   "title": "Describe shorter-lead replacement behavior",
+   "kicker": "The audio-engine reference states when new events and old pulses leave.",
+   "intro": [
+    "The reference distinguishes the replacement’s new event progress from clock pulses already sent. It tells callers that later notes follow the shorter lead while the clock resumes only beyond its old window."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "docs/audio-engine.md",
+     "note": "Documents continued delivery after a replacement shortens its lead, including clock-pulse deduplication.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 475,
+       "text": "The description agrees with the callback logic, the native self-test, and the isolated replacement matrix."
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

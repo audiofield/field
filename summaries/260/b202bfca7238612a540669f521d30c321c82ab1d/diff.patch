@@ -1,0 +1,110 @@
+diff --git a/docs/audio-engine.md b/docs/audio-engine.md
+index 35ac568e..d4de0331 100644
+--- a/docs/audio-engine.md
++++ b/docs/audio-engine.md
+@@ -471,8 +471,11 @@ source stays connected. A replacement with new events sends them from
+ the transport's position, as an output opened there would, so one
+ inside the lead the last block already took leaves at the next block's
+ start. A loop wrap in that stretch still ends the notes they start,
+-while the clock moves the gear at the wrap only once. The daemon
+-refuses a replacement that names
++while the clock moves the gear at the wrap only once. A replacement
++that also shortens the lead sends each later new event in the block
++whose window holds it, as an output opened with that lead would, and
++the clock sends only the pulses past where its last window ended. The
++daemon refuses a replacement that names
+ another port, a second output on a source or destination already in
+ use, and a 65th output. `midi_out_close` with the `name` closes an
+ output, and an output closes on its own when the connection that opened
+diff --git a/native/audiod/src/midi_out.cpp b/native/audiod/src/midi_out.cpp
+index b037bafe..310ef58e 100644
+--- a/native/audiod/src/midi_out.cpp
++++ b/native/audiod/src/midi_out.cpp
+@@ -143,6 +143,10 @@ struct MidiOutputs::Output
+     juce::int64 lastAdvance = 0;
+     juce::uint64 lastLocates = 0;
+     juce::int64 takenAhead = 0;
++    // How far ahead the window reached for events. A new schedule's events
++    // start at the position, so with a shorter lead this stays behind
++    // `takenAhead` until the clock's window catches up.
++    juce::int64 eventsTakenAhead = 0;
+     // A new schedule's pulses count the song differently from the ones the
+     // gear followed, so the next block moves the gear as a locate does.
+     bool pulsesMoved = false;
+@@ -486,7 +490,9 @@ void MidiOutputs::play (Output& output, const MidiBlock& block) noexcept
+     {
+         // Negative when the position landed past the last window's end.
+         from = output.takenAhead - moved;
+-        eventsFrom = output.eventsMoved ? std::min<juce::int64> (0, from) : from;
++        if (output.eventsMoved)
++            output.eventsTakenAhead = std::min (moved, output.takenAhead);
++        eventsFrom = output.eventsTakenAhead - moved;
+     }
+     else
+     {
+@@ -497,6 +503,7 @@ void MidiOutputs::play (Output& output, const MidiBlock& block) noexcept
+     const juce::int64 to = lead + block.advance;
+     take (output, block, from, eventsFrom, to, lead);
+     output.takenAhead = std::max (from, to);
++    output.eventsTakenAhead = std::max (eventsFrom, to);
+     output.lastPosition = block.position;
+     output.lastAdvance = block.advance;
+     output.rolling = true;
+@@ -514,13 +521,15 @@ void MidiOutputs::take (Output& output, const MidiBlock& block, juce::int64 from
+     const auto msAt = [&] (juce::int64 offset)
+     { return block.startMs + (double) std::max<juce::int64> (0, offset - lead) * 1000.0 / schedule.rate; };
+     const bool wraps = block.wrapTo > block.wrapFrom;
+-    juce::int64 offset = std::min<juce::int64> (0, from); // how far ahead of the block's position this stretch starts
++    // The events' window never starts after the clock's, so the stretch
++    // starts where the events' window does.
++    juce::int64 offset = std::min<juce::int64> (0, eventsFrom); // how far ahead of the block's position this stretch starts
+     juce::int64 segment = block.position + offset; // where this stretch of the timeline starts
+     // A window behind the position starts where the last window ended,
+     // which can be laps behind it along the loop.
+-    if (from < 0)
++    if (eventsFrom < 0)
+     {
+-        segment = output.lastPosition + output.takenAhead;
++        segment = output.lastPosition + output.eventsTakenAhead;
+         if (wraps && output.lastPosition < block.wrapTo)
+             while (segment >= block.wrapTo)
+                 segment -= block.wrapTo - block.wrapFrom;
+@@ -528,8 +537,9 @@ void MidiOutputs::take (Output& output, const MidiBlock& block, juce::int64 from
+     for (int lap = 0; lap < maxLaps; ++lap)
+     {
+         const juce::int64 end = wraps && segment < block.wrapTo ? block.wrapTo : unbounded;
+-        // Events and pulses start where each one's last window ended,
+-        // which differ only on the block after new events replace old.
++        // Events and pulses start where each one's last window ended. The
++        // two differ from a replacement with new events until the events'
++        // window reaches as far ahead as the clock's again.
+         const juce::int64 lo = segment + std::max<juce::int64> (0, from - offset);
+         const juce::int64 eventsLo = segment + std::max<juce::int64> (0, eventsFrom - offset);
+         const juce::int64 hi = end == unbounded || to - offset < end - segment ? segment + (to - offset) : end;
+@@ -1267,6 +1277,26 @@ std::string checkHeld()
+         if (! closeTo (h.log[11].ms, msOf (2 * testBlock)))
+             return "held: a replacement's note before a wrap the last block's window took did not end at the block's start";
+     }
++    {
++        // With lead 4096 the block at 0 takes up to sample 4608. A
++        // replacement with lead 0 sends each new note in the block that
++        // holds it, while the unchanged clock's pulses each leave once.
++        Harness h;
++        const juce::String clock = R"("clock":{"pulses":[0,2000,4000]})";
++        h.open (R"({"name":"held","source":"Held","rate":48000,"lead":4096,"events":[],)" + clock + "}");
++        h.block (0, 0.0);
++        h.serve (0.0);
++        h.open (R"({"name":"held","source":"Held","rate":48000,"lead":0,"events":[
++            {"sample":600,"midi":[159,60,100]},{"sample":1200,"midi":[159,61,100]},{"sample":1800,"midi":[159,62,100]}],)"
++                + clock + "}");
++        for (juce::int64 p = testBlock; p < 4 * testBlock; p += testBlock)
++            h.block (p, msOf (p));
++        h.serve (1.0e9);
++        if (h.sent() != Bytes { { clockStart }, { clockPulse }, { clockPulse }, { clockPulse }, { 0x9f, 60, 100 }, { 0x9f, 61, 100 }, { 0x9f, 62, 100 } })
++            return "held: after a replacement shrank the lead, a new note did not leave, or a pulse left twice";
++        if (! closeTo (h.log[4].ms, msOf (600)) || ! closeTo (h.log[5].ms, msOf (1200)) || ! closeTo (h.log[6].ms, msOf (1800)))
++            return "held: after a replacement shrank the lead, a new note did not leave at its time";
++    }
+     {
+         Harness h;
+         h.open (heldNote);
