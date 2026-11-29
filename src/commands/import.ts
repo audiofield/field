@@ -10,6 +10,7 @@ import { assetsFileOrder, assetsFileSchema, projectSchema, songSchema, type Asse
 import { takenSongNames } from '../model/namespace.js';
 import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
 import { songDirOf } from '../model/project.js';
+import { refusePackageWrite } from '../package/read.js';
 
 export interface ImportOptions {
   // A rate that differs from the project's is a conversion cost, not an
@@ -110,6 +111,7 @@ export async function importAsset(
   if (!existsSync(join(songDir, 'song.yaml'))) {
     throw new Error(`song "${song}" does not exist`);
   }
+  refusePackageWrite(songDir, 'field import');
   if (!existsSync(sourcePath) || !statSync(sourcePath).isFile()) {
     throw new Error(`no such file: ${sourcePath}`);
   }

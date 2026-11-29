@@ -136,6 +136,79 @@ The app also writes two files that Field reads and checks:
   Screen and in CarPlay. No key names it. `field check` reports a file of
   that name that isn't a JPEG and leaves its size and shape to the app.
 
+### Song packages
+
+The app saves a session in a layout of its own, the song package, so
+that two devices editing one song offline write different files. Its
+`song.yaml` says `version: 16`, or 17 once a channel holds more than one
+EQ, and Field reads any song whose version is 5 or more as a package.
+A song whose `song.yaml` has no `version` is in Field's own layout.
+
+```text
+songs/creek.field/
+├── song.yaml             # name, title, rate, version, and the app's identity keys
+├── app.yaml              # the app's own state, which Field ignores
+├── time/a.yaml           # the song's one segment: its source, tempo, and meter
+├── markers/<id>.yaml     # a marker, loop, or skip each
+├── tracks/
+│   ├── master/           # the song's output (tracks/main/ before version 16)
+│   │   ├── track.yaml
+│   │   ├── inputs/<child>.yaml    # one lane each: level, pan, pan_law, mute
+│   │   └── inserts/mastering.yaml # the master section
+│   └── <track>/
+│       ├── track.yaml
+│       ├── inputs/<child>.yaml    # on a group
+│       ├── inserts/<id>.yaml      # one effect each, ordered by position
+│       └── parts/<id>.yaml        # where the track places a comp
+├── comps/<id>.yaml       # what a comp places: takes, imports, other parts
+├── audio/<id>/           # one take or import: audio.yaml and its file
+└── part-deletions/       # which copy of a moved or erased part plays
+```
+
+Field reads the package into the song its own layout would hold, so
+`field check`, `field build`, `field play`, and `field arrangement` work
+on it as on any song:
+
+- **The output** is the track `main`, whatever the package calls its
+  folder, and a track is named by its folder, such as
+  `track-20261121-191403-5c595342` or `group-1`. A parent's lanes become
+  its `track:` inputs, in the order the app shows them.
+- **A track plays its parts.** Where parts overlap, the part raised last
+  plays, and inside a comp the take listed last plays unless a pick names
+  another. Field resolves that into a row of `audio:` inputs, absolute in
+  samples at the track's rate, each with the 5 ms fade the app puts at a
+  seam. The app's fades are equal power, and Field's are linear.
+- **Each EQ** is an `eq` insert with loudness compensation on, from its
+  selected bank's enabled bands. A channel holds one EQ of its own, and
+  any other says `control: own`, so `field check` fails a channel with
+  two of its own.
+- **The master section** plays its EQ, then a `limit` at its
+  `ceiling_db`.
+- **The song's ledger** is the pins in each `audio.yaml`, so
+  `field check` verifies every file as it verifies `assets.yaml`.
+- **Markers** keep their positions, in samples at the song's rate.
+
+Some of what the app plays, Field doesn't play yet, and `field check`
+warns about each one, naming its file. The song still builds without it:
+
+- channel effects other than EQ, such as a send, a compressor, a delay,
+  or a reverb;
+- the master section's band dynamics and bus compressor, which play
+  through the Fyra Mastering Audio Unit once Field hosts it;
+- the master's output fader;
+- a part that plays at another speed or backwards, or past its window
+  with a head or a tail;
+- a group part that windows its mix;
+- an import that isn't a WAV file.
+
+A song of more than one segment, such as one whose bars the app doubled
+or cut, fails `field check`, because Field can't place its parts yet.
+
+Field doesn't write a package yet. `field track create`, `field import`,
+`field insert`, `field record`, `field choose`, `field generate`, and edits in
+`field ui` refuse one and name it, and `field fmt` leaves its files
+alone. Edit a package in the app, and play it in Field.
+
 ## Tracks
 
 The track is the structural primitive: structure, local time, and the

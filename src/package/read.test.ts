@@ -1,0 +1,301 @@
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { daemonBinary } from '../audiod/client.js';
+import { readWav, writeWavFloat32 } from '../audio/wav.js';
+import { buildLabels } from '../commands/build.js';
+import { check } from '../commands/check.js';
+import { createTrack } from '../commands/create.js';
+import { importAsset } from '../commands/import.js';
+import { init } from '../commands/init.js';
+import { loadProject, type LoadedSong } from '../model/project.js';
+import type { InputEntry, Track } from '../schema/index.js';
+
+// A song package as the Field app saves one: song.yaml at version 16, one
+// addition in time/, the output in tracks/master/, and each track a folder
+// whose parts place comps of takes.
+
+const binary = (() => {
+  try {
+    return daemonBinary();
+  } catch {
+    return undefined;
+  }
+})();
+
+const RATE = 48000;
+const FLICKS = 14700; // a frame at 48 kHz
+const f = (frames: number) => frames * FLICKS;
+
+let root: string;
+let pkg: string;
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'field-package-'));
+  init({ dir: root, name: 'album' });
+  pkg = join(root, 'songs', 'creek.field');
+  write('song.yaml', 'name: creek\ntitle: Creek\nid: 46DB578F-684C-4DDC-8427-BA5E1D9F08F8\nversion: 16\nrate: 48000\n');
+  write('app.yaml', 'version: 16\nhistory_step: 11656FE8-017F-42CA-8B4F-2B0556925F4F\n');
+  write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 90\nmeter: { numerator: 3, denominator: 4 }\n');
+  write('tracks/master/track.yaml', 'name: master\n');
+});
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+function write(rel: string, text: string): void {
+  const path = join(pkg, rel);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `# saved: 0000\n${text}`);
+}
+
+// A take of `frames` frames whose sample i is `value(i)`, with its pin.
+function take(id: string, frames: number, value: (i: number) => number, track = 'track-1', channels = 1): void {
+  const file = join(pkg, 'audio', id, `${id}.wav`);
+  mkdirSync(dirname(file), { recursive: true });
+  const data = Float32Array.from({ length: frames }, (_, i) => value(i));
+  writeWavFloat32(file, RATE, Array.from({ length: channels }, () => data));
+  const bytes = readFileSync(file);
+  write(
+    `audio/${id}/audio.yaml`,
+    [
+      'type: take',
+      'recording: punch',
+      `file: ${id}.wav`,
+      `track: ${track}`,
+      'started: { source: s1, at: 0 }',
+      `sha256: ${createHash('sha256').update(bytes).digest('hex')}`,
+      `bytes: ${statSync(file).size}`,
+      'sample_rate: 48000',
+      'bit_depth: 32',
+      `channels: ${channels}`,
+      `frames: ${frames}`,
+      '',
+    ].join('\n'),
+  );
+}
+
+function lane(parent: string, child: string, fields = 'position: 1\n'): void {
+  write(`tracks/${parent}/inputs/${child}.yaml`, fields);
+}
+
+const song = (): LoadedSong => loadProject(root).songs.find((s) => s.name === 'creek')!;
+const track = (name: string): Track => song().tracks.find((t) => t.data.name === name)!.data;
+const audio = (name: string): InputEntry[] => track(name).inputs.filter((e) => e.audio !== undefined);
+const messages = async () => (await check(root)).diagnostics.map((d) => `${d.file}: ${d.severity ?? 'error'}: ${d.message}`);
+
+describe('reading a song package', () => {
+  it('reads the song, its time, its output, and its lanes in position order', async () => {
+    write('tracks/bass/track.yaml', 'name: bass\ncolor: "#7A78FF"\n');
+    write('tracks/keys/track.yaml', 'name: keys\n');
+    write('tracks/group-1/track.yaml', 'name: group-1\ntype: group\ntitle: Drums\n');
+    write('tracks/kick/track.yaml', 'name: kick\n');
+    lane('master', 'keys', 'position: 2\nnumber: 2\ngain_db: -3.5\npan: 0.25\npan_law: equal_power\n');
+    lane('master', 'bass', 'position: 1\nnumber: 1\nmute: true\n');
+    lane('master', 'group-1', 'position: 3\n');
+    lane('group-1', 'kick');
+    expect((await check(root)).ok).toBe(true);
+
+    const loaded = song();
+    expect(loaded.package).toEqual({ version: 16 });
+    expect(loaded.song?.data).toMatchObject({ name: 'creek', title: 'Creek', rate: 48000 });
+    expect(loaded.time).toEqual({
+      tempo: [{ at: 0, bpm: 90 }],
+      meter: [{ at: 0, numerator: 3, denominator: 4 }],
+    });
+    const main = track('main');
+    expect(main.inputs.map((e) => [e.track, e.gain_db, e.pan, e.pan_law, e.mute])).toEqual([
+      ['bass', 0, 0, 'balance', true],
+      ['keys', -3.5, 0.25, 'equal_power', false],
+      ['group-1', 0, 0, 'balance', false],
+    ]);
+    expect(track('group-1').inputs.map((e) => e.track)).toEqual(['kick']);
+    expect(song().tracks[0]!.path).toBe('songs/creek.field/tracks/master/track.yaml');
+  });
+
+  it('places a stray track that no lane places at the end of the output', () => {
+    write('tracks/kick/track.yaml', 'name: kick\n');
+    write('tracks/bass/inserts/eq.yaml', 'effect: eq\nposition: 1\npower: false\nbank: a\n');
+    write('tracks/empty/eq.yaml', 'effect: eq\n'); // a retired eq.yaml alone holds nothing
+    lane('master', 'kick');
+    expect(track('main').inputs.map((e) => e.track)).toEqual(['kick', 'bass']);
+    expect(song().tracks.map((t) => t.data.name)).not.toContain('empty');
+  });
+
+  it("plays a part's take from its handle, in samples, fading out at its end", async () => {
+    take('take-1', 4000, (i) => i / 4000);
+    write('tracks/track-1/track.yaml', 'name: track-1\n');
+    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    source_offset: 1000\n    duration: ${f(2500)}\n`);
+    write('tracks/track-1/parts/p1.yaml', `source: s1\ncomp: c1\nat: ${f(480)}\nduration: ${f(2500)}\nraised: { at: 1970-01-01T00:00:00.000Z }\n`);
+    lane('master', 'track-1');
+    expect((await check(root)).ok).toBe(true);
+    expect(audio('track-1')).toEqual([
+      expect.objectContaining({ audio: 'take-1', anchor: 'absolute', at: 480, duration: 2500, source_offset: 1000, fade_out: 240, fade_in: 240 }),
+    ]);
+    expect(song().assets?.data.assets.map((a) => [a.name, a.file])).toEqual([['take-1', 'audio/take-1/take-1.wav']]);
+  });
+
+  it('plays the part raised last on top, crossfading into it where the part below plays on', () => {
+    take('take-1', 6000, () => 0.25);
+    take('take-2', 6000, () => 0.5);
+    write('tracks/track-1/track.yaml', 'name: track-1\n');
+    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(4000)}\n`);
+    write('comps/c2.yaml', `inputs:\n  - audio: take-2\n    duration: ${f(1000)}\n`);
+    write('tracks/track-1/parts/low.yaml', `comp: c1\nduration: ${f(4000)}\nraised: { at: 2026-11-04T14:30:00.000Z }\n`);
+    write('tracks/track-1/parts/high.yaml', `comp: c2\nat: ${f(1000)}\nduration: ${f(1000)}\nraised: { at: 2026-11-04T14:31:00.000Z, device: phone }\n`);
+    lane('master', 'track-1');
+    const windows = audio('track-1').map((e) => [e.audio, e.at, e.duration, e.source_offset, e.fade_in, e.fade_out]);
+    // take-1 plays on past 1000, so take-2 fades in inside its own run
+    // while take-1 fades out over the same frames. At 2000 take-2's audio
+    // ends, and take-1 holds audio before the seam, so the crossfade lies
+    // inside take-2's run: take-1 comes back 240 frames early.
+    expect(windows).toEqual([
+      ['take-1', 0, 1240, 0, 0, 240],
+      ['take-2', 1000, 1000, 0, 240, 240],
+      ['take-1', 1760, 2240, 1760, 240, 240],
+    ]);
+  });
+
+  it("plays a comp's pick over the take listed above it", () => {
+    take('take-1', 3000, () => 0.25);
+    take('take-2', 3000, () => 0.5);
+    write('tracks/track-1/track.yaml', 'name: track-1\n');
+    write(
+      'comps/c1.yaml',
+      `inputs:\n  - audio: take-1\n    duration: ${f(3000)}\n  - audio: take-2\n    duration: ${f(3000)}\npicks:\n  - { from: 0, to: ${f(1000)}, audio: take-1 }\n`,
+    );
+    write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(3000)}\n`);
+    lane('master', 'track-1');
+    expect(audio('track-1').map((e) => [e.audio, e.at ?? 0, e.duration])).toEqual([
+      ['take-1', 0, 1240],
+      ['take-2', 1000, 2000],
+    ]);
+  });
+
+  it('plays no copy of a part an erasure stamped above it, and the moved copy with the higher stamp', () => {
+    take('take-1', 2000, () => 0.25);
+    write('tracks/a/track.yaml', 'name: a\n');
+    write('tracks/b/track.yaml', 'name: b\n');
+    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(2000)}\n`);
+    write('tracks/a/parts/gone.yaml', `comp: c1\nduration: ${f(2000)}\n`);
+    write('part-deletions/20261121-192607-phone.yaml', 'type: deletion\npart: gone\nrelocated: { generation: 1, device: phone }\n');
+    write('tracks/a/parts/moved.yaml', `comp: c1\nduration: ${f(2000)}\n`);
+    write('tracks/b/parts/moved.yaml', `comp: c1\nduration: ${f(2000)}\nrelocated: { generation: 1, device: phone }\n`);
+    lane('master', 'a');
+    lane('master', 'b', 'position: 2\n');
+    expect(audio('a')).toEqual([]);
+    expect(audio('b').map((e) => e.audio)).toEqual(['take-1']);
+  });
+
+  it('plays several EQs in chain order, each its own, and the master section last', async () => {
+    write('tracks/track-1/track.yaml', 'name: track-1\n');
+    write('tracks/track-1/inserts/eq.yaml', 'effect: eq\nposition: 1\n');
+    write(
+      'tracks/track-1/inserts/insert-extra.yaml',
+      'effect: eq\nposition: 0.5\ncontrol: own\nmode: fyra\nbank: b\nbanks:\n  b:\n' +
+        [
+          '    - { type: highpass, enabled: false, frequency: 30, bandwidth: 1.9 }',
+          '    - { type: lowshelf, frequency: 90 }',
+          '    - { type: bell, enabled: false, frequency: 220 }',
+          '    - { type: bell, frequency: 500, gain_db: -3 }',
+          '    - { type: bell, enabled: false, frequency: 1200 }',
+          '    - { type: bell, enabled: false, frequency: 3200 }',
+          '    - { type: highshelf, enabled: false, frequency: 8000 }',
+          '    - { type: lowpass, enabled: false, frequency: 18000, bandwidth: 1.9 }',
+        ].join('\n') +
+        '\n',
+    );
+    write('tracks/track-1/eq.yaml', 'effect: eq\nbanks: { a: [] }\n'); // retired, ignored
+    write('tracks/master/inserts/insert-m.yaml', 'effect: eq\nposition: 0\ncontrol: own\n');
+    write('tracks/master/inserts/mastering.yaml', 'effect: mastering\nposition: 1\nbands_on: true\nceiling_db: -0.5\n');
+    lane('master', 'track-1');
+    expect((await check(root)).ok).toBe(true);
+    const eqs = track('track-1').inserts;
+    expect(eqs.map((i) => ('bands' in i ? i.bands.length : 0))).toEqual([2, 6]);
+    expect(eqs[0]).toEqual({
+      effect: 'eq',
+      normalize: true,
+      bands: [
+        { type: 'lowshelf', frequency: 90, gain_db: 0, bandwidth: 2 },
+        { type: 'bell', frequency: 500, gain_db: -3, bandwidth: 2 },
+      ],
+    });
+    expect(track('main').inserts.map((i) => ('effect' in i ? i.effect : i.plugin))).toEqual(['eq', 'eq', 'limit']);
+    expect(track('main').inserts[2]).toMatchObject({ ceiling_db: -0.5 });
+  });
+
+  it("fails a channel with two EQs of its own, and warns of effects it doesn't play", async () => {
+    write('tracks/track-1/inserts/eq.yaml', 'effect: eq\nposition: 1\n');
+    write('tracks/track-1/inserts/eq-2.yaml', 'effect: eq\nposition: 2\n');
+    write('tracks/track-1/inserts/delay.yaml', 'effect: delay\nposition: 3\npower: true\n');
+    write('tracks/track-1/inserts/fader.yaml', 'effect: fader\nposition: 4\npower: true\ncontrol: lane\n');
+    lane('master', 'track-1');
+    expect(await messages()).toEqual([
+      "songs/creek.field/tracks/track-1/inserts/eq-2.yaml: error: is a second EQ of the channel's own — a channel holds one, and any other says control: own",
+      'songs/creek.field/tracks/track-1/inserts/delay.yaml: warning: is a delay, which this Field does not play yet — the song plays without it',
+    ]);
+  });
+
+  it('reads tracks/main/ as the output before version 16, and refuses it at 16', async () => {
+    write('song.yaml', 'name: creek\nversion: 15\nrate: 48000\n');
+    write('app.yaml', 'version: 15\n');
+    write('tracks/main/track.yaml', 'name: main\n');
+    write('tracks/kick/track.yaml', 'name: kick\n');
+    lane('main', 'kick');
+    rmSync(join(pkg, 'tracks/master'), { recursive: true });
+    expect((await check(root)).ok).toBe(true);
+    expect(track('main').inputs.map((e) => e.track)).toEqual(['kick']);
+
+    write('song.yaml', 'name: creek\nversion: 16\nrate: 48000\n');
+    write('app.yaml', 'version: 16\n');
+    expect((await messages())[0]).toContain('songs/creek.field/tracks/main: error: is the output');
+  });
+
+  it('refuses a song of several segments, and warns of a version newer than it reads', async () => {
+    write('time/b.yaml', 'source: s2\nrange: [0, 1411200000]\nat: { segment: a, position: 0 }\n');
+    expect((await messages())[0]).toContain('songs/creek.field/time: error: holds more than one segment');
+    rmSync(join(pkg, 'time/b.yaml'));
+    write('song.yaml', 'name: creek\nversion: 18\nrate: 48000\n');
+    expect(await messages()).toEqual([
+      'songs/creek.field/song.yaml: warning: is version 18, newer than the 17 this Field reads — it plays what it can',
+    ]);
+  });
+
+  it('reads each marker at its sample, leaving loops and skips to the app', () => {
+    write('markers/marker-1.yaml', `start: { source: s1, position: ${f(96000)} }\nname: Chorus\n`);
+    write('markers/marker-2.yaml', 'start: { source: s1, position: 0 }\n');
+    write('markers/loop-1.yaml', `type: loop\nstart: { segment: a, position: 0 }\nend: { segment: a, position: ${f(100)} }\n`);
+    expect(song().markers?.data.markers).toEqual([{ at: 0 }, { at: 96000, name: 'Chorus' }]);
+  });
+
+  it('refuses to write into a package, naming it', async () => {
+    write('tracks/track-1/track.yaml', 'name: track-1\n');
+    const refusal = 'songs/creek.field is a song package from the Field app, which field track create can\'t write yet';
+    expect(() => createTrack(root, 'creek', 'bass')).toThrow(refusal);
+    const source = join(root, '..', `field-package-src-${Date.now()}.wav`);
+    writeWavFloat32(source, RATE, [new Float32Array(10)]);
+    try {
+      await expect(importAsset(root, 'creek', source, 'riff')).rejects.toThrow('which field import can\'t write yet');
+    } finally {
+      rmSync(source, { force: true });
+    }
+  });
+
+  describe.skipIf(binary === undefined)('rendered', () => {
+    it('renders the take from its handle, sample for sample until the fade', async () => {
+      take('take-1', 4000, (i) => (i % 100) / 100);
+      write('tracks/track-1/track.yaml', 'name: track-1\n');
+      write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    source_offset: 1000\n    duration: ${f(2500)}\n`);
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(2500)}\n`);
+      lane('master', 'track-1');
+      await buildLabels(root, ['//songs/creek/track:track-1']);
+      const rendered = readWav(join(root, '.field/out/songs/creek/track/track-1.wav')).channels[0]!;
+      expect(rendered.length).toBe(2500);
+      for (const i of [0, 1, 99, 1234, 2259]) expect(rendered[i]).toBeCloseTo(((i + 1000) % 100) / 100, 6);
+      expect(rendered[2499]).toBe(0);
+    });
+  });
+});

@@ -17,6 +17,7 @@ import { MeterMap, TempoMap } from '../time/tempo.js';
 import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
 import { appendLedgerRow, openLedger } from './import.js';
 import { songAtDir, songDirOfPath } from './transport.js';
+import { refusePackageWrite } from '../package/read.js';
 
 // Landing a take (recording.md §3, chunk 2): the daemon finalized a
 // transaction under .field/recording/<id>/ — bytes, manifest, journal —
@@ -200,6 +201,7 @@ function beginLanding(root: string, take: AnyTake): Landing {
     throw new Error(`${take.id} is an audio take, and ${trackName} records MIDI for ${instrument}`);
   }
   const songDir = join(root, song.dir);
+  refusePackageWrite(songDir, 'field record');
   const track = song.tracks.find((t) => t.data.name === trackName)!.data;
   if (!existsSync(join(root, take.file))) throw new Error(`${take.file} is missing — nothing to land`);
   const { doc: ledger, assets } = openLedger(songDir);
@@ -422,6 +424,7 @@ export async function chooseTake(
     t.data.inputs.some((e) => e.record !== undefined && generatorName(e, t.data.name) === node),
   );
   if (!minted) throw new Error(`no record entry "${node}" in ${songName}`);
+  refusePackageWrite(join(root, song.dir), 'field choose');
   const takesPath = recordTakesPath(join(root, song.dir), node);
   if (!existsSync(takesPath)) {
     throw new Error(`"${node}" has no takes yet — field record ${songName}/track:${node}`);
