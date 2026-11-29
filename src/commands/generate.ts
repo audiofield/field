@@ -41,6 +41,7 @@ import {
 } from '../schema/index.js';
 import { barTicks, TempoMap } from '../time/tempo.js';
 import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
+import { refusePackageWrite } from '../package/read.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -376,6 +377,7 @@ export async function generateVariants(
     throw new Error(`no such song "${options.song}"`);
   }
   const songDir = songDirOf(root, options.song);
+  refusePackageWrite(songDir, 'field generate');
   const outputDir = join(songDir, 'audio', name);
   // Where the request comes from: a generative entry minting this name
   // if one exists (§18 step 3), the flags otherwise — the create path,
@@ -685,6 +687,7 @@ export async function chooseVariant(
   if (!isSlug(name)) throw new Error(`name "${name}" must be a lowercase-slug`);
   if (!isSlug(options.song)) throw new Error(`song "${options.song}" must be a lowercase-slug`);
   const songDir = songDirOf(root, options.song);
+  refusePackageWrite(songDir, 'field choose');
   if (!existsSync(join(songDir, 'song.yaml'))) {
     throw new Error(`song "${options.song}" does not exist`);
   }

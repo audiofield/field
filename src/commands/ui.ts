@@ -29,6 +29,7 @@ import type { UiSnapshot } from './ui-protocol.js';
 import { ownerClock, projectTimeline } from './ui-timeline.js';
 import { formatPosition, musicalContext, type MusicalContext } from './transport.js';
 import { watchLiveSession } from './watch-live.js';
+import { packageHolding } from '../package/read.js';
 
 // `field ui <song>` (ui.md): a local web face over what already exists —
 // the project's YAML and the daemon's socket — served from field's own
@@ -461,6 +462,11 @@ export async function runUi(root: string, songName: string, options: UiOptions =
       .find((d) => !before.has(formatDiagnostic(d)));
     if (added !== undefined) {
       socket.send(JSON.stringify({ type: 'error', message: `not written: ${added.message}` }));
+      return false;
+    }
+    const holding = packageHolding(absolute);
+    if (holding !== undefined) {
+      socket.send(JSON.stringify({ type: 'error', message: 'not written: this song is a song package from the Field app, which the UI can\'t edit yet' }));
       return false;
     }
     writeFileSync(absolute, text);

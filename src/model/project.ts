@@ -8,6 +8,7 @@ import { generatorFor } from '../generators/index.js';
 import { entryRef, expandLoop, generatorName, mintsGenerator, partRenders, placedWindow } from '../generators/stem.js';
 import { validateInstrument } from '../generators/voice-render.js';
 import { isSlug } from '../ids.js';
+import { packageVersion, readPackage } from '../package/read.js';
 import { MARKERS_FILENAME, markersFileOrder, markersFileSchema, type MarkersFile } from '../schema/markers.js';
 import { notesFileOrder, notesFileSchema, type NotesFile } from '../schema/notes.js';
 import { notesLength, placementAnchor, resolveNotes, takeAnchor } from '../time/notes.js';
@@ -106,6 +107,11 @@ export interface LoadedSong {
   recordTakes: Map<string, LoadedFile<RecordTakes>>;
   // markers.yaml, when the song has one.
   markers?: LoadedFile<MarkersFile> | undefined;
+  // Set when the song is a song package, the layout the Field app saves
+  // (song-packages.md): its files were read into the ones above, which
+  // carry the package's paths and no text of their own. Nothing writes
+  // a package yet, so every command that edits a song refuses one.
+  package?: { version: number } | undefined;
   // The song's parts (sequencer.md §3.2): songs/<song>/notes/<name>.yaml,
   // keyed by name, whether or not an entry places them.
   parts: Map<string, LoadedFile<NotesFile>>;
@@ -418,6 +424,13 @@ function loadProjectFiles(root: string): LoadedProject {
       cables: [],
     };
 
+    const version = packageVersion(dir);
+    if (version !== undefined) {
+      loadPackageSong(project, song, dir, version);
+      project.songs.push(song);
+      continue;
+    }
+
     // The casts on time-carrying files (song, tracks) are
     // the load boundary of musical-time.md §1.6: their schemas parse the
     // file types, whose time fields may be [bar, beat?, tick?] arrays;
@@ -506,7 +519,9 @@ export function allFiles(project: LoadedProject): LoadedFile<unknown>[] {
   const files: (LoadedFile<unknown> | undefined)[] = [
     project.manifest,
     project.shared,
-    ...project.songs.flatMap((s): (LoadedFile<unknown> | undefined)[] => [
+    // A package's files are read from the package, not written by Field,
+    // so they have no canonical form of Field's to keep.
+    ...project.songs.filter((s) => s.package === undefined).flatMap((s): (LoadedFile<unknown> | undefined)[] => [
       s.song,
       s.assets,
       s.markers,
@@ -743,7 +758,7 @@ function validate(project: LoadedProject): void {
       timeByTrack.set(track.data.name, { tempo, meter, rate: trackSampleRate });
     }
     for (const track of song.tracks) {
-      const expected = basename(track.path, '.yaml');
+      const expected = song.package === undefined ? basename(track.path, '.yaml') : track.data.name;
       if (track.data.name !== expected) {
         push(track.path, `name "${track.data.name}" must match filename "${expected}"`);
       }
@@ -1683,6 +1698,37 @@ export async function verifyAssetHashes(project: LoadedProject): Promise<Diagnos
     }
   }
   return diagnostics;
+}
+
+// A song package read into the files Field's own layout holds, each
+// parsed by the schema the file would have, and each carrying the path
+// of the package file it came from, so a diagnostic names a file you can
+// open.
+function loadPackageSong(project: LoadedProject, song: LoadedSong, dirAbs: string, version: number): void {
+  const read = readPackage(dirAbs, song.dir, version);
+  song.package = { version };
+  project.diagnostics.push(...read.diagnostics);
+  const parsed = <T>(path: string, data: unknown, schema: z.ZodType<T>, order: KeyOrder): LoadedFile<T> | undefined => {
+    const result = schema.safeParse(data);
+    if (!result.success) {
+      for (const issue of result.error.issues) {
+        const at = issue.path.length > 0 ? ` at ${issue.path.join('.')}` : '';
+        project.diagnostics.push({ file: path, message: `${issue.message}${at}` });
+      }
+      return undefined;
+    }
+    return { path, data: result.data, raw: '', order };
+  };
+  song.song = parsed(`${song.dir}/song.yaml`, read.song, songSchema, songOrder) as LoadedFile<Song> | undefined;
+  song.time = song.song?.data.time;
+  song.assets = parsed(`${song.dir}/audio`, { assets: read.assets }, assetsFileSchema, assetsFileOrder);
+  for (const track of read.tracks) {
+    const loaded = parsed(track.path, track.data, trackSchema, trackOrder) as LoadedFile<Track> | undefined;
+    if (loaded) song.tracks.push(loaded);
+  }
+  if (read.markers.length > 0) {
+    song.markers = parsed(`${song.dir}/markers`, { markers: read.markers }, markersFileSchema, markersFileOrder);
+  }
 }
 
 // A JPEG starts with the SOI marker and a second marker byte. The check

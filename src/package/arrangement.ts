@@ -1,0 +1,385 @@
+// What a track of a song package plays, as the windows of audio that
+// Field places. A track plays its parts; a part places a comp on a
+// source, and a comp places audio and other parts in its own time. Where
+// parts or a comp's children overlap, one plays: the part raised last on
+// the track, and in a comp the child listed last, unless a pick names
+// another or silence. This lowers the tree to pieces of files in song
+// frames, resolves what plays in each stretch of frames, and turns each
+// run of one take into a placement, with the app's short fade at each
+// seam.
+
+export interface Loop {
+  every: number; // the child's units: file frames for audio, comp frames for a comp
+  duration?: number | undefined;
+  phase: number;
+  fade: number;
+}
+
+// One placement, in frames at the track's rate except where noted.
+export interface Placement {
+  id: string; // what a pick names: the audio id, or a nested part's id
+  at: number;
+  duration?: number | undefined;
+  slip: number;
+  gainDb: number;
+  muted: boolean;
+  loop?: Loop | undefined;
+  // Where the window starts in the child: file frames of the audio, or
+  // frames of the comp's own time.
+  sourceOffset: number;
+  child: { audio: string } | { comp: string };
+}
+
+export interface Pick {
+  from: number;
+  to: number;
+  id?: string | undefined;
+}
+
+export interface Comp {
+  children: Placement[]; // lowest first
+  picks: Pick[];
+}
+
+export interface Audio {
+  frames: number; // the file's length, at the track's rate
+  isImport: boolean;
+}
+
+interface Span {
+  lo: number;
+  hi: number;
+}
+
+const clip = (a: Span, b: Span): Span => ({ lo: Math.max(a.lo, b.lo), hi: Math.min(a.hi, b.hi) });
+const empty = (s: Span) => s.hi <= s.lo;
+
+// A piece of one file that may sound at song frames [lo, hi), reading file
+// frame f − shift at song frame f.
+interface PieceNode {
+  kind: 'piece';
+  id: string;
+  lo: number;
+  hi: number;
+  audio: string;
+  shift: number;
+  gainDb: number;
+  muted: boolean;
+}
+
+// A loop's gap: silence that hides what lies under it.
+interface SilenceNode {
+  kind: 'silence';
+  id: string;
+  lo: number;
+  hi: number;
+}
+
+interface CompNode {
+  kind: 'comp';
+  id: string;
+  lo: number;
+  hi: number;
+  children: Node[];
+  picks: Pick[]; // in song frames
+}
+
+type Node = PieceNode | SilenceNode | CompNode;
+
+export interface Lowering {
+  comps: ReadonlyMap<string, Comp>;
+  audio: ReadonlyMap<string, Audio>;
+  // A comp or audio the tree names that isn't there, which the app waits
+  // for, playing nothing of the part that reaches it.
+  missing: Set<string>;
+  // Placements whose loop repeats past what the app plays, which plays
+  // only their first repetitions here.
+  capped: Set<string>;
+}
+
+// The most repetitions one placement plays, as the app counts them; past
+// it the app takes the part for a broken one.
+export const MAX_REPETITIONS = 4096;
+
+// The end of a comp's content in its own frames: the furthest end of its
+// children's windows, before their slips.
+function extent(comp: Comp, low: Lowering, seen: Set<string>): number {
+  let end = 0;
+  for (const p of comp.children) {
+    const duration = windowLength(p, low, seen);
+    if (duration !== undefined) end = Math.max(end, p.at + duration);
+  }
+  return end;
+}
+
+function windowLength(p: Placement, low: Lowering, seen: Set<string> = new Set()): number | undefined {
+  if (p.duration !== undefined) return p.duration;
+  if ('audio' in p.child) return low.audio.get(p.child.audio)?.frames;
+  const comp = low.comps.get(p.child.comp);
+  if (comp === undefined || seen.has(p.child.comp)) return undefined;
+  return Math.max(0, extent(comp, low, new Set([...seen, p.child.comp])) - p.sourceOffset);
+}
+
+// Every repetition of a placement: where it starts past `at`, and how many
+// frames of it play before its slot's gap.
+function repetitions(p: Placement, duration: number, low: Lowering): { start: number; length: number; slot: number }[] {
+  if (p.loop === undefined) return [{ start: 0, length: duration, slot: duration }];
+  const { every, phase } = p.loop;
+  const wanted = Math.ceil((duration + phase) / every);
+  if (wanted > MAX_REPETITIONS) low.capped.add(p.id);
+  const count = Math.min(MAX_REPETITIONS, wanted);
+  const reps = [];
+  for (let k = 0; k < count; k++) {
+    const start = k * every - phase;
+    const slot = Math.min(every, duration - start);
+    reps.push({ start, length: Math.min(p.loop.duration ?? every, slot), slot });
+  }
+  return reps;
+}
+
+// A part's window cut to the song's stretch of its source, [0, songEnd)
+// in song frames, before any slip: a start cut advances where the window
+// reads its comp, or a looped part's phase, and a part the stretch doesn't
+// play is gone.
+function inStretch(p: Placement, songEnd: number, low: Lowering): Placement | undefined {
+  const duration = windowLength(p, low);
+  if (duration === undefined) return p;
+  const lo = Math.max(0, p.at);
+  const hi = Math.min(songEnd, p.at + duration);
+  if (hi <= lo) return undefined;
+  const cut = lo - p.at;
+  if (cut === 0 && hi === p.at + duration) return p;
+  return {
+    ...p,
+    at: lo,
+    duration: hi - lo,
+    ...(p.loop !== undefined
+      ? { loop: { ...p.loop, phase: (p.loop.phase + cut) % p.loop.every } }
+      : { sourceOffset: p.sourceOffset + cut }),
+  };
+}
+
+function expand(
+  p: Placement,
+  shift: number,
+  visible: Span,
+  gainDb: number,
+  muted: boolean,
+  low: Lowering,
+  path: Set<string>,
+): Node[] {
+  const duration = windowLength(p, low);
+  if (duration === undefined) {
+    low.missing.add('audio' in p.child ? p.child.audio : p.child.comp);
+    return [];
+  }
+  const window: Span = { lo: shift + p.at, hi: shift + p.at + duration };
+  const nodes: Node[] = [];
+  for (const rep of repetitions(p, duration, low)) {
+    const from = shift + p.at + rep.start;
+    const sits = clip(clip({ lo: from, hi: from + rep.length }, visible), window);
+    const seen = clip({ lo: sits.lo + p.slip, hi: sits.hi + p.slip }, { lo: 0, hi: Infinity });
+    const gap = clip(clip({ lo: from + rep.length, hi: from + rep.slot }, visible), window);
+    if (!empty(gap)) {
+      const heard = clip({ lo: gap.lo + p.slip, hi: gap.hi + p.slip }, { lo: 0, hi: Infinity });
+      if (!empty(heard)) nodes.push({ kind: 'silence', id: p.id, ...heard });
+    }
+    if (empty(seen)) continue;
+    const childShift = from + p.slip - p.sourceOffset;
+    const level = gainDb + p.gainDb;
+    if ('audio' in p.child) {
+      if (!low.audio.has(p.child.audio)) {
+        low.missing.add(p.child.audio);
+        continue;
+      }
+      nodes.push({ kind: 'piece', id: p.id, ...seen, audio: p.child.audio, shift: childShift, gainDb: level, muted: muted || p.muted });
+      continue;
+    }
+    const comp = low.comps.get(p.child.comp);
+    if (comp === undefined || path.has(p.child.comp)) {
+      low.missing.add(p.child.comp);
+      continue;
+    }
+    const inner = new Set([...path, p.child.comp]);
+    nodes.push({
+      kind: 'comp',
+      id: p.id,
+      ...seen,
+      children: comp.children.flatMap((c) => expand(c, childShift, seen, level, muted || p.muted, low, inner)),
+      picks: comp.picks.map((pick) => ({ ...pick, from: pick.from + childShift, to: pick.to + childShift })),
+    });
+  }
+  return nodes;
+}
+
+type Heard = PieceNode | 'silence' | undefined;
+
+function covers(node: Node, f: number): Heard {
+  if (f < node.lo || f >= node.hi) return undefined;
+  if (node.kind === 'piece') return node;
+  if (node.kind === 'silence') return 'silence';
+  return resolve(node, f);
+}
+
+function resolve(comp: CompNode, f: number): Heard {
+  const pick = comp.picks.find((p) => p.from <= f && f < p.to);
+  if (pick !== undefined) {
+    if (pick.id === undefined) {
+      return comp.children.some((c) => covers(c, f) !== undefined) ? 'silence' : undefined;
+    }
+    for (let i = comp.children.length - 1; i >= 0; i--) {
+      const child = comp.children[i]!;
+      if (child.id !== pick.id) continue;
+      const heard = covers(child, f);
+      if (heard !== undefined) return heard;
+    }
+  }
+  for (let i = comp.children.length - 1; i >= 0; i--) {
+    const heard = covers(comp.children[i]!, f);
+    if (heard !== undefined) return heard;
+  }
+  return undefined;
+}
+
+function edges(node: Node, into: Set<number>): void {
+  into.add(node.lo);
+  into.add(node.hi);
+  if (node.kind !== 'comp') return;
+  for (const p of node.picks) {
+    into.add(p.from);
+    into.add(p.to);
+  }
+  for (const c of node.children) edges(c, into);
+}
+
+// One run of one take: the frames it plays, and the piece it plays from.
+interface Run {
+  lo: number;
+  hi: number;
+  piece?: PieceNode | undefined;
+}
+
+const sameTake = (a: PieceNode | undefined, b: PieceNode | undefined): boolean =>
+  a === b ||
+  (a !== undefined &&
+    b !== undefined &&
+    a.audio === b.audio &&
+    a.shift === b.shift &&
+    a.gainDb === b.gainDb &&
+    a.muted === b.muted);
+
+// A window of one file that a track places: song frames [at, at +
+// duration), reading the file from `fileOffset`, with linear fades.
+export interface Window {
+  audio: string;
+  at: number;
+  duration: number;
+  fileOffset: number;
+  gainDb: number;
+  fadeIn: number;
+  fadeOut: number;
+}
+
+// The track's root: its parts, lowest first, each placing its comp at
+// its own `at` in song frames, and the picks its parts' `over` ranges
+// make. `fadeFrames` is the app's default seam fade, 5 ms at the rate.
+// The song plays its source up to `songEnd`, and cuts each part's window
+// to that stretch before its slip moves it, as the app lowers a part: the
+// slip then moves the window's audio as it would any part's.
+export function playedWindows(
+  parts: Placement[],
+  rootPicks: Pick[],
+  low: Lowering,
+  fadeFrames: number,
+  songEnd = Infinity,
+): Window[] {
+  const root: CompNode = {
+    kind: 'comp',
+    id: '',
+    lo: 0,
+    hi: Infinity,
+    children: parts
+      .map((p) => inStretch(p, songEnd, low))
+      .filter((p): p is Placement => p !== undefined)
+      .flatMap((p) => expand(p, 0, { lo: 0, hi: Infinity }, 0, false, low, new Set())),
+    picks: rootPicks,
+  };
+  const cuts = new Set<number>([0]);
+  for (const c of root.children) edges(c, cuts);
+  for (const p of rootPicks) {
+    cuts.add(p.from);
+    cuts.add(p.to);
+  }
+  const points = [...cuts].filter((x) => Number.isFinite(x) && x >= 0).sort((a, b) => a - b);
+
+  const runs: Run[] = [];
+  for (let i = 0; i + 1 < points.length; i++) {
+    const lo = points[i]!;
+    const hi = points[i + 1]!;
+    const heard = resolve(root, lo);
+    const piece = typeof heard === 'object' && !heard.muted ? heard : undefined;
+    const last = runs[runs.length - 1];
+    if (last !== undefined && last.hi === lo && sameTake(last.piece, piece)) last.hi = hi;
+    else runs.push({ lo, hi, piece });
+  }
+
+  const fadeOf = (r: Run) => Math.ceil(Math.min(fadeFrames, (r.hi - r.lo) / 2));
+  const windows = new Map<Run, Window>();
+  for (const r of runs) {
+    if (r.piece === undefined) continue;
+    windows.set(r, {
+      audio: r.piece.audio,
+      at: r.lo,
+      duration: r.hi - r.lo,
+      fileOffset: r.lo - r.piece.shift,
+      gainDb: r.piece.gainDb,
+      fadeIn: 0,
+      fadeOut: 0,
+    });
+  }
+  // An import never fades out where its own audio ends, so a lone import
+  // plays its file sample for sample.
+  const endsOwnImport = (r: Run) => {
+    const audio = low.audio.get(r.piece!.audio)!;
+    return audio.isImport && r.hi - r.piece!.shift >= audio.frames;
+  };
+  for (let i = 0; i < runs.length; i++) {
+    const a = runs[i]!;
+    const b = runs[i + 1];
+    const wa = windows.get(a);
+    const wb = b !== undefined ? windows.get(b) : undefined;
+    if (b === undefined || b.lo !== a.hi) {
+      if (wa !== undefined && !endsOwnImport(a)) wa.fadeOut = fadeOf(a);
+      if (wb !== undefined && b!.lo > 0) wb.fadeIn = fadeOf(b!);
+      continue;
+    }
+    if (wa !== undefined && wb !== undefined) {
+      // The crossfade lies inside B's run where A has audio past the seam,
+      // else inside A's where B has audio before it, each side reading on
+      // into its own take.
+      if (a.piece!.hi > a.hi) {
+        const n = Math.min(fadeOf(b), a.piece!.hi - a.hi);
+        wa.duration += n;
+        wa.fadeOut = n;
+        wb.fadeIn = n;
+        continue;
+      }
+      if (b.piece!.lo < b.lo) {
+        const n = Math.min(fadeOf(a), b.lo - b.piece!.lo);
+        wb.at -= n;
+        wb.fileOffset -= n;
+        wb.duration += n;
+        wb.fadeIn = n;
+        wa.fadeOut = n;
+        continue;
+      }
+    }
+    if (wa !== undefined && !endsOwnImport(a)) wa.fadeOut = fadeOf(a);
+    if (wb !== undefined) wb.fadeIn = fadeOf(b);
+  }
+  // Two fades meet in a run too short for both, whose halves round up.
+  for (const w of windows.values()) {
+    if (w.fadeIn + w.fadeOut > w.duration) w.fadeOut = Math.max(0, w.duration - w.fadeIn);
+  }
+  return [...windows.values()];
+}

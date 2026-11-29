@@ -15,6 +15,7 @@ import { loadProject, songNamed, type LoadedProject } from '../model/project.js'
 import { trackOrder } from '../schema/index.js';
 import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
 import type { PickerItem } from './picker.js';
+import { refusePackageWrite } from '../package/read.js';
 
 export interface AddInsertHooks {
   // Present on a TTY, absent in a script — each absence has a recorded
@@ -304,6 +305,7 @@ export async function addInsert(
     doc.set('inserts', doc.createNode([insert]));
   }
   canonicalizeDocument(doc, trackOrder);
+  refusePackageWrite(absolute, 'field insert');
   writeFileSync(absolute, stringifyDocument(doc));
 
   const collides =
