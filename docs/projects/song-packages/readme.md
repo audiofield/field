@@ -318,12 +318,7 @@ goes where those rules let the app open the song and play the rest:
 
 These need a decision before the layer that writes each one:
 
-- **Placements in bars.** A part stores its place in flicks, so a tempo
-  change moves it against the bars. Field's placements can hold bars
-  instead (musical-time.md). Either a part keeps `at` in flicks and adds
-  Field's musical position beside it, which Field rewrites into flicks
-  whenever the tempo changes, or Field's musical placements move to
-  flicks and give up following the tempo.
+- **Placements in bars.** Decided in §9.8.
 - **Effects the app doesn't know.** Decided in §9.5.
 - **Field's reverb and the app's.** Decided in §9.6.
 - **What the app plays for generated and written material.** Decided
@@ -392,10 +387,11 @@ record and drifts from the part when it changes; and committing renders
 only on an explicit `field bounce`, which leaves the phone silent until
 someone remembers to run it.
 
-### 9.8 How a clip follows a tempo change (PROPOSED, 2026-11-29)
+### 9.8 How a clip follows a tempo change (DECIDED, 2026-11-29, Justin)
 
 Justin asked for one way that field-cli and the Field app both handle a
-tempo change, in place of §9.3's first question. Today they differ.
+tempo change, in place of §9.3's first question, and approved this one
+the same day. Today they differ.
 With **STRETCH** off, the Field app's default, a tempo change leaves
 the audio where it is in time and moves the bars under it. With
 **STRETCH** on, the audio time-stretches with the bars, which the song
