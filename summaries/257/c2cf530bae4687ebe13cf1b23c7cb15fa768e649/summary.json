@@ -1,0 +1,150 @@
+{
+ "version": 1,
+ "name": "Shared song packages",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 257,
+  "title": "Write a new track, an import, and an insert into a song package in place",
+  "head": "c2cf530bae4687ebe13cf1b23c7cb15fa768e649",
+  "headRef": "package-edits",
+  "base": "6cdfec95b13367f5bbc462c66d0258103a890296",
+  "baseRef": "one-format",
+  "basePr": 255
+ },
+ "overview": {
+  "summary": [
+   "A song package stores tracks, audio, lanes, and inserts in separate files so the app and CLI can edit the same song. This layer adds in-place writes for track creation, imports, and hosted plugin insertion, without regenerating the package or changing its unrelated app records.",
+   "Track creation writes a track and an output lane. Import pins the copied audio beside its file. Insert addition assigns a position between existing records. Recording, choosing takes, generation, and UI edits still refuse packages."
+  ],
+  "cards": [
+   {
+    "id": "validation",
+    "title": "Validation",
+    "html": "<ul class=\"tight\"><li>CLI build, typecheck, project validation, and whitespace checks passed.</li><li>All 171 focused tests passed with no skips, including native renders using identical build inputs.</li><li>Original failure probes now pass. Missing and tied insert positions still reproduce an ordering defect.</li></ul>"
+   },
+   {
+    "id": "review",
+    "title": "Current review result",
+    "html": "<ul class=\"tight\"><li>All four earlier findings are verified fixed.</li><li>One ordering boundary remains: missing or tied positions can place a plugin outside the requested slot.</li><li>The full suite, physical hardware, Linux, and Windows were not exercised.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "records",
+   "title": "Write individual package records",
+   "kicker": "New files preserve surrounding app state",
+   "intro": [
+    "The shared writer serializes imports and inserts into the same shapes used for full conversion. The new edit helpers place those records in existing packages, leaving other files unchanged. A lane is the file that places a child track into an output; an insert is one effect in a track’s processing chain."
+   ],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "note": "Exposes import and insert serializers for use by in-place edits.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Existing package conversion and native render tests still pass after exposing the serializers."
+      }
+     ]
+    },
+    {
+     "path": "src/package/edit.ts",
+     "note": "Adds version-aware track paths and one shared ordered insert-file list for package edits.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Temporary packages verify old outputs stay in tracks/main/, and appending after a disabled EQ preserves the played order."
+      },
+      {
+       "kind": "flag",
+       "line": 116,
+       "text": "An unpositioned Alpha record causes an append to write position: .inf and play Beta first. Equal numeric positions can also place a requested middle insert at the end because filename ordering wins."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "commands",
+   "title": "Route editing commands into packages",
+   "kicker": "Choose the package path before the old layout writer",
+   "intro": [
+    "The commands recognize a package and call its in-place writer. Track creation rejects the reserved main name. Import writes audio.yaml last and recovers incomplete attempts. Insert addition checks duplicate plugin handles and calculates the requested position from the same file list its writer uses."
+   ],
+   "files": [
+    {
+     "path": "src/commands/create.ts",
+     "note": "Routes package track creation through the new helper and rejects the retired output name.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The package edit test checks that adding a track preserves the existing lane and app state, and that duplicate and main names are refused."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/import.ts",
+     "note": "Copies a package import and writes its pin in audio.yaml instead of assets.yaml.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "A valid WAV copy forced to fail with a permission error is retried successfully after restoring permission, and the resulting package passes check."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/insert.ts",
+     "note": "Validates duplicate plugin handles and chooses a package insertion slot from the shared file chain.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The original duplicate-plugin probe now refuses missing or repeated handles before writing. Identified repeated instances pass check."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "tests-docs",
+   "title": "Record the supported edit surface",
+   "kicker": "Preservation checks and current documentation",
+   "intro": [
+    "The new tests check creation, import pinning, and insert ordering while preserving adjacent files. The reader test continues to cover refusal for commands that still have no package writer. The living model document lists the supported edits, and the active project plan records the layer’s progress."
+   ],
+   "files": [
+    {
+     "path": "src/package/edit.test.ts",
+     "note": "Covers in-place edits plus disabled-chain ordering, old output folders, duplicate handles, and import retry.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All seven package edit tests pass. Separate probes confirm all four fixes and expose missing/tied position boundaries."
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.test.ts",
+     "note": "Keeps the write-refusal contract for commands that remain unsupported.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All 17 reader tests pass, including the native render case and pre-version-16 output reading."
+      }
+     ]
+    },
+    {
+     "path": "docs/project-model.md",
+     "note": "Lists which commands now write package records and which still refuse them.",
+     "checks": []
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Records package creation, import, and insert edits as built while later edit commands remain next.",
+     "checks": []
+    }
+   ]
+  }
+ ]
+}
