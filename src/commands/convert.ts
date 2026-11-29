@@ -10,6 +10,16 @@ import { packageFiles } from '../package/write.js';
 // place whole, so an interrupted conversion never leaves the audio in
 // only one place it might lose.
 export function convertSong(root: string, name: string): { dir: string; version: number } {
+  // An earlier conversion that stopped after moving the song aside leaves
+  // it there, with nothing under songs/, so this comes before the lookup
+  // that would only say the song is gone.
+  const work = join(root, '.field', 'convert');
+  const original = join(work, `${name}.original`);
+  if (existsSync(original)) {
+    throw new Error(
+      `an earlier conversion left the song in ${projectPath(root, original)} — move it back to songs/${name} or delete it`,
+    );
+  }
   const project = loadProject(root);
   const song = songNamed(project, name);
   if (song === undefined) throw new Error(`no such song "${name}"`);
@@ -22,13 +32,6 @@ export function convertSong(root: string, name: string): { dir: string; version:
   }
   const target = join(root, 'songs', `${name}${SESSION_EXTENSION}`);
   if (existsSync(target)) throw new Error(`songs/${name}${SESSION_EXTENSION} already exists`);
-  const work = join(root, '.field', 'convert');
-  const original = join(work, `${name}.original`);
-  if (existsSync(original)) {
-    throw new Error(
-      `an earlier conversion left the song in ${projectPath(root, original)} — move it back to ${song.dir} or delete it`,
-    );
-  }
 
   const { version, files } = packageFiles(project, song);
   // The package is built from copies, so until it's in place the song's

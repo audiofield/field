@@ -182,6 +182,9 @@ describe('field song convert', () => {
     // One interrupted after the song moved aside leaves it there.
     createSong(root, 'brook');
     renameSync(join(root, 'songs/brook'), join(root, '.field/convert/brook.original'));
+    expect(() => convertSong(root, 'brook')).toThrow(
+      'an earlier conversion left the song in .field/convert/brook.original — move it back to songs/brook or delete it',
+    );
     createSong(root, 'brook');
     expect(() => convertSong(root, 'brook')).toThrow(
       'an earlier conversion left the song in .field/convert/brook.original — move it back to songs/brook or delete it',
