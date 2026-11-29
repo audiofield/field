@@ -283,6 +283,16 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
   return { version, files };
 }
 
+// An import's audio.yaml, for a file of the ledger's shape.
+export function importRecordText(asset: Asset, track?: string): string {
+  return importRecord(asset, posix.relative(`audio/${asset.name}`, asset.file), track);
+}
+
+// An insert's file, at `position` in its chain.
+export function insertRecordText(insert: Insert, position: number): string {
+  return yamlText(!isHostedInsert(insert) && insert.effect === 'eq' ? eqRecord(insert, position, true) : insertRecord(insert, position));
+}
+
 function importRecord(asset: Asset, from: string, track?: string): string {
   return yamlText({
     type: 'import',

@@ -10,7 +10,8 @@ import { assetsFileOrder, assetsFileSchema, projectSchema, songSchema, type Asse
 import { takenSongNames } from '../model/namespace.js';
 import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
 import { songDirOf } from '../model/project.js';
-import { refusePackageWrite } from '../package/read.js';
+import { addPackageImport } from '../package/edit.js';
+import { packageVersion } from '../package/read.js';
 
 export interface ImportOptions {
   // A rate that differs from the project's is a conversion cost, not an
@@ -111,7 +112,6 @@ export async function importAsset(
   if (!existsSync(join(songDir, 'song.yaml'))) {
     throw new Error(`song "${song}" does not exist`);
   }
-  refusePackageWrite(songDir, 'field import');
   if (!existsSync(sourcePath) || !statSync(sourcePath).isFile()) {
     throw new Error(`no such file: ${sourcePath}`);
   }
@@ -186,6 +186,20 @@ export async function importAsset(
   // working as declared.
   const file = `audio/${assetName}/${assetName}${ext}`;
   const destPath = join(songDir, 'audio', assetName, `${assetName}${ext}`);
+
+  // A song package pins each import in its own audio.yaml, beside its
+  // file, rather than in a ledger.
+  if (packageVersion(songDir) !== undefined) {
+    if (existsSync(join(songDir, 'audio', assetName))) {
+      throw new Error(`audio "${assetName}" already exists in "${song}" (use --name)`);
+    }
+    mkdirSync(join(songDir, 'audio', assetName), { recursive: true });
+    copyFileSync(sourcePath, destPath);
+    const sha256 = await sha256File(destPath);
+    const bytes = statSync(destPath).size;
+    addPackageImport(songDir, assetName, `${assetName}${ext}`, { sha256, bytes, header });
+    return { name: assetName, file, sha256, bytes, header, headerProblem };
+  }
 
   const { doc, assets: declared } = openLedger(songDir);
   // The declaration in assets.yaml is the existence marker, and it is

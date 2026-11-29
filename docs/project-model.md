@@ -230,10 +230,20 @@ Field keeps what only it has in keys and files the app reads past:
 
 The app opens a song with an effect kind it doesn't know read-only.
 
-The commands that edit a song don't write a package yet:
-`field track create`, `field import`, `field insert`, `field record`,
-`field choose`, `field generate`, and edits in `field ui` refuse one and
-name it, and `field fmt` leaves its files alone.
+Some of the commands that edit a song write a package in place, each
+writing only the files it changes, so what the app wrote around them
+stays as it was:
+
+- **`field track create`** writes the track's folder and a lane at the
+  end of the output's.
+- **`field import`** copies the file into `audio/<name>/` and pins it in
+  the `audio.yaml` beside it, since a package has no `assets.yaml`.
+- **`field insert`** writes the insert's own file, with a `position`
+  between its neighbours'.
+
+`field record`, `field choose`, `field generate`, and edits in
+`field ui` don't write a package yet. They refuse one and name it, and
+`field fmt` leaves its files alone.
 
 ## Tracks
 

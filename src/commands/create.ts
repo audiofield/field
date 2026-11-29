@@ -6,7 +6,8 @@ import { RESERVED_LABEL_NAME, RETIRED_OUTPUT_NAME, SONG_OUTPUT_NAME } from '../l
 import { songOrder, songSchema, trackOrder, trackSchema } from '../schema/index.js';
 import { canonicalizeDocument, stringifyCanonical, stringifyDocument } from '../yaml/emit.js';
 import { songDirOf } from '../model/project.js';
-import { refusePackageWrite } from '../package/read.js';
+import { addPackageTrack } from '../package/edit.js';
+import { packageVersion } from '../package/read.js';
 
 export function createSong(root: string, name: string): string {
   if (!isSlug(name)) throw new Error(`song name "${name}" must be a lowercase-slug`);
@@ -70,7 +71,10 @@ export function createTrack(root: string, song: string, name: string): string {
   if (!existsSync(join(songDir, 'song.yaml'))) {
     throw new Error(`song "${song}" does not exist (field song create ${song})`);
   }
-  refusePackageWrite(songDir, 'field track create');
+  if (name === RETIRED_OUTPUT_NAME) {
+    throw new Error(`"${RETIRED_OUTPUT_NAME}" is reserved — the song's output is "${SONG_OUTPUT_NAME}"`);
+  }
+  if (packageVersion(songDir) !== undefined) return addPackageTrack(songDir, name);
   const path = join(songDir, 'tracks', `${name}.yaml`);
   if (existsSync(path)) throw new Error(`track "${name}" already exists in "${song}"`);
   mkdirSync(join(songDir, 'tracks'), { recursive: true });
