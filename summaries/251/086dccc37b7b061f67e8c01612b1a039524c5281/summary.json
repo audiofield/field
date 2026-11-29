@@ -1,0 +1,189 @@
+{
+ "version": 1,
+ "name": "Field app audio compatibility",
+ "project": "",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 251,
+  "title": "Add pan_law to placements: equal power raised 3 dB for a mono source, as the Field app pans",
+  "head": "086dccc37b7b061f67e8c01612b1a039524c5281",
+  "headRef": "pan-law",
+  "base": "7c7c4c3652accc9cf05d322b811aa7db0225a5c7",
+  "baseRef": "session-packages",
+  "basePr": 250
+ },
+ "overview": {
+  "summary": [
+   "Field builds and plays songs by placing audio files and rendered tracks on other tracks. A placement applies its own gain and pan while the parent sums it. This change lets a mono source request the compensated equal-power pan law that the Field app writes, so its near channel can rise by 3 dB instead of only attenuating the far channel.",
+   "<div class=\"tblwrap\"><table class=\"tbl\"><thead><tr><th>Placement</th><th>Selected behavior</th></tr></thead><tbody><tr><td>No law, or <code>balance</code></td><td>Existing cosine balance; no boost</td></tr><tr><td><code>equal_power</code>, panned mono source</td><td>√2 · cos θ and √2 · sin θ, with unity at center</td></tr><tr><td>Stereo source or center pan</td><td>Existing balance behavior</td></tr></tbody></table></div>",
+   "The graph infers which sources are mono before producing a render plan. The native daemon applies the law in both offline renders and live playback. Existing balance plans keep their previous shape and cache keys; live session version 5 prevents older engines from ignoring the new law. The difference between Field’s cosine balance and the app’s linear balance remains outside this change."
+  ],
+  "cards": [
+   {
+    "id": "review",
+    "title": "Review result",
+    "html": "<p>Changes requested on <code>086dccc</code>. This head rebases the same pan-law patch onto session-package fixes. All three earlier findings remain: nested panning can be misclassified as mono, muted stereo content can alter a parent’s audible law, and explain merges routes that use different laws.</p>"
+   },
+   {
+    "id": "validation",
+    "title": "Validation",
+    "html": "<p>CLI build, typecheck, project-plan validation, native daemon build, and all 204 focused tests passed at this head with no skips, including session-package and landing regressions on the updated base. Temporary-project probes reproduced all three earlier findings. The full suite, hardware audio, Linux, and Windows were not exercised.</p>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "contract",
+   "title": "Choose a placement’s law",
+   "kicker": "An optional authored field preserves the existing default",
+   "intro": [
+    "A placement is an entry that plays a file, recorded take, or another track on its parent’s timeline. You can now set <code>pan_law: equal_power</code> beside its <code>pan</code>; omitting it keeps the existing balance law. The schema rejects unknown values and gives formatting a stable position for the new key."
+   ],
+   "files": [
+    {
+     "path": "src/schema/track.ts",
+     "note": "Adds the authored enum, balance default, and formatting order.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 114,
+       "text": "The new field never reaches the level-path model in src/model/levels.ts. Explain collapses hard-right balance and equal-power placements into one path with a count of two, even though their right-channel gains differ."
+      }
+     ]
+    },
+    {
+     "path": "docs/tracks.md",
+     "note": "Documents compensated equal power, source classification, and its placement syntax."
+    }
+   ]
+  },
+  {
+   "id": "planning",
+   "title": "Decide where equal power applies",
+   "kicker": "The graph knows the source before the daemon sees a stereo stem",
+   "intro": [
+    "Every built track is rendered as stereo, even when its source content is mono. The graph therefore inspects file channel metadata, chosen recorded takes, nested placements, inserts, and arriving cables to decide which requested laws can change the audio. The stem planner writes <code>pan_law</code> only for a panned source classified as mono, so unaffected plans retain their existing cache identities."
+   ],
+   "files": [
+    {
+     "path": "src/graph/graph.ts",
+     "note": "Infers source mono status and supplies qualifying refs to each stem plan.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 375,
+       "text": "Muted placements remain in mono inference after the actual planner removes them. Adding a muted stereo file to an otherwise unchanged mono child removes its parent’s equal-power law and lowers a hard-right sample from 0.28284 to 0.2."
+      },
+      {
+       "kind": "flag",
+       "line": 381,
+       "text": "The recursive check ignores a child placement’s own pan. Two mono files panned left and right create a stereo child, but its parent still applies the mono boost; a rendered [0.2, 0.4] pair becomes [0.1082, 0.5226] instead of the stereo balance [0.1414, 0.4]."
+      }
+     ]
+    },
+    {
+     "path": "src/generators/stem.ts",
+     "note": "Adds the optional planned law to direct and looped clips and includes it in canonical ordering.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The pan-law tests passed the unchanged balance action-key comparison, center omission, and direct mono/stereo plan cases."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "dsp",
+   "title": "Render the selected law",
+   "kicker": "One gain function serves the native mixing paths",
+   "intro": [
+    "The native daemon receives a resolved clip plan with sample positions and a selected law. Its new <code>panGains</code> helper keeps balance as the default and computes compensated equal-power channel gains when requested. The offline plan validator accepts only the non-default spelling, rather than silently ignoring an unsupported law."
+   ],
+   "files": [
+    {
+     "path": "native/audiod/src/dsp/mixdown.h",
+     "note": "Declares the per-clip law flag and shared gain function."
+    },
+    {
+     "path": "native/audiod/src/dsp/mixdown.cpp",
+     "note": "Computes the two laws and applies the chosen gains while summing.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All seven pan-law tests passed with the built daemon, including mono gains at center and hard pan and unchanged stereo output."
+      }
+     ]
+    },
+    {
+     "path": "native/audiod/src/plan.cpp",
+     "note": "Validates the optional plan field and refuses values other than equal_power."
+    },
+    {
+     "path": "native/audiod/src/render.cpp",
+     "note": "Copies the validated plan law into each native clip."
+    }
+   ]
+  },
+  {
+   "id": "live",
+   "title": "Carry the law into live playback",
+   "kicker": "Version 5 makes the added meaning explicit",
+   "intro": [
+    "A live session describes the same placements as the offline stem plan, with file and track windows instead of materialized clips. The compiler copies the selected law into these windows, and the daemon uses the shared gain function both for arranged content and for the live-input overlay. Both ends move to session version 5 so an older engine refuses the new meaning."
+   ],
+   "files": [
+    {
+     "path": "src/audiod/session.ts",
+     "note": "Adds the optional window law and raises the live wire version to 5."
+    },
+    {
+     "path": "src/graph/live.ts",
+     "note": "Copies a planned clip’s law into the live window."
+    },
+    {
+     "path": "native/audiod/src/live.h",
+     "note": "Stores the selected law on native windows."
+    },
+    {
+     "path": "native/audiod/src/live.cpp",
+     "note": "Reads version 5 windows and uses the shared panning helper for playback and overlay mixing.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The twelve live-session tests passed, including offline/live identity, socket playback, ramps, locate, and session swaps."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "tests",
+   "title": "Exercise plans and rendered samples",
+   "kicker": "New audio cases plus existing typed fixtures",
+   "intro": [
+    "The new tests use imported mono and stereo files to check the public build/check interfaces, cache identity, and native rendered samples. The existing cable and solo fixture builders acquire the new default field so their typed placements continue to match the loaded model."
+   ],
+   "files": [
+    {
+     "path": "src/graph/pan-law.test.ts",
+     "note": "Adds seven cases for classification, cache keys, validation, and rendered channel gains.",
+     "checks": [
+      {
+       "kind": "context",
+       "text": "The added cases do not cover nested child pans, muted stereo entries, or explain’s route grouping; the separate review probes exposed those gaps."
+      }
+     ]
+    },
+    {
+     "path": "src/model/cables.test.ts",
+     "note": "Adds the balance law to the shared input-entry fixture."
+    },
+    {
+     "path": "src/model/solo.test.ts",
+     "note": "Adds the balance law to the solo fixture’s input entries."
+    }
+   ]
+  }
+ ]
+}
