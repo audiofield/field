@@ -720,6 +720,35 @@ describe('reading a song package', () => {
     });
   });
 
+  describe("a looped part's seams", () => {
+    // The last repetition fades out where the take stops, as any part does.
+    const windows = () => audio('track-1').map((e) => [e.at ?? 0, e.duration, e.source_offset, e.fade_in, e.fade_out]);
+    beforeEach(() => {
+      take('take-1', 1000, () => 0.25);
+      write('tracks/track-1/track.yaml', 'name: track-1\n');
+      write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(1000)}\n`);
+      lane('master', 'track-1');
+    });
+
+    it('joins repetitions with no fade where the loop has none', () => {
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(300)}\nloop: { every: ${f(100)} }\n`);
+      expect(windows()).toEqual([
+        [0, 100, 0, 0, 0],
+        [100, 100, 0, 0, 0],
+        [200, 100, 0, 0, 50],
+      ]);
+    });
+
+    it("crossfades each seam for the loop's fade, reading on into the file", () => {
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(300)}\nloop: { every: ${f(100)}, fade: ${f(10)} }\n`);
+      expect(windows()).toEqual([
+        [0, 110, 0, 0, 10],
+        [100, 110, 0, 10, 10],
+        [200, 100, 0, 10, 50],
+      ]);
+    });
+  });
+
   it('warns of a loop past the 4096 repetitions the app plays, and plays those', async () => {
     take('take-1', 100, () => 0.25);
     write('tracks/track-1/track.yaml', 'name: track-1\n');

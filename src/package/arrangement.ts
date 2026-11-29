@@ -96,6 +96,11 @@ export interface Lowering {
   // Placements whose loop repeats past what the app plays, which plays
   // only their first repetitions here.
   capped: Set<string>;
+  // Where a looped placement's repetitions begin and end, in song frames:
+  // with the loop's fade, which a seam there crossfades for, or, for a
+  // loop with no fade, as a seam its repetitions join at with none.
+  loopSeams?: Map<number, number>;
+  loopJoins?: Set<number>;
 }
 
 // The most repetitions one placement plays, as the app counts them; past
@@ -187,6 +192,17 @@ function expand(
   const nodes: Node[] = [];
   for (const rep of repetitions(p, duration, low)) {
     const from = shift + p.at + rep.start;
+    // A loop's edges, each repetition's start, end, and slot end, where the
+    // listener hears them, as the app marks them.
+    if (p.loop !== undefined) {
+      const slotEnd = Math.min(window.hi, from + p.loop.every);
+      for (const edge of [Math.max(window.lo, from), Math.min(window.hi, from + rep.length), slotEnd]) {
+        if ((edge >= visible.lo && edge < visible.hi) || edge === visible.hi) {
+          if (p.loop.fade > 0) low.loopSeams?.set(edge + p.slip, p.loop.fade);
+          else low.loopJoins?.add(edge + p.slip);
+        }
+      }
+    }
     const sits = clip(clip({ lo: from, hi: from + rep.length }, visible), window);
     const seen = clip({ lo: sits.lo + p.slip, hi: sits.hi + p.slip }, { lo: 0, hi: Infinity });
     const gap = clip(clip({ lo: from + rep.length, hi: from + rep.slot }, visible), window);
@@ -365,12 +381,30 @@ export function playedWindows(
     const wa = windows.get(a);
     const wb = b !== undefined ? windows.get(b) : undefined;
     if (b === undefined || b.lo !== a.hi) {
-      if (wa !== undefined && !endsOwnImport(a)) wa.fadeOut = fadeOf(a);
+      if (wa !== undefined && (!endsOwnImport(a) || low.loopSeams?.has(a.hi))) wa.fadeOut = fadeOf(a);
       if (wb !== undefined && b!.lo > 0) wb.fadeIn = fadeOf(b!);
       continue;
     }
     // One file playing on into another part's run: no seam to fade.
     if (playsOn(a.piece, b.piece)) continue;
+    if (wa !== undefined && wb !== undefined) {
+      // A loop's own seam with a fade crossfades for the fade, or as much
+      // of it as half the next run and the rest of A's file allow, A
+      // reading on into its file.
+      const loopFade = low.loopSeams?.get(a.hi);
+      if (loopFade !== undefined) {
+        const rest = low.audio.get(a.piece!.audio)!.frames - (a.hi - a.piece!.shift);
+        const n = Math.min(loopFade, Math.floor((b.hi - b.lo) / 2), rest);
+        if (n > 0) {
+          wa.duration += n;
+          wa.fadeOut = n;
+          wb.fadeIn = n;
+          continue;
+        }
+      }
+      // A loop with no fade joins its repetitions as one take.
+      if (a.piece!.part === b.piece!.part && low.loopJoins?.has(a.hi)) continue;
+    }
     if (wa !== undefined && wb !== undefined) {
       // The crossfade lies inside B's run where A has audio past the seam,
       // else inside A's where B has audio before it, each side reading on

@@ -699,7 +699,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     const windows = playedWindows(
       parts.map((p) => p.p),
       parts.flatMap((p) => p.over),
-      { comps: compPlacements, audio, missing, capped },
+      { comps: compPlacements, audio, missing, capped, loopSeams: new Map(), loopJoins: new Set() },
       Math.round(0.005 * rate),
       spansOf,
     );
