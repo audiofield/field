@@ -17,7 +17,7 @@ import { MeterMap, TempoMap } from '../time/tempo.js';
 import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
 import { appendLedgerRow, openLedger } from './import.js';
 import { songAtDir, songDirOfPath } from './transport.js';
-import { refusePackageWrite } from '../package/read.js';
+import { refusePackageWrite, songOrigin } from '../package/read.js';
 import { writePackageTake } from '../package/edit.js';
 import { flicksOf } from '../package/flicks.js';
 
@@ -55,6 +55,17 @@ export function recordNodeFor(project: LoadedProject, trackLabel: string): Recor
   // to say so: a take lands as audio of its own on the track, counted
   // from the song's start.
   if (song.package !== undefined) {
+    // The app plays no parts on the output, and a package can't hold a
+    // MIDI take yet, so neither arms: a performance must never be
+    // captured where it can't land.
+    if (track.data.name === SONG_OUTPUT_NAME) {
+      throw new Error(`the output, ${SONG_OUTPUT_NAME}, doesn't record in a song package — record onto a track and place it`);
+    }
+    if (track.data.instrument !== undefined) {
+      throw new Error(
+        `${track.data.name} records MIDI for ${track.data.instrument}, which a song package can't hold yet (song-packages.md §9.3)`,
+      );
+    }
     const entry = inputEntrySchema.parse({ record: {} }) as InputEntry;
     return { song, trackName: track.data.name, node: track.data.name, entry, instrument: track.data.instrument };
   }
@@ -220,7 +231,9 @@ function beginLanding(root: string, take: AnyTake): Landing {
   if (
     assets.some((a) => a.name === take.id) ||
     takenSongNames(songDir).has(take.id) ||
-    (song.package !== undefined && existsSync(join(songDir, 'audio', take.id)))
+    // A take is landed once its part, which a landing writes last, exists;
+    // before that, a landing that stopped partway is simply done again.
+    (song.package !== undefined && existsSync(join(songDir, 'tracks', trackName, 'parts', `${take.id}.yaml`)))
   ) {
     throw new Error(`"${take.id}" is already a name in ${song.name} — was this take landed already?`);
   }
@@ -392,6 +405,9 @@ async function landPackageTake(landing: Landing, take: Take): Promise<LandedTake
   const frames = Math.round((header.frames * trackRate) / header.sampleRate);
   const skipped = Math.max(0, -placedAt);
   const flicks = (samples: number) => flicksOf(samples, trackRate);
+  // Song time 0 is where the song's addition starts on its source, so a
+  // take's source position counts from there.
+  const { source, start: sourceStart } = songOrigin(songDir);
   writePackageTake(songDir, trackName, {
     id: take.id,
     record: {
@@ -399,7 +415,7 @@ async function landPackageTake(landing: Landing, take: Take): Promise<LandedTake
       recording: 'punch',
       file: `${take.id}.wav`,
       track: trackName,
-      started: { source: 's1', at: flicks(placedAt) },
+      started: { source, at: sourceStart + flicks(placedAt) },
       latency,
       device: take.device,
       input: take.input,
@@ -421,9 +437,9 @@ async function landPackageTake(landing: Landing, take: Take): Promise<LandedTake
       ],
     },
     part: {
-      source: 's1',
+      source,
       comp: take.id,
-      ...(placedAt > 0 ? { at: flicks(placedAt) } : {}),
+      ...(sourceStart + flicks(Math.max(0, placedAt)) !== 0 ? { at: sourceStart + flicks(Math.max(0, placedAt)) } : {}),
       duration: flicks(frames - skipped),
     },
   });

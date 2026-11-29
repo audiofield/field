@@ -104,4 +104,29 @@ describe('recording into a song package', () => {
     await landTake(root, transaction('take-20260907-100000', 0));
     expect(bass()).toEqual([expect.objectContaining({ at: 0, duration: 4680, source_offset: 120 })]);
   });
+
+  it("places a take on the source the song's addition plays, counted from where it starts", () => {
+    write('time/a.yaml', 'source: s7\nrange: [14700000]\nat: start\ntempo: 120\n'); // source frame 1000
+    return landTake(root, transaction('take-20260907-100000', 48000)).then(() => {
+      const part = readFileSync(join(pkg, 'tracks/bass/parts/take-20260907-100000.yaml'), 'utf8');
+      // source frame 1000 plus the 47880 the take was heard at
+      expect(part).toMatch(/^source: s7\ncomp: take-20260907-100000\nat: 718536000\n/);
+      expect(bass()).toEqual([expect.objectContaining({ at: 47880, duration: 4800 })]);
+    });
+  });
+
+  it("refuses to arm the output, whose parts the app doesn't play, and a MIDI track, before capturing anything", () => {
+    expect(() => recordNodeFor(loadProject(root), '//songs/creek/track:master')).toThrow("the output, master, doesn't record in a song package");
+    write('tracks/bass/track.yaml', 'name: bass\ninstrument: pad\n');
+    expect(() => recordNodeFor(loadProject(root), '//songs/creek/track:bass')).toThrow('bass records MIDI for pad, which a song package can');
+  });
+
+  it('lands a take again where an earlier landing stopped before writing its part', async () => {
+    const take = transaction('take-20260907-100000', 48000);
+    mkdirSync(join(pkg, 'audio/take-20260907-100000'), { recursive: true });
+    writeFileSync(join(pkg, 'audio/take-20260907-100000/take-20260907-100000.wav'), 'half a file');
+    await landTake(root, take);
+    expect(bass().map((e) => e.audio)).toEqual(['take-20260907-100000']);
+    expect((await check(root)).ok).toBe(true);
+  });
 });

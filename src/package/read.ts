@@ -111,6 +111,22 @@ function idOrder(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+// Where a plain addition starts on its source: song time 0 is that
+// source position.
+function origin(addition: Yaml): { source: string; start: number } {
+  return { source: str(addition['source']) ?? 's1', start: int(list(addition['range'])[0]) ?? 0 };
+}
+
+// The source a song's one addition plays and where it starts on it, as
+// the reader places parts: what a new part's source position counts from.
+export function songOrigin(songDirAbs: string): { source: string; start: number } {
+  const plays = yamlNames(join(songDirAbs, 'time'))
+    .map((id) => ({ id, data: readYaml(join(songDirAbs, 'time', `${id}.yaml`)) ?? {} }))
+    .filter((a) => a.data['type'] === undefined || a.data['type'] === 'addition')
+    .sort((a, b) => idOrder(a.id, b.id));
+  return plays[0] !== undefined ? origin(plays[0].data) : { source: 's1', start: 0 };
+}
+
 export function readPackage(songDirAbs: string, songDir: string, version: number): PackageSong {
   const diagnostics: PackageDiagnostic[] = [];
   const warn = (file: string, message: string) => diagnostics.push({ file: `${songDir}/${file}`, message, severity: 'warning' });
@@ -151,9 +167,8 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       const n = int(m['numerator']);
       const d = int(m['denominator']);
       if (n !== undefined && n > 0 && d !== undefined && [1, 2, 4, 8, 16, 32].includes(d)) meter = { numerator: n, denominator: d };
-      source = str(data['source']) ?? 's1';
+      ({ source, start: sourceStart } = origin(data));
       const range = list(data['range']);
-      sourceStart = int(range[0]) ?? 0;
       sourceEnd = int(range[1]) ?? Infinity;
       if ((fraction(data['speed']) ?? 1) !== 1) warn(`time/${first.id}.yaml`, 'plays at another speed, which this Field does not play yet');
       if (int(data['downbeat']) !== undefined && int(data['downbeat']) !== sourceStart) {
