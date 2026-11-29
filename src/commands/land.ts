@@ -231,9 +231,7 @@ function beginLanding(root: string, take: AnyTake): Landing {
   if (
     assets.some((a) => a.name === take.id) ||
     takenSongNames(songDir).has(take.id) ||
-    // A take is landed once its part, which a landing writes last, exists;
-    // before that, a landing that stopped partway is simply done again.
-    (song.package !== undefined && existsSync(join(songDir, 'tracks', trackName, 'parts', `${take.id}.yaml`)))
+    (song.package !== undefined && packageTakeTaken(songDir, trackName, take.id))
   ) {
     throw new Error(`"${take.id}" is already a name in ${song.name} — was this take landed already?`);
   }
@@ -382,6 +380,18 @@ export async function landTake(root: string, take: Take, options: LandOptions = 
   };
   finishLanding(landing, { name: take.id, file, sha256, bytes, header }, row);
   return landed(landing, file, row, header.frames, header.sampleRate);
+}
+
+// Whether a take's id is already used in a package, so landing it would
+// overwrite audio: landed on this track, which its part, written last,
+// says, or recorded on another, which its record says. A landing that
+// stopped partway on this track has no part yet and is done again.
+function packageTakeTaken(songDir: string, trackName: string, id: string): boolean {
+  if (existsSync(join(songDir, 'tracks', trackName, 'parts', `${id}.yaml`))) return true;
+  const record = join(songDir, 'audio', id, 'audio.yaml');
+  if (!existsSync(record)) return false;
+  const doc = parseDocument(readFileSync(record, 'utf8')).toJS() as Record<string, unknown> | null;
+  return doc?.['track'] !== trackName;
 }
 
 // A take into a song package, as the app lands one an outside tool

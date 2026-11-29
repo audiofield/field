@@ -241,8 +241,11 @@ stays as it was:
 - **`field insert`** writes the insert's own file, with a `position`
   between its neighbours'.
 
-- **`field record`** arms any track of a package, which needs no
-  `record:` entry, and lands each audio take as the app does: its file
+- **`field record`** arms a track of a package with no `record:`
+  entry, as the app records on any track, but not the output, whose
+  parts the app doesn't play, and not a track with an `instrument`,
+  since a package can't hold a MIDI take yet. Both refuse before
+  anything is captured. It lands each audio take as the app does: its file
   and its record, with its pin and where it started, in
   `audio/<take>/`, then a comp that places the whole file, then a part
   raised above every other part on the track, so the newest take plays

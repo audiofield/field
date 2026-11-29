@@ -129,4 +129,15 @@ describe('recording into a song package', () => {
     expect(bass().map((e) => e.audio)).toEqual(['take-20260907-100000']);
     expect((await check(root)).ok).toBe(true);
   });
+
+  it("refuses a take id that another track's take already holds, leaving that audio as it was", async () => {
+    write('tracks/keys/track.yaml', 'name: keys\n');
+    write('tracks/master/inputs/keys.yaml', 'position: 2\nnumber: 2\n');
+    await landTake(root, transaction('take-20260907-100000', 48000));
+    const before = readFileSync(join(pkg, 'audio/take-20260907-100000/take-20260907-100000.wav'));
+    const again = { ...transaction('take-20260907-100000', 0, 100), track: '//songs/creek/track:keys' };
+    writeFileSync(join(root, '.field/recording/take-20260907-100000/manifest.json'), JSON.stringify(again));
+    await expect(landTake(root, again)).rejects.toThrow('"take-20260907-100000" is already a name in creek');
+    expect(readFileSync(join(pkg, 'audio/take-20260907-100000/take-20260907-100000.wav'))).toEqual(before);
+  });
 });
