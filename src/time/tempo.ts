@@ -271,3 +271,14 @@ export class MeterMap {
     }
   }
 }
+
+// A tick as the array form of musical time spells it: [bar, beat, tick],
+// 1-indexed, with trailing 1s left off, so bar 17's downbeat is [17].
+export function musicalPosition(meter: MeterMap, ticks: number): number[] {
+  const parts = meter
+    .format(Math.max(0, ticks))
+    .split('.')
+    .map((p) => Number(p));
+  while (parts.length > 1 && parts[parts.length - 1] === 1) parts.pop();
+  return parts;
+}

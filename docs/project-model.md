@@ -226,6 +226,13 @@ Field keeps what only it has in keys and files the app reads past:
   beside the app's level and pan. A second placement of one child is a
   lane file of its own, `<child>.2.yaml`, that says `track: <child>`.
 - A part holds `fade_in` and `fade_out`, in samples.
+- A placement in bars is a part with `anchor: bar` and its position,
+  such as `bar: [9]` or `bar: [2, 3]`, counted from where the song's
+  bars begin. It's placed by that position, so a tempo change moves its
+  start to its bar, and its audio plays unstretched. Its `at`, which the
+  Field app plays, is kept in step. A placement in samples is a part
+  anchored to its time, the default, and stays put when the tempo
+  changes. Both programs follow the same rule (song-packages.md §9.8).
 - An EQ holds `normalize: false`.
 - field-cli's own effects keep their kinds: `limit`, `plate`, `hall`,
   and `freeverb`, field-cli's Freeverb. `effect: reverb` is the Field

@@ -5,7 +5,8 @@ import { isSlug } from '../ids.js';
 import { SONG_OUTPUT_NAME } from '../labels.js';
 import { playedWindows, type Audio, type Comp, type Loop, type Pick, type Placement } from './arrangement.js';
 import { CHANNEL_BANDS, eqInsert, MASTER_BANDS } from './eq.js';
-import { convertFrames, framesOf } from './flicks.js';
+import { MeterMap, TempoMap, type MeterEvent } from '../time/tempo.js';
+import { convertFrames, FLICKS_PER_SECOND, framesOf } from './flicks.js';
 
 // A song package, the layout the Field app saves a song in (docs/
 // project-model.md "Song packages"): a folder for each track, a file for
@@ -180,6 +181,13 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   // addition's range it plays nowhere.
   const songFlicks = (onSource: string, position: number): number | undefined =>
     onSource === source && position >= sourceStart && position < sourceEnd ? position - sourceStart : undefined;
+
+  // A position in bars, beats, and ticks, as flicks from the song's start,
+  // through the song's one tempo and meter.
+  const barTempo = new TempoMap([{ at: 0, bpm: tempo }], FLICKS_PER_SECOND);
+  const barMeter = new MeterMap([{ at: 0, ...meter } as MeterEvent]);
+  const barFlicks = (position: number[]) =>
+    Math.round(barTempo.ticksToSamples(barMeter.positionTicks(position[0]!, position[1] ?? 1, position[2] ?? 1)));
 
   const song: Yaml = {
     name: songFile['name'],
@@ -489,9 +497,12 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       if (num(data['head']) || num(data['tail'])) warn(file, 'plays a head or a tail past its window, which this Field does not play yet');
       // The part's window on the song: the addition plays its source from
       // `sourceStart`, so a part that starts before it still plays from
-      // where the song begins, and nothing past `sourceEnd` plays.
+      // where the song begins, and nothing past `sourceEnd` plays. A part
+      // anchored to its bar is placed by its bar, which counts from where
+      // the addition starts its bars, and its `at` is only kept in step.
       if ((str(data['source']) ?? 's1') !== source) continue;
-      const onSong = (int(data['at']) ?? 0) - sourceStart;
+      const bar = data['anchor'] === 'bar' ? barPosition(data['bar']) : undefined;
+      const onSong = bar !== undefined ? barFlicks(bar) : (int(data['at']) ?? 0) - sourceStart;
       const raised = map(data['raised']);
       const stamp = Date.parse(String(raised['at']));
       parts.push({
@@ -579,6 +590,13 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         };
       });
   }
+}
+
+// A part's `bar`: one to three positive whole numbers, bar, beat, and tick,
+// as musical time spells a position, or undefined for any other value.
+function barPosition(value: unknown): number[] | undefined {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 3) return undefined;
+  return value.every((v) => Number.isSafeInteger(v) && (v as number) >= 1) ? (value as number[]) : undefined;
 }
 
 // The path audio.yaml's `file` names, relative to its own folder, as a

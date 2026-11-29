@@ -4,7 +4,7 @@ import { Document, isPair, isScalar, visit } from 'yaml';
 import { SONG_OUTPUT_NAME } from '../labels.js';
 import type { LoadedProject, LoadedSong } from '../model/project.js';
 import { isHostedInsert, type Asset, type EqBand, type InputEntry, type Insert, type Track } from '../schema/index.js';
-import { TempoMap } from '../time/tempo.js';
+import { MeterMap, musicalPosition, TempoMap } from '../time/tempo.js';
 import { CHANNEL_BANDS } from './eq.js';
 import { flicksOf } from './flicks.js';
 
@@ -25,7 +25,7 @@ export interface PackageFiles {
 }
 
 // Keys whose maps and lists the app writes on one line.
-const FLOW = new Set(['meter', 'range', 'raised', 'loop', 'started']);
+const FLOW = new Set(['meter', 'range', 'raised', 'loop', 'started', 'bar']);
 
 export function yamlText(value: Record<string, unknown>): string {
   const doc = new Document(value);
@@ -36,7 +36,9 @@ export function yamlText(value: Record<string, unknown>): string {
       }
     },
   });
-  return doc.toString({ lineWidth: 0 });
+  // The app pads a flow map, `{ source: s1, at: 0 }`, and not a flow
+  // list, `[0]`.
+  return doc.toString({ lineWidth: 0 }).replace(/\[ ([^[\]\n]*?) \]/g, '[$1]');
 }
 
 // The UUID the app gives a song with no identity of its own, made from
@@ -145,6 +147,7 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
     // A musical window projects at the rate the track renders at, as the
     // graph projects it.
     const tempoMap = new TempoMap(time.tempo, rate);
+    const meterMap = new MeterMap(time.meter);
     files.set(
       `${folder}/track.yaml`,
       yamlText({
@@ -258,6 +261,9 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
         yamlText({
           source: 's1',
           comp: id,
+          // A musical placement keeps its bar through a tempo change, so its
+          // part is anchored to it, with `at` kept in step (§9.8).
+          ...(entry.anchor === 'musical' ? { anchor: 'bar', bar: musicalPosition(meterMap, entry.at) } : {}),
           ...(start !== 0 ? { at: flicks(start) } : {}),
           duration: flicks(length),
           ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),

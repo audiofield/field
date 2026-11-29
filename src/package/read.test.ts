@@ -408,6 +408,22 @@ describe('reading a song package', () => {
     ]);
   });
 
+  it("places a part anchored to its bar by its bar, which a tempo change moves", () => {
+    write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n');
+    take('take-1', 6000, () => 0.25);
+    write('tracks/track-1/track.yaml', 'name: track-1\n');
+    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(6000)}\n`);
+    // `at` is stale, as a write before a tempo change would leave it; the
+    // bar decides.
+    write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [2, 3]\nat: ${f(100)}\nduration: ${f(4000)}\n`);
+    lane('master', 'track-1');
+    // Bar 2, beat 3 at 120 in 4/4 is 6 beats in, 3 s.
+    expect(audio('track-1')[0]).toMatchObject({ at: 144000, duration: 4000 });
+    write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 60\nmeter: { numerator: 4, denominator: 4 }\n');
+    // At 60 the same bar and beat are 6 s in, and the audio isn't stretched.
+    expect(audio('track-1')[0]).toMatchObject({ at: 288000, duration: 4000 });
+  });
+
   it('warns of a loop past the 4096 repetitions the app plays, and plays those', async () => {
     take('take-1', 100, () => 0.25);
     write('tracks/track-1/track.yaml', 'name: track-1\n');

@@ -155,6 +155,15 @@ describe('field song convert', () => {
     expect((await check(root)).ok).toBe(true);
   });
 
+  it('anchors a placement in bars to its bar, and one in samples to its time', async () => {
+    await legacySong();
+    convertSong(root, 'creek');
+    const keys = readFileSync(join(root, 'songs/creek.field/tracks/keys/parts/keys-1.yaml'), 'utf8');
+    expect(keys).toMatch(/^source: s1\ncomp: keys-1\nanchor: bar\nbar: \[2\]\nat: /);
+    const kick = readFileSync(join(root, 'songs/creek.field/tracks/kick/parts/kick-1.yaml'), 'utf8');
+    expect(kick).not.toContain('anchor');
+  });
+
   it("refuses what a package can't hold yet, naming it, and leaves the song as it was", async () => {
     await source('riff', 1000, () => 0.25);
     createTrack(root, 'creek', 'keys');
