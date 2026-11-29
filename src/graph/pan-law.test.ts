@@ -49,7 +49,7 @@ function placing(track: string, entry: string): void {
 }
 
 const clips = async (label: string) =>
-  (await explainLabel(root, label)).parameters['clips'] as { pan?: number; pan_law?: string }[];
+  (await explainLabel(root, label)).parameters?.['clips'] as { pan?: number; pan_law?: string }[];
 
 // The sample the middle of the render plays on each side.
 function sides(track: string): [number, number] {
