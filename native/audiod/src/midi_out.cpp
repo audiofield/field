@@ -560,11 +560,13 @@ void MidiOutputs::take (Output& output, const MidiBlock& block, juce::int64 from
             return;
         // A window holds a wrap at its end and not one at its start, so a
         // wrap where one block's window meets the next is pushed once.
-        if (offset > from)
+        // Events can start behind the clock's window, and the notes they
+        // start still end at a wrap the clock already crossed.
+        if (offset > eventsFrom)
         {
             const double ms = msAt (offset);
             push (output, Entry::wrap (ms));
-            if (schedule.clock)
+            if (schedule.clock && offset > from)
             {
                 push (output, Entry::message (ms, { clockStop }));
                 positionClock (output, (size_t) (std::lower_bound (pulses.begin(), pulses.end(), block.wrapFrom) - pulses.begin()), ms);
@@ -1243,6 +1245,27 @@ std::string checkHeld()
             return "held: a replacement's note inside the last block's window did not leave, or a pulse left twice";
         if (! closeTo (h.log[4].ms, msOf (testBlock)))
             return "held: a replacement's note inside the last block's window did not leave at the block's start";
+    }
+    {
+        // With lead 512 in a loop to 1200, the block at 512 takes the wrap.
+        // A replacement's note at 1100 is read by the block at 1024, and
+        // the wrap still ends it, as it would for an output opened there.
+        // The unchanged clock moves the gear at that wrap once.
+        Harness h;
+        const juce::String clock = R"("clock":{"pulses":[0,300,600,900]})";
+        h.open (R"({"name":"held","source":"Held","rate":48000,"lead":512,"events":[],)" + clock + "}");
+        h.block (0, 0.0, true, 0, 1200);
+        h.block (testBlock, msOf (testBlock), true, 0, 1200);
+        h.serve (msOf (testBlock));
+        h.open (R"({"name":"held","source":"Held","rate":48000,"lead":512,"events":[{"sample":1100,"midi":[159,62,100]}],)" + clock + "}");
+        h.block (2 * testBlock, msOf (2 * testBlock), true, 0, 1200);
+        h.serve (1.0e9);
+        if (h.sent() != Bytes { { clockStart }, { clockPulse }, { clockPulse }, { clockPulse }, { clockPulse },
+                                { clockStop }, { songPosition, 0, 0 }, { clockContinue }, { clockPulse }, { clockPulse },
+                                { 0x9f, 62, 100 }, { 0x8f, 62, 0 }, { clockPulse } })
+            return "held: a wrap the last block's window took did not end a replacement's note before it, or moved the clock twice";
+        if (! closeTo (h.log[11].ms, msOf (2 * testBlock)))
+            return "held: a replacement's note before a wrap the last block's window took did not end at the block's start";
     }
     {
         Harness h;
