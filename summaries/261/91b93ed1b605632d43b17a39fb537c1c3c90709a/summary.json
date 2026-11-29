@@ -1,0 +1,270 @@
+{
+ "version": 1,
+ "name": "Shared song package effects",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 261,
+  "title": "Name field-cli's Freeverb insert freeverb, leaving reverb for the Field app's, and record the format decisions",
+  "head": "91b93ed1b605632d43b17a39fb537c1c3c90709a",
+  "headRef": "freeverb",
+  "base": "6f21eabc95e84a2efc17fb8e310853a61c6dd9dd",
+  "baseRef": "gain-effect",
+  "basePr": 259
+ },
+ "overview": {
+  "summary": [
+   "Freeverb is the deterministic reverb that field-cli renders. The app uses <code>reverb</code> for a different algorithm. Songs shared between the two programs need one effect name to identify one algorithm, so this change gives the CLI effect the name <code>freeverb</code> throughout the authoring and playback paths.",
+   "The signal processing and its parameters stay the same. A CLI-layout song must use the new spelling; an app package that names <code>reverb</code> receives a warning and plays without that unsupported effect. Package conversion preserves <code>freeverb</code> directly, without translating effect names.",
+   "The package plan also records decisions for passing through unsupported effects, carrying generated render keys, and anchoring parts to time or bars. Those decisions describe later app and format work; this code change implements the effect rename."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Names in this review",
+    "html": "<ul class=\"tight\"><li><b>Insert:</b> one effect in a track's ordered processing chain.</li><li><b>Freeverb:</b> the CLI's existing deterministic algorithm, now written <code>effect: freeverb</code>.</li><li><b>Render plan:</b> the sample-based request the native daemon processes offline.</li><li><b>Live session:</b> the compiled graph the daemon plays in real time.</li></ul>"
+   },
+   {
+    "id": "validation",
+    "title": "Review result and validation",
+    "html": "<p>Both earlier findings are verified fixed: the property harness emits <code>freeverb</code>, and the living guides use the new effect name. The native-backed focused suite passes all 178 tests without skips, including all 28 effect properties and the offline/live goldens.</p><p>CLI and UI builds, typecheck, project validation, bloom validation, and a real package conversion/reserved-name probe passed. Native/build inputs are unchanged from the retained exact renamed snapshot.</p>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "contract",
+   "title": "Give Freeverb one format name",
+   "kicker": "The authoring and live-session schemas accept freeverb",
+   "intro": [
+    "An insert's <code>effect</code> field identifies the algorithm that should run. Both the track schema and live-session schema replace the old <code>reverb</code> discriminant with <code>freeverb</code>. Parameters and tail-length arithmetic are unchanged.",
+    "The alpha CLI intentionally rejects the old authoring spelling. This is a rename with fail-closed version skew: a daemon that does not recognize the new name refuses it rather than silently choosing an effect."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/schema/effects.ts",
+     "note": "The track schema accepts freeverb with the existing mix, decay, predelay, and damping parameters.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The six corrected Freeverb fixtures now pass schema validation and reach the native DSP property assertions."
+      }
+     ]
+    },
+    {
+     "path": "src/audiod/session.ts",
+     "note": "The live wire schema and analytic tail-growth switch use the same new effect name."
+    },
+    {
+     "path": "src/commands/plugins.test.ts",
+     "note": "Unknown-effect diagnostics must suggest freeverb while built-in parameter errors retain their own messages."
+    }
+   ]
+  },
+  {
+   "id": "engine",
+   "title": "Run the same processor offline and live",
+   "kicker": "Native dispatch changes the name without changing the DSP",
+   "intro": [
+    "The daemon consumes sample-based render plans and live sessions. Its validator, offline insert dispatcher, and live chain builder all recognize <code>freeverb</code> and still construct the same processor with the same settings.",
+    "The renamed fixtures exercise the real engine: the render golden remains byte-identical, live playback matches offline output, and a Freeverb insert still extends the track by its declared tail."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The exact native build, block-partition DSP check, render-daemon golden, live-session golden, input-chain tests, and chain-cache tests passed. Native/build inputs are identical across the carried review heads."
+    }
+   ],
+   "files": [
+    {
+     "path": "native/audiod/src/plan.cpp",
+     "note": "Validation recognizes freeverb and applies the existing parameter limits."
+    },
+    {
+     "path": "native/audiod/src/render.cpp",
+     "note": "Offline plans dispatch freeverb to the unchanged deterministic processor."
+    },
+    {
+     "path": "native/audiod/src/live.cpp",
+     "note": "Live chains recognize the same name and retain the same streaming processor state."
+    },
+    {
+     "path": "native/audiod/src/dsp-check.cpp",
+     "note": "The block-invariance result labels the existing processor freeverb."
+    },
+    {
+     "path": "src/audio/render-daemon.test.ts",
+     "note": "The existing native golden and malformed-decay rejection use the new name."
+    },
+    {
+     "path": "src/audiod/live-session.test.ts",
+     "note": "The offline/live comparison exercises the renamed insert."
+    },
+    {
+     "path": "src/audiod/live-input.test.ts",
+     "note": "Synthetic live inputs pass through the renamed wet return."
+    },
+    {
+     "path": "src/generators/effects.test.ts",
+     "note": "Real effect-chain rendering and upstream cache invalidation use freeverb."
+    },
+    {
+     "path": "src/generators/inserts.test.ts",
+     "note": "The track-tail test verifies the renamed insert grows its stem."
+    },
+    {
+     "path": "src/graph/pan-law.test.ts",
+     "note": "Freeverb remains a potentially widening effect when choosing the pan law."
+    },
+    {
+     "path": "src/generators/effect-properties.test.ts",
+     "note": "All six Freeverb fixtures use the new kind, so every independent DSP property reaches the renderer.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All 28 effect-property tests passed on the reviewed head, including the six Freeverb properties that previously failed schema validation."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "packages",
+   "title": "Preserve effect identity in packages",
+   "kicker": "Read and write freeverb directly",
+   "intro": [
+    "A package stores each insert in its own file beside its chain position. The writer no longer translates <code>reverb</code> to <code>freeverb</code>, because the CLI's schema already uses the shared spelling. The reader similarly keeps <code>freeverb</code> instead of translating it back.",
+    "The app's distinct <code>reverb</code> is still unsupported by this CLI. The reader warns and leaves that algorithm out of playback while continuing to load the rest of the song."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "A temporary song rendered with freeverb, converted to a package, and reloaded with the same effect and settings. A package reverb insert warned and was skipped; old CLI-layout reverb was rejected. The package tests passed."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/package/read.ts",
+     "note": "The CLI-effect lookup preserves freeverb while app reverb continues down the unsupported-effect warning path."
+    },
+    {
+     "path": "src/package/write.ts",
+     "note": "Ordinary inserts write their effect name unchanged."
+    },
+    {
+     "path": "src/package/write.test.ts",
+     "note": "The conversion round trip starts with the renamed CLI effect."
+    }
+   ]
+  },
+  {
+   "id": "ui",
+   "title": "Expose the renamed insert in the editor",
+   "kicker": "Client controls and server validation use the same spelling",
+   "intro": [
+    "The editor adds an insert by sending its effect name to the server. The chooser, parameter controls, socket schema, default settings, and edit validation all use <code>freeverb</code>, so the UI continues to write files accepted by the track schema."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The UI production build and pure insert-edit tests passed, including append, parameter validation, and default removal."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/commands/ui.ts",
+     "note": "The insert-add socket request accepts freeverb."
+    },
+    {
+     "path": "src/commands/ui-edits.ts",
+     "note": "Freeverb parameter validation and defaults derive from the unchanged shared parameter schema."
+    },
+    {
+     "path": "src/commands/ui-edits.test.ts",
+     "note": "Existing insert-edit behavior is exercised under the new effect name."
+    },
+    {
+     "path": "ui/src/Inserts.tsx",
+     "note": "The add button and slider lookup use freeverb."
+    },
+    {
+     "path": "ui/src/App.tsx",
+     "note": "The keyboard-handling explanation names the new chooser label."
+    }
+   ]
+  },
+  {
+   "id": "examples",
+   "title": "Use the name in songs and guides",
+   "kicker": "The checked examples and primary effect guide say freeverb",
+   "intro": [
+    "The bloom songs and the main track/CLI examples now name <code>freeverb</code>, so the documented files load under the renamed schema. Ordinary prose can still call the algorithm a reverb; code-form identifiers must distinguish it from the app's different effect."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The remaining living effect references now use freeverb; bloom’s documented check command prints ok."
+    }
+   ],
+   "files": [
+    {
+     "path": "docs/tracks.md",
+     "note": "The effect catalogue and room-return example use freeverb."
+    },
+    {
+     "path": "docs/cli.md",
+     "note": "The explain output shows the renamed effect in the serialized plan."
+    },
+    {
+     "path": "examples/bloom/songs/creek/tracks/lead-vocal.yaml",
+     "note": "The vocal keeps its existing Freeverb settings under the new spelling."
+    },
+    {
+     "path": "examples/bloom/songs/creek/tracks/pad.yaml",
+     "note": "The pad insert is freeverb."
+    },
+    {
+     "path": "examples/bloom/songs/creek/tracks/space.yaml",
+     "note": "The shared wet return uses freeverb."
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass/tracks/room.yaml",
+     "note": "The drum-room return uses freeverb."
+    },
+    {
+     "path": "README.md",
+     "note": "The daemon-rendered effect list uses freeverb."
+    },
+    {
+     "path": "docs/build-graph.md",
+     "note": "The offline-effect catalogue names freeverb."
+    },
+    {
+     "path": "docs/project-model.md",
+     "note": "The shared-format guide separates CLI freeverb from the app’s unsupported reverb and distinguishes the future pass-through decision."
+    },
+    {
+     "path": "examples/bloom/README.md",
+     "note": "The effect list and pad example match the renamed files."
+    }
+   ]
+  },
+  {
+   "id": "decisions",
+   "title": "Record the remaining shared-format decisions",
+   "kicker": "The package plan settles effect names and future material playback",
+   "intro": [
+    "The in-progress package plan replaces its open questions with decisions and their rejected alternatives. Section 9.5 specifies app pass-through for unsupported effects; 9.6 reserves the two reverb names; 9.7 specifies render-key playback for generated material; and 9.8 specifies time/bar anchors and tempo-change behavior.",
+    "These records guide later implementation. The current code does not add generated-render delivery or the new per-part anchor fields, and the plan's rollout keeps that work in later layers."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Sections 9.5–9.8 settle the format decisions and point the prior question list to them."
+    }
+   ]
+  }
+ ]
+}
