@@ -107,6 +107,11 @@ const inputEntryFields = z
     // Balance, -1 left … 1 right, applied by this track while summing
     // (nested-tracks.md §1.13); a hard pan silences one channel.
     pan: z.number().min(-1).max(1).default(0),
+    // How a mono source pans: the balance above, or equal power raised
+    // 3 dB, so the centre stays at unity and a hard pan is 3 dB up on one
+    // side. A stereo source always balances. The Field app on iOS plays
+    // the same two laws, so a song sounds alike in both.
+    pan_law: z.enum(['balance', 'equal_power']).default('balance'),
     // Silence this placement without deleting it or touching its level —
     // the loop entry's `enabled:` shape applied to a whole placement.
     // A field rather than a gain gesture because a gesture would
@@ -172,6 +177,7 @@ export const inputEntryOrder: KeyOrder = {
     'slip',
     'gain_db',
     'pan',
+    'pan_law',
     'mute',
     'fade_in',
     'fade_out',

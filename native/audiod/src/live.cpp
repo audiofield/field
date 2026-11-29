@@ -14,7 +14,7 @@ namespace field
 {
 namespace
 {
-constexpr int liveSessionVersion = 4; // session.ts SESSION_VERSION
+constexpr int liveSessionVersion = 5; // session.ts SESSION_VERSION
 constexpr int engineBlock = 512; // internal granularity; output is block-size invariant
 
 double requireNumber (const juce::var& object, const char* key, const char* what)
@@ -144,6 +144,7 @@ LiveSession::LiveSession (const juce::var& session, const juce::File& projectRoo
             window.gainDb = requireNumber (input, "gain_db", "window");
             const auto pan = input.getProperty ("pan", juce::var());
             window.pan = pan.isVoid() ? 0.0 : (double) pan;
+            window.equalPower = input.getProperty ("pan_law", juce::var()).toString() == "equal_power";
             window.fadeIn = (juce::int64) requireNumber (input, "fade_in", "window");
             window.fadeOut = (juce::int64) requireNumber (input, "fade_out", "window");
             if (window.start < 0 || window.duration < 0)
@@ -580,7 +581,7 @@ void LiveSession::renderOverlay (int n)
     {
         const double baseGain = std::pow (10.0, window.gainDb / 20.0);
         double balanceL = 1.0, balanceR = 1.0;
-        dsp::balanceGains (window.pan, balanceL, balanceR);
+        dsp::panGains (window.pan, window.equalPower, balanceL, balanceR);
         for (int i = 0; i < n; ++i)
         {
             const double g = window.overlayRampStart < 0
@@ -813,7 +814,7 @@ void LiveSession::mixInputBlock (Track& track,
 
         const double baseGain = std::pow (10.0, window.gainDb / 20.0);
         double balanceL = 1.0, balanceR = 1.0;
-        dsp::balanceGains (window.pan, balanceL, balanceR);
+        dsp::panGains (window.pan, window.equalPower, balanceL, balanceR);
 
         for (juce::int64 at = overlapStart; at < overlapEnd; ++at)
         {

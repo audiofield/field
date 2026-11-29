@@ -224,6 +224,7 @@ void renderStem (const juce::var& plan, const std::string& output, double sample
             // it is here at all, so this reads a value it can trust.
             const auto pan = entry.getProperty ("pan", juce::var());
             clip.pan = pan.isVoid() ? 0.0 : (double) pan;
+            clip.equalPower = entry.getProperty ("pan_law", juce::var()).toString() == "equal_power";
             clip.fadeIn = requireNumber (entry, "fade_in", "clip");
             clip.fadeOut = requireNumber (entry, "fade_out", "clip");
             clips.push_back (clip);

@@ -160,6 +160,7 @@ private:
         juce::int64 readOffset = 0;
         double gainDb = 0.0;
         double pan = 0.0;
+        bool equalPower = false; // pan_law: equal_power, on a mono source
         juce::int64 fadeIn = 0;
         juce::int64 fadeOut = 0;
         juce::int64 compDelay = 0;

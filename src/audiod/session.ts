@@ -19,7 +19,9 @@ import { z } from 'zod';
 // chunk 2); an older engine has no way to run one.
 // 4: input windows (live-supercollider.md chunk 1); an older engine
 // would refuse the window's shape, and must refuse the session first.
-export const SESSION_VERSION = 4;
+// 5: a window's `pan_law`, which an older engine would ignore and play
+// as a balance.
+export const SESSION_VERSION = 5;
 
 // One placed window, mirroring the render plan's clip exactly — same
 // fields, same units, same omit-when-centred pan rule — except that the
@@ -36,6 +38,7 @@ const windowFields = {
   read_offset: z.number().int(),
   gain_db: z.number(),
   pan: z.number().min(-1).max(1).optional(),
+  pan_law: z.literal('equal_power').optional(),
   fade_in: z.number().int().min(0),
   fade_out: z.number().int().min(0),
 };

@@ -1,4 +1,4 @@
-import { SONG_OUTPUT_NAME } from '../labels.js';
+import { SONG_OUTPUT_NAME, trackRef } from '../labels.js';
 import type { LoadedSong } from './project.js';
 
 // What a track's signal is multiplied by on its way to the top
@@ -24,6 +24,10 @@ export interface PanHop {
   in: string; // the track whose `inputs:` entry carries the pan
   track: string; // the track that entry places
   pan: number;
+  // The law the render pans by: `equal_power` only where the entry asks
+  // for it and the placed track is mono, the one case it changes the
+  // gains (`panGains` in native/audiod/src/dsp/mixdown.cpp).
+  law: 'balance' | 'equal_power';
 }
 
 export interface Reach {
@@ -59,19 +63,33 @@ export interface Reach {
 // A track placed several times has several paths. Identical ones collapse
 // with a count, because three placements of `phrase` at the same level is
 // one fact about the level and not three.
-export function reaches(song: LoadedSong, trackName: string): Reach[] {
+//
+// `monoSource` says whether a source renders mono, which decides whether
+// a placement's `pan_law: equal_power` takes effect. The build graph
+// owns that answer (graph/mono.ts), so the caller passes it in rather
+// than this module keeping a second copy.
+export function reaches(
+  song: LoadedSong,
+  trackName: string,
+  monoSource: (ref: string) => boolean = () => false,
+): Reach[] {
   // Who places whom. The placement lives in the parent's file, so this is
   // the edge list read backwards — the direction the build graph does not
   // go, since a parent depends on its children.
   // One list (nested-tracks.md §18): the entries that create parent
   // edges are exactly the ones that place a track — audio and generator
   // entries are leaves of this walk, not hops on it.
-  const parents = new Map<string, { in: string; gainDb: number; pan: number; mute: boolean }[]>();
+  const parents = new Map<
+    string,
+    { in: string; gainDb: number; pan: number; law: PanHop['law']; mute: boolean }[]
+  >();
   for (const track of song.tracks) {
     for (const entry of track.data.inputs ?? []) {
       if (entry.track === undefined) continue;
       const list = parents.get(entry.track) ?? [];
-      list.push({ in: track.data.name, gainDb: entry.gain_db, pan: entry.pan, mute: entry.mute });
+      const law =
+        entry.pan_law === 'equal_power' && entry.pan !== 0 && monoSource(trackRef(entry.track)) ? 'equal_power' : 'balance';
+      list.push({ in: track.data.name, gainDb: entry.gain_db, pan: entry.pan, law, mute: entry.mute });
       parents.set(entry.track, list);
     }
   }
@@ -100,7 +118,7 @@ export function reaches(song: LoadedSong, trackName: string): Reach[] {
           gainDb: edge.gainDb + above.gainDb,
           pans:
             edge.pan !== 0
-              ? [{ in: edge.in, track: name, pan: edge.pan }, ...above.pans]
+              ? [{ in: edge.in, track: name, pan: edge.pan, law: edge.law }, ...above.pans]
               : above.pans,
           // `above.to === edge.in` says the parent is itself the root, so
           // it is the destination rather than a stop along the way.
@@ -129,7 +147,7 @@ function collapse(found: Reach[]): Reach[] {
       reach.to,
       reach.gainDb,
       reach.via.join('>'),
-      reach.pans.map((p) => `${p.in}/${p.track}@${p.pan}`).join(','),
+      reach.pans.map((p) => `${p.in}/${p.track}@${p.pan}/${p.law}`).join(','),
       reach.muted,
     ].join('|');
     const existing = byShape.get(shape);
@@ -149,11 +167,14 @@ function collapse(found: Reach[]): Reach[] {
 // same graph fact and very different news.
 export function formatReach(reach: Reach): string {
   const parts = [`${fmtDb(reach.gainDb)} dB`];
-  if (reach.pans.length === 1) parts.push(`pan ${reach.pans[0]!.pan}`);
+  // Named only when it is not the default, so a balance line reads as it
+  // always has.
+  const pan = (p: PanHop): string => (p.law === 'equal_power' ? `${p.pan} equal power` : `${p.pan}`);
+  if (reach.pans.length === 1) parts.push(`pan ${pan(reach.pans[0]!)}`);
   // Two pans on one path do not make a third pan (see `reaches`), so they
   // are named where they sit rather than added up.
   else if (reach.pans.length > 1) {
-    parts.push(`pan ${reach.pans.map((p) => `${p.pan} in track:${p.in}`).join(', then ')}`);
+    parts.push(`pan ${reach.pans.map((p) => `${pan(p)} in track:${p.in}`).join(', then ')}`);
   }
   const route: string[] = [];
   if (reach.via.length > 0) route.push(`via ${reach.via.map((v) => `track:${v}`).join(' → ')}`);

@@ -20,6 +20,7 @@ import {
 import { chosenTake, committedFileResolver, type LoadedProject, type LoadedSong } from '../model/project.js';
 import type { Cable } from '../model/cables.js';
 import { generatorFor, type GeneratorSpec } from '../generators/index.js';
+import { monoSources } from './mono.js';
 import type { ResampleSpec } from '../generators/resample.js';
 import { entryRef, generatorName, partRenders, placedWindow, planTrack } from '../generators/stem.js';
 import {
@@ -350,6 +351,7 @@ export function buildGraph(project: LoadedProject): Graph {
       return committed === undefined ? undefined : headerRate(committed.base, committed.file);
     };
     const trackByName = new Map(song.tracks.map((f) => [f.data.name, f.data]));
+    const monoRef = monoSources(project, song);
     const rateMemo = new Map<string, number | undefined>();
     const sourceRate = (ref: string): number | undefined => {
       if (rateMemo.has(ref)) return rateMemo.get(ref);
@@ -537,6 +539,12 @@ export function buildGraph(project: LoadedProject): Graph {
           cableIns,
           hosted,
           repetitionRefs,
+          new Set(
+            planned.inputs
+              .filter((e) => e.pan_law === 'equal_power' && e.receive === undefined)
+              .map((e) => entryRef(e, planned.name))
+              .filter(monoRef),
+          ),
         );
       };
       for (const track of renderable) {

@@ -112,6 +112,9 @@ export interface PlacedClip {
   // re-key every stem in every project for a field none of them set. Same
   // rule `inserts` follows (nested-tracks.md §1.13).
   pan?: number;
+  // Present only as `equal_power`, on a panned clip whose source is mono
+  // (planTrack), so every clip that balances keeps the key it had.
+  pan_law?: 'equal_power';
   fade_in: number; // samples, linear, from the window start
   fade_out: number; // samples, linear, to the window end
 }
@@ -360,6 +363,9 @@ export function planTrack(
   // The render each repetition of a placed part plays, by the entry's
   // ref (partRenders).
   repetitionRefs: Map<string, string[]> = new Map(),
+  // The raw refs whose sources are mono, where `pan_law: equal_power`
+  // changes what a panned clip plays (graph.ts monoRef).
+  monoRefs: ReadonlySet<string> = new Set(),
 ): StemSpec {
   const converted = (raw: string): string => convertBySource.get(raw)?.ref ?? raw;
   const refFor = (e: InputEntry): string => converted(entryRef(e, track.name));
@@ -412,6 +418,10 @@ export function planTrack(
     });
   const sources = [...committed, ...buildable];
   const inputIndex = new Map(sources.map((ref, i): [string, number] => [ref, i]));
+  const lawFor = (entry: InputEntry): Pick<PlacedClip, 'pan_law'> =>
+    entry.pan_law === 'equal_power' && entry.pan !== 0 && monoRefs.has(entryRef(entry, track.name))
+      ? { pan_law: 'equal_power' }
+      : {};
   const placed = placeable.flatMap((entry): PlacedClip[] => {
     const input = inputIndex.get(refFor(entry))!;
     const loop = entry.loop?.enabled ? entry.loop : undefined;
@@ -420,6 +430,7 @@ export function planTrack(
       return expandLoop(entry, loop, tempoMap, frames, readOffsetFor(entry)).map((rep, k) => ({
         input: inputIndex.get(repetitionRef(entry, k))!,
         ...rep,
+        ...lawFor(entry),
       }));
     }
     const { start, duration } = placedWindow(entry, tempoMap);
@@ -431,6 +442,7 @@ export function planTrack(
         read_offset: readOffsetFor(entry),
         gain_db: entry.gain_db,
         ...(entry.pan !== 0 ? { pan: entry.pan } : {}),
+        ...lawFor(entry),
         fade_in: entry.fade_in,
         fade_out: entry.fade_out,
       },
@@ -468,6 +480,7 @@ export function planTrack(
       (a.duration ?? -1) - (b.duration ?? -1) ||
       a.gain_db - b.gain_db ||
       (a.pan ?? 0) - (b.pan ?? 0) ||
+      Number(a.pan_law !== undefined) - Number(b.pan_law !== undefined) ||
       a.fade_in - b.fade_in ||
       a.fade_out - b.fade_out,
   );
