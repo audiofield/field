@@ -298,9 +298,16 @@ stays as it was:
   play, so its part begins at the song's start. A MIDI take is refused
   until a package can hold one.
 
-`field choose`, `field generate`, and edits in `field ui` don't write a
-package yet. They refuse one and name it, and
-`field fmt` leaves its files alone.
+- **`field generate`** writes a generation's takes in
+  `audio/<name>/`, as in a song directory. A new request makes a track
+  with a lane at the end of the output's, whose one part holds the
+  `generative:` entry, at the song's start.
+- **`field choose`** picks a generation's take in its
+  `variants.yaml`. A record entry's take can't be chosen in a package,
+  since a package can't hold a `record:` entry yet.
+
+Edits in `field ui` don't write a package yet. They refuse one and name
+it, and `field fmt` leaves its files alone.
 
 ## Tracks
 
