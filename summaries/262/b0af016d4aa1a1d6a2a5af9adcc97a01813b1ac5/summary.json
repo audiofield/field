@@ -1,0 +1,139 @@
+{
+ "version": 1,
+ "name": "Song package compatibility",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 262,
+  "title": "Anchor a package part to its bar: read its position through the tempo, and write a bar placement as one",
+  "head": "b0af016d4aa1a1d6a2a5af9adcc97a01813b1ac5",
+  "headRef": "tempo-anchor",
+  "base": "31523d80a7f9a4e6a19fabc47ea224b65e240aa8",
+  "baseRef": "freeverb",
+  "basePr": 261
+ },
+ "overview": {
+  "summary": [
+   "A clip placed at a musical bar keeps that musical start after a tempo edit. The package now stores <code>anchor: bar</code> and a one-based <code>bar</code> position beside its time value; time-anchored parts keep their moment, and audio is not stretched.",
+   "The converter writes those anchors for musical placements, and the reader uses them to calculate placement through the song’s tempo and meter. The change also shares musical-position formatting with recording and adjusts YAML flow-list spacing."
+  ],
+  "cards": [
+   {
+    "id": "timing",
+    "title": "Which value decides the start",
+    "html": "<ul class=\"tight\"><li><code>anchor: bar</code>: the musical <code>bar</code> wins over a stale <code>at</code>.</li><li>Time anchoring: the stored time remains authoritative.</li><li>A tempo change moves the musical start without stretching the audio.</li></ul>"
+   },
+   {
+    "id": "validation",
+    "title": "Review results",
+    "html": "<p>The focused suite passed 133 tests, including native package/live rendering. Two boundary probes found issues: invalid beat/tick values can abort project loading, and list formatting can alter scalar text.</p>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "contract",
+   "title": "Define a part’s tempo anchor",
+   "kicker": "A musical start follows the grid while the audio keeps its duration.",
+   "intro": [
+    "The living model documents the two choices a package part can make. A bar position uses one-based bar, beat, and tick coordinates; the time field remains available to readers that only understand time."
+   ],
+   "checks": [
+    {
+     "kind": "context",
+     "text": "The reader still supports one plain time addition. This change implements bar anchoring within that existing time model."
+    }
+   ],
+   "files": [
+    {
+     "path": "docs/project-model.md",
+     "note": "Read the new anchor description beside the existing package extensions."
+    }
+   ]
+  },
+  {
+   "id": "positions",
+   "title": "Share musical-position spelling",
+   "kicker": "Recording and conversion use the same compact array form.",
+   "intro": [
+    "The existing recording helper moves into the time module so a tick position can be written as <code>[bar, beat, tick]</code>, omitting trailing ones. Recording imports that helper without changing its placement logic."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "Read all helper callers and ran the landing and tempo tests; the extraction preserves the previous recording behavior."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/time/tempo.ts",
+     "note": "The helper uses the existing meter map to convert ticks into ordinal musical coordinates."
+    },
+    {
+     "path": "src/commands/land.ts",
+     "note": "The local helper is removed and recording imports the shared function."
+    }
+   ]
+  },
+  {
+   "id": "reader",
+   "title": "Read bar anchors through the grid",
+   "kicker": "A stored bar overrides a stale time position.",
+   "intro": [
+    "For a part anchored to its bar, the package reader converts the musical position through the song’s meter and tempo, then lowers the part through the existing arrangement path. Other parts keep the existing time-based placement."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The added tempo test and native-backed focused suite pass: the musical start moves from 3 seconds to 6 seconds while the 4000-frame duration stays fixed."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/package/read.ts",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 505,
+       "text": "Meter-invalid beat/tick values escape from the new conversion as an exception. A valid [2, 4] part in 4/4 makes the whole check throw after a meter edit to 3/4, rather than producing a file diagnostic."
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.test.ts",
+     "note": "The regression deliberately gives at a stale value and checks both the original and edited tempo."
+    }
+   ]
+  },
+  {
+   "id": "writer",
+   "title": "Keep musical placements during conversion",
+   "kicker": "Musical entries become bar anchors; absolute entries retain time anchoring.",
+   "intro": [
+    "Conversion now adds the musical anchor and compact position to each musical audio placement. The YAML writer also removes padding from flow lists while preserving padded flow maps."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The package conversion tests pass for musical and absolute placements, rates, offsets, and native output round trips."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 41,
+       "text": "The bracket replacement runs over serialized scalar values too. A valid title Echo [ far ] becomes Echo [far] after conversion while both projects check clean."
+      }
+     ]
+    },
+    {
+     "path": "src/package/write.test.ts",
+     "note": "The new file-format regression checks the bar anchor and the absence of an anchor on sample-based placements."
+    }
+   ]
+  }
+ ]
+}
