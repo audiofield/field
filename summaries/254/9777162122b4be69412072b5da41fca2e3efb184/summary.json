@@ -1,0 +1,335 @@
+{
+ "version": 1,
+ "name": "Song package compatibility",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 254,
+  "title": "Name the song's output master, as the Field app does, and reserve main",
+  "head": "9777162122b4be69412072b5da41fca2e3efb184",
+  "headRef": "master-rename",
+  "base": "d3fe739d2e2bee767e0cf4077ef0024be7bd8d97",
+  "baseRef": "song-packages",
+  "basePr": 253
+ },
+ "overview": {
+  "summary": [
+   "A song has one output track that sums the tracks you hear. The Field app names that output <code>master</code>, while the CLI previously called it <code>main</code>. This layer gives both readers the same name.",
+   "A bare song address such as <code>creek</code> now resolves to <code>//songs/creek/track:master</code>. New songs store that output in <code>tracks/master.yaml</code>; authored tracks named <code>main</code> fail validation. App packages from before version 16 still read their old output folder as <code>master</code>.",
+   "The change also moves live routing, the web timeline, instrument routing, example songs, and their test fixtures to the shared output name. It intentionally provides no migration for CLI-layout songs that still name their output <code>main</code>."
+  ],
+  "cards": [
+   {
+    "id": "findings",
+    "title": "Two changes still needed",
+    "html": "<ul><li><b>Track creation:</b> requesting the reserved name <code>main</code> still writes the track and places it into the output, leaving the project invalid.</li><li><b>Export documentation:</b> examples still name files with <code>track-main</code>, although real exports now use <code>track-master</code>.</li></ul>"
+   },
+   {
+    "id": "validation",
+    "title": "Validation",
+    "html": "Build, typecheck, project-plan validation, and 35 focused files passed at <code>9777162</code>: 549 tests passed and 3 were skipped for unavailable FieldOut/device capability. Temporary-project probes reproduced both findings. Physical audio hardware, Linux, Windows, and the full suite were not exercised."
+   },
+   {
+    "id": "compatibility",
+    "title": "The two layouts",
+    "html": "<ul><li><b>CLI layout:</b> one YAML file per track, with output <code>tracks/master.yaml</code>.</li><li><b>App package:</b> one directory per track, with output <code>tracks/master/</code>, or <code>tracks/main/</code> before version 16.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "identity",
+   "title": "The output name and validation",
+   "kicker": "One shared name resolves song addresses and reserves the retired spelling",
+   "intro": [
+    "The output track is the song’s final sum. <code>SONG_OUTPUT_NAME</code> changes its address to <code>master</code>, while the loader rejects authored tracks named <code>main</code>. The package reader already uses the shared name for its normalized output.",
+    "The new loader rejection does not reach the track-creation boundary. A request to create <code>main</code> succeeds and adds it to <code>master</code>, then the next project check rejects it."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/labels.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/labels.ts",
+     "note": "Song shorthand now resolves to master; main becomes a retired track name."
+    },
+    {
+     "path": "src/model/project.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/model/project.ts",
+     "note": "The loader rejects authored main tracks after reading all song files.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 765,
+       "text": "Creating a track named main still succeeds and writes both main.yaml and its placement in master. The next check rejects the project. Reject the reserved name before either write."
+      }
+     ]
+    },
+    {
+     "path": "src/model/session-package.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/package/read.test.ts",
+     "collapsed": true
+    }
+   ]
+  },
+  {
+   "id": "live",
+   "title": "Live playback and instrument routes",
+   "kicker": "The same output roots the live session and every live-input path",
+   "intro": [
+    "A live session is the track graph the native daemon plays. Its root, the reachability checks for live inputs, and the tracks kept unfrozen all use the shared <code>master</code> name. Instrument routing starts at that output when it collects effects above an armed track.",
+    "The daemon’s wire format is unchanged; the compiler sends a different output-track name. The updated tests exercise live inputs, monitoring, recording, MIDI output, and instrument routes with that name."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/audio/plugin-hosting.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/audiod/live-input.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/audiod/live-monitor.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/audiod/live-ring.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/audiod/live-session.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/audiod/midi-out.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/graph/live.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/graph/live.ts",
+     "note": "The shared output name roots compilation, extent, freezing, and live-input reachability."
+    },
+    {
+     "path": "src/keys/targets.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/keys/targets.ts",
+     "note": "Instrument-effect routing starts from master."
+    },
+    {
+     "path": "src/sc/voice/routing-voice.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/sc/voice/routing.test.ts",
+     "collapsed": true
+    }
+   ]
+  },
+  {
+   "id": "ui",
+   "title": "CLI playback and the web timeline",
+   "kicker": "User entry points find the renamed output",
+   "intro": [
+    "A bare song starts live playback, while an explicit track address plays a built file. The CLI example names the new output, and the web server and timeline projection locate it through the shared constant.",
+    "The timeline still draws placements from the authored track file. File ownership and stale-edit checks keep their existing behavior; only the output track selected at the top changes."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/cli.ts"
+    },
+    {
+     "path": "src/commands/ui-edits.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/commands/ui-timeline.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/commands/ui-timeline.ts",
+     "note": "Timeline projection begins with master and seeds cycle protection with that name."
+    },
+    {
+     "path": "src/commands/ui.ts",
+     "note": "The web server finds the output file through the shared constant."
+    }
+   ]
+  },
+  {
+   "id": "fixtures",
+   "title": "Creation and rendering fixtures",
+   "kicker": "New songs and regression fixtures address master",
+   "intro": [
+    "Song creation already derives its output filename and track name from the shared constant, so it now writes <code>tracks/master.yaml</code>. The example songs rename their output files, and rendering, placement, cache, arrangement, and recording fixtures use the new address.",
+    "The tests retain their behavior checks: declared song length still belongs to the output, child renders remain cached, and tracks remain audible through that output."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "examples/bloom/songs/creek/tracks/master.yaml"
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass/tracks/master.yaml"
+    },
+    {
+     "path": "src/commands/arrangement.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/commands/click-daemon.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/commands/clone.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/commands/create.ts",
+     "note": "Creation follows the shared output name, but still accepts main as a new track."
+    },
+    {
+     "path": "src/commands/land.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/commands/pull.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/commands/punch-daemon.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/commands/push.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/commands/record-daemon.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/commands/record-midi-daemon.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/commands/record-tracks-daemon.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/generators/inserts.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/generators/stem.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/graph/build.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/graph/pan-law.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/graph/rates.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/graph/remote-cache.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/model/cables.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/model/levels.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/model/live-notes.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/model/local-time.test.ts",
+     "collapsed": true
+    },
+    {
+     "path": "src/model/solo.test.ts",
+     "collapsed": true
+    }
+   ]
+  },
+  {
+   "id": "docs",
+   "title": "Documentation and recorded decisions",
+   "kicker": "Living examples follow the output rename",
+   "intro": [
+    "The reference pages describe the output as <code>master</code> and show its new build path. The song-packages plan records the output-name and pan-law decisions while retaining its existing implementation status.",
+    "The export transcripts still show <code>track-main</code> in destination filenames. Those names do not follow the resolved label and need to change before the documentation matches actual output."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "README.md"
+    },
+    {
+     "path": "docs/README.md"
+    },
+    {
+     "path": "docs/audio-engine.md"
+    },
+    {
+     "path": "docs/build-graph.md"
+    },
+    {
+     "path": "docs/cli.md",
+     "note": "Output addresses and materialized paths change, but export filenames still use main.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 471,
+       "text": "A real export of track:master writes a track-master filename. These transcripts and the build-graph examples still show track-main, including formatted deliveries."
+      }
+     ]
+    },
+    {
+     "path": "docs/keys.md"
+    },
+    {
+     "path": "docs/project-model.md"
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Sections 3.4 and 3.5 record pan-law and output-name decisions; the plan remains in progress."
+    },
+    {
+     "path": "docs/remote.md"
+    },
+    {
+     "path": "docs/tracks.md"
+    },
+    {
+     "path": "examples/bloom/README.md"
+    }
+   ]
+  }
+ ]
+}

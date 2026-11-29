@@ -1,0 +1,3277 @@
+diff --git a/README.md b/README.md
+index 9f07798b..5f93e581 100644
+--- a/README.md
++++ b/README.md
+@@ -32,8 +32,8 @@ The song's structure is tracks placing tracks — creek is three passes
+ of a four-bar phrase, and the file says so:
+ 
+ ```yaml
+-# songs/creek/tracks/main.yaml (abridged)
+-name: main
++# songs/creek/tracks/master.yaml (abridged)
++name: master
+ inputs:
+   - track: phrase
+     at: [1]
+@@ -50,13 +50,13 @@ from the tree, and refuses wirings where they would be ambiguous:
+ ```console
+ $ field explain creek/track:space
+ ...
+-reaches: track:main -3.0 dB
++reaches: track:master -3.0 dB
+ cable: receive "keys-verb" ← track:keys, -14.0 dB (tap post), 3 arrivals at samples 0, 480000, 960000
+ cable: receive "vocal-verb" ← track:lead-vocal, -10.0 dB (tap post), arrives at sample 0
+ ```
+ 
+ Edits rebuild exactly what they change. Nudge that send from `-14` to
+-`-13` and `field build creek` re-renders `space` and `main` — every
++`-13` and `field build creek` re-renders `space` and `master` — every
+ other stem is a cache hit, and the sender never re-renders. A fader
+ move re-runs one sum. A comment edit rebuilds nothing. Freezing *is*
+ caching: there is no separate freeze machinery to manage.
+diff --git a/docs/README.md b/docs/README.md
+index 61374137..cf2bfb95 100644
+--- a/docs/README.md
++++ b/docs/README.md
+@@ -39,7 +39,7 @@ the same files.
+ - **Track** — the one structural primitive. Every definition is a
+   track: an instrument is a leaf track carrying its program, an effect
+   is an insert on a track, a submix is a track placing other tracks,
+-  and the song itself is the track named `main`. Structure, local time,
++  and the song itself is the track named `master`. Structure, local time,
+   and the mixer are the same tree. See [tracks.md](tracks.md).
+ - **Asset** — an immutable audio or MIDI file, referenced by content
+   hash. Field never edits audio in place; all placement and editing is
+@@ -52,7 +52,7 @@ the same files.
+   file tree.
+ - **Label** — the address of something buildable: a track's stem, a gen
+   node, the song's output track. For example,
+-  `field build //songs/opener/track:main`. See
++  `field build //songs/opener/track:master`. See
+   [build-graph.md](build-graph.md).
+ - **Take** — one performance of something. Recorded takes and renders of
+   nondeterministic nodes use the same machinery: numbered, auditioned,
+@@ -96,7 +96,7 @@ this sequence takes creek from request to delivered file:
+ ```bash
+ field generate creek/still-water-keys --seed 90210 --variants 2
+ field generate creek/lead-take --seed 4823 --variants 3
+-field build creek/track:main
++field build creek/track:master
+ field play creek
+ field export creek --rate 44100 --bit-depth 16
+ ```
+diff --git a/docs/audio-engine.md b/docs/audio-engine.md
+index ea94f65d..fe8d3811 100644
+--- a/docs/audio-engine.md
++++ b/docs/audio-engine.md
+@@ -67,7 +67,7 @@ audio track with `monitor`, a name, and the daemon opens a *capture
+ input* under it that reads that track's armed channel. The song is
+ loaded again with an input window on the track naming it, so the input
+ travels the same way a [live input](#live-inputs) does: through the
+-track's inserts, each bus above it, and `main`, beside the rendered
++track's inserts, each bus above it, and `master`, beside the rendered
+ song, playing or stopped. The capture tap still takes the dry channel.
+ Disarming closes the capture inputs, and `field record` loads the song
+ again without them, while the daemon still plays it and no other take
+@@ -110,11 +110,11 @@ sides.
+ 
+ The song still renders as before. The input travels beside it: its
+ track and each track above it run a second instance of their chain on
+-what the input carries, and `main` adds the result to its own mix before
++what the input carries, and `master` adds the result to its own mix before
+ its own chain. The input reaches each track once, however many times
+ the arrangement places its track. Where it reaches a track along paths
+ of unequal latency, the shorter ones are delayed to match the longest,
+-and it reaches `main` late by that longest path's limiters and hosted
++and it reaches `master` late by that longest path's limiters and hosted
+ plugins.
+ [live-supercollider.md](projects/live-supercollider/readme.md) §9
+ describes the overlay and what it gives up.
+diff --git a/docs/build-graph.md b/docs/build-graph.md
+index 7bb5ab47..619b40ea 100644
+--- a/docs/build-graph.md
++++ b/docs/build-graph.md
+@@ -7,21 +7,21 @@ cached outputs, and queries — without Bazel syntax or its vocabulary
+ the engine speaks nodes, generators, and action keys).
+ 
+ ```bash
+-field build //songs/opener/track:main
++field build //songs/opener/track:master
+ field build opener/...
+-field export opener/track:main
+-field query 'deps(opener/track:main)'
+-field explain opener/track:main
++field export opener/track:master
++field query 'deps(opener/track:master)'
++field explain opener/track:master
+ ```
+ 
+ Labels address songs and shared material alike: an entry in one song
+ plays `//shared/asset:rain` exactly as it plays the song's own audio.
+ 
+ The absolute form is canonical, but the CLI accepts songs-relative
+-shorthand for all of the above — `field build opener/track:main`,
++shorthand for all of the above — `field build opener/track:master`,
+ `field explain opener/...` — and a bare song name means the song's
+-output track: `field play opener` is `//songs/opener/track:main`
+-(project-core.md §3.4, amended 2026-08-08; `main` is a convention, and a
++output track: `field play opener` is `//songs/opener/track:master`
++(project-core.md §3.4, amended 2026-08-08; `master` is a convention, and a
+ song with no track by that name gets a no-such-label error).
+ `//shared/...` material uses the full form.
+ 
+@@ -46,7 +46,7 @@ for the action key before the rule runs, and a hit lands in the same
+ CAS and index as a local render would, verified against the entry's
+ hash on the way in. The build reports it as `fetched`. Every failure
+ falls through to the render; a build never uploads. `field clone`
+-warms the cache the same way for every song's `main` and the nodes
++warms the cache the same way for every song's `master` and the nodes
+ beneath it, so the first build on a fresh clone is hits all the way
+ down. See [remote.md](remote.md).
+ 
+@@ -88,7 +88,7 @@ label with its punctuation flattened, minus the `songs/` prefix:
+ 
+ ```console
+ $ field export creek
+-exported //songs/creek/track:main → ~/Desktop/creek-track-main-v1.wav
++exported //songs/creek/track:master → ~/Desktop/creek-track-main-v1.wav
+ ```
+ 
+ Shared material keeps its shelf (`shared-asset-water-v1.wav`). Export
+diff --git a/docs/cli.md b/docs/cli.md
+index 6f098b88..d627a6c5 100644
+--- a/docs/cli.md
++++ b/docs/cli.md
+@@ -84,9 +84,9 @@ canonical, and the CLI accepts a songs-relative shorthand everywhere:
+ 
+ | Form | Means |
+ | --- | --- |
+-| `//songs/creek/track:main` | a track's stem — the canonical spelling |
+-| `creek/track:main` | the same label, songs-relative |
+-| `creek` | the song's output track, `track:main` |
++| `//songs/creek/track:master` | a track's stem — the canonical spelling |
++| `creek/track:master` | the same label, songs-relative |
++| `creek` | the song's output track, `track:master` |
+ | `//songs/creek/gen:lead-take` | a generated node's chosen variant |
+ | `creek/gen:lead-take-2` | variant 2 specifically, for auditioning |
+ | `//shared/asset:rain` | shared material, which has no shorthand |
+@@ -172,7 +172,7 @@ $ field explain tall-grass/track:room
+ type: stem v1
+ input: //songs/tall-grass/track:drums (not built)
+ parameters: {"clips":[{"input":0,"start":0,"read_offset":0,"gain_db":-10,"fade_in":0,"fade_out":0}],"inserts":[{"effect":"reverb","mix":1,"decay":1.2,"predelay_ms":10,"damping":0.7}]}
+-reaches: track:main -6.0 dB
++reaches: track:master -6.0 dB
+ cable: receive "drum-verb" ← track:drums, -10.0 dB (tap post), arrives at sample 0
+ ```
+ 
+@@ -203,7 +203,7 @@ built   //songs/tall-grass/gen:seven-eight-loop → .field/out/songs/tall-grass/
+ built   //songs/tall-grass/track:seven-eight-loop → .field/out/songs/tall-grass/track/seven-eight-loop.wav
+ built   //songs/tall-grass/track:drums → .field/out/songs/tall-grass/track/drums.wav
+ built   //songs/tall-grass/track:room → .field/out/songs/tall-grass/track/room.wav
+-built   //songs/tall-grass/track:main → .field/out/songs/tall-grass/track/main.wav
++built   //songs/tall-grass/track:master → .field/out/songs/tall-grass/track/master.wav
+ ```
+ 
+ Outputs live under their content hash and are materialized at
+@@ -222,13 +222,13 @@ cached  //songs/tall-grass/gen:seven-eight-loop
+ cached  //songs/tall-grass/track:seven-eight-loop
+ cached  //songs/tall-grass/track:drums
+ cached  //songs/tall-grass/track:room
+-cached  //songs/tall-grass/track:main
++cached  //songs/tall-grass/track:master
+ watching for changes (ctrl-c stops)
+ · no audible change
+-↻ //songs/tall-grass/track:main bc412911da7a
++↻ //songs/tall-grass/track:master bc412911da7a
+ ```
+ 
+-That session saw two edits to `songs/tall-grass/tracks/main.yaml`: a
++That session saw two edits to `songs/tall-grass/tracks/master.yaml`: a
+ changed comment, then the room's `gain_db` moved from `-6` to `-4`.
+ 
+ A project that fails `check` mid-edit — a half-saved file, the common
+@@ -380,7 +380,7 @@ places the take on the track, and the new take is chosen.
+ 
+ A track asks for a performance with a bare `record:` entry. `field
+ track create tall-grass vocal` makes the track and places it in the
+-song's `main`; add the entry, and `field check` warns that it has no
++song's `master`; add the entry, and `field check` warns that it has no
+ takes until you record one:
+ 
+ ```yaml
+@@ -413,7 +413,7 @@ and stops.
+ and a live song as the bed. Under `--loop`, the last pass is chosen.
+ 
+ With `--monitoring host`, you hear each audio track's input through
+-that track's inserts, the buses above it, and `main`, from the moment
++that track's inserts, the buses above it, and `master`, from the moment
+ it arms, count-in included, until the take ends. The take itself is the
+ dry input; the effects are only what you hear:
+ 
+@@ -422,9 +422,9 @@ field record tall-grass/track:vocal --monitoring host --at 2 --count-in 1
+ ```
+ 
+ Host monitoring needs the song as a live bed at the device's rate, with
+-each track it hears reaching `main`: it refuses a file bed, another
++each track it hears reaching `master`: it refuses a file bed, another
+ song, a device the daemon converts the song for, and a track that a
+-solo, a muted placement, or the arrangement keeps from `main`. Use
++solo, a muted placement, or the arrangement keeps from `master`. Use
+ headphones, or a microphone the speakers cannot reach.
+ With the default, `apollo-direct`, Field plays nothing of the input,
+ and you monitor in your interface's mixer.
+@@ -468,11 +468,11 @@ name and a version rather than a hash.
+ 
+ ```console
+ $ field export tall-grass --to /tmp/mixes
+-exported //songs/tall-grass/track:main → /tmp/mixes/tall-grass-track-main-v1.wav
++exported //songs/tall-grass/track:master → /tmp/mixes/tall-grass-track-main-v1.wav
+ $ field export tall-grass --to /tmp/mixes
+-current  //songs/tall-grass/track:main → /tmp/mixes/tall-grass-track-main-v1.wav
++current  //songs/tall-grass/track:master → /tmp/mixes/tall-grass-track-main-v1.wav
+ $ field export tall-grass --rate 44100 --bit-depth 16 --to /tmp/mixes
+-exported //songs/tall-grass/track:main → /tmp/mixes/tall-grass-track-main.44100-16-v1.wav
++exported //songs/tall-grass/track:master → /tmp/mixes/tall-grass-track-main.44100-16-v1.wav
+ ```
+ 
+ The file is named for the label, without the `songs` prefix. A delivery
+diff --git a/docs/keys.md b/docs/keys.md
+index fa51e670..ace5101a 100644
+--- a/docs/keys.md
++++ b/docs/keys.md
+@@ -511,7 +511,7 @@ under it, `field keys` lists them and stops, and you name the ones you
+ mean.
+ 
+ A track you name plays through its effects and the effects of every
+-track above it, up to `main`'s, as the song would play it. `field keys`
++track above it, up to `master`'s, as the song would play it. `field keys`
+ opens an input for the track in `field-audiod`, loads the song's live
+ session with it, and the voice host writes the track's voice into that
+ input through FieldOut, a SuperCollider plugin that ships with Field
+@@ -533,7 +533,7 @@ close with `field keys`, even when it is killed.
+ 
+ When a track's voice cannot go through the daemon, it plays straight to
+ the device, and the instrument's line says why, and which effects on its
+-way to the speakers, from `main` down, you are not hearing:
++way to the speakers, from `master` down, you are not hearing:
+ 
+ ```console
+ keys (juno) live at 48000 Hz on MacBook Pro Speakers · dry: the effects on main, keys-bus are not heard (FieldOut is not built: run field upgrade audiod)
+diff --git a/docs/project-model.md b/docs/project-model.md
+index b606ee08..7798ba5e 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -16,7 +16,7 @@ later feature.
+ 
+ A project is an album-shaped workspace: one or more songs plus shared
+ material reused across them. Songs are packages; shared material is a
+-library; build labels address both (`//songs/opener/track:main`,
++library; build labels address both (`//songs/opener/track:master`,
+ `//shared/asset:rain`).
+ 
+ ```text
+@@ -101,7 +101,7 @@ directory with that extension as one item, so you can AirDrop a session
+ to a Mac and copy it into a project's `songs/` as it is. Field reads
+ `songs/creek.field/` as the song `creek`: its `song.yaml` says
+ `name: creek`, and its labels and selectors spell the slug alone, as in
+-`field play creek/track:main`. A project can't hold `songs/creek/` and
++`field play creek/track:master`. A project can't hold `songs/creek/` and
+ `songs/creek.field/` at once, because both would be the song `creek`.
+ Commands that write into a song, such as `field track create` and
+ `field import`, write into whichever of the two directories holds it.
+@@ -169,8 +169,9 @@ Field reads the package into the song its own layout would hold, so
+ `field check`, `field build`, `field play`, and `field arrangement` work
+ on it as on any song:
+ 
+-- **The output** is the track `main`, whatever the package calls its
+-  folder, and a track is named by its folder, such as
++- **The output** is the track `master`, which a package keeps in
++  `tracks/master/`, or in `tracks/main/` before version 16. Every other
++  track is named by its folder, such as
+   `track-20261121-191403-5c595342` or `group-1`. A parent's lanes become
+   its `track:` inputs, in the order the app shows them.
+ - **A track plays its parts.** Where parts overlap, the part raised last
+@@ -213,7 +214,7 @@ alone. Edit a package in the app, and play it in Field.
+ 
+ The track is the structural primitive: structure, local time, and the
+ mixer are one tree of track files, and the song itself is the track
+-named `main`. The track file, its entry kinds, placement, nesting,
++named `master`. The track file, its entry kinds, placement, nesting,
+ levels, local time and rate, and sends are described in
+ [tracks.md](tracks.md).
+ 
+diff --git a/docs/projects/song-packages/readme.md b/docs/projects/song-packages/readme.md
+index 23eb09bc..f3c09073 100644
+--- a/docs/projects/song-packages/readme.md
++++ b/docs/projects/song-packages/readme.md
+@@ -8,7 +8,7 @@ priority: now
+ **Status:** Layer 1 of §6, the reader for songs of one segment and the
+ refusal to write, is built. Every session on the author's devices, ten
+ at versions 16 and 17, passes `field check` and builds, and three tracks
+-match the app's frame counts exactly (§9).
++match the app's frame counts exactly (§8).
+ 
+ **Goal:** a session the Field app on iPhone or iPad saves opens in Field
+ as it is: `field check` passes, and `field build` and `field play` play
+@@ -66,7 +66,7 @@ is Field's own layout. Field then does three things with a package:
+ | --- | --- |
+ | `song.yaml`: `name`, `title`, `rate`, `version` | `song.yaml`'s `name`, `title`, and `rate`. The identity keys (`id`, `created_at`, `position`, `has_custom_name`, `forked_from`) are the app's and play no part |
+ | `time/<id>.yaml`: sources, additions, and removals | The song's `time:`: each stretch the additions make becomes a tempo and meter event at its start (§2.3) |
+-| `tracks/master/` | The output track, `main` |
++| `tracks/master/` | The output track, `master` |
+ | `tracks/<id>/track.yaml` | A track named by its id. `type: group`, or any `inputs/` file, makes it a group. `title`, `color`, and `lanes` are the app's display and play no part |
+ | `tracks/<parent>/inputs/<child>.yaml` | A `track: <child>` input on the parent, in `position` order, with `gain_db`, `pan`, `pan_law`, and `mute` |
+ | `tracks/<id>/input.yaml` | Nothing: it is the app's recording gain, which plays no part in a mix |
+@@ -180,6 +180,28 @@ engine's one way of placing audio, and makes `field arrangement` show
+ what plays. The cost is that Field's fades at a seam are linear where the
+ app's are equal power, a difference of a few milliseconds at each seam.
+ 
++### 3.4 Both programs balance along Field's cosine (DECIDED, 2026-11-29, Justin)
++
++The app's balance lowered the far side linearly, to half at a pan of
++0.5, and Field's lowers it along a cosine, to about 0.71 at the same
++pan, so a panned track sounded different in each. Both use the cosine:
++it moves the image gently across the small pans most tracks sit at, and
++Field's renders, tests, and examples rely on it. The app has since
++moved to the cosine too. Rejected: Field taking the
++app's linear law, which would re-render every panned stem for a law
++chosen only because the mixer the app uses plays it natively.
++
++### 3.5 The output is `master` (DECIDED, 2026-11-29, Justin)
++
++The song's output is the track `master`, as the app names it and as
++music does, and `main` is reserved so no track takes the old name.
++Field is in alpha with no songs to keep, so nothing reads `main` as
++`master`. Rejected: keeping `main` until Field writes packages, so the
++app's reader of Field's own layout, which reads `tracks/main.yaml`,
++would keep finding the output. Field's own layout reaches the app
++through `field song package` instead (§2.6), and the app's reader of
++that layout can learn `tracks/master.yaml`.
++
+ ## 4 Acceptance criteria
+ 
+ - A session the app saved at version 16, with several tracks, a group,
+@@ -218,15 +240,11 @@ the engine changes for the first layer except a gain stage.
+ 
+ ## 7 Open questions
+ 
+-- **The balance pan law.** The app's balance lowers the far side
+-  linearly, to half at a pan of 0.5, and Field's lowers it along a
+-  cosine, to about 0.71 at the same pan. Until one changes, a panned
+-  track sounds different in each.
+ - **Channel effects with no Audio Unit.** The app's filter, compressor,
+   delay, and reverb aren't Audio Units. Field can wait for units, or
+   build effects of its own that play the same.
+ 
+-## 9 Layer 1, as built
++## 8 Layer 1, as built
+ 
+ - **Tested against real sessions.** Ten sessions the app saved, copied
+   from iCloud into a scratch project, pass `field check` with warnings
+diff --git a/docs/remote.md b/docs/remote.md
+index e8e58ff9..5f458aa8 100644
+--- a/docs/remote.md
++++ b/docs/remote.md
+@@ -72,8 +72,8 @@ tall-grass: not warmed — //songs/tall-grass/gen:topline has no takes yet
+ cloned into chemicals
+ ```
+ 
+-The warm fetches, for every song's `main`, the action entry and outputs
+-of `main` and of every rule node beneath it, so the first `field build`
++The warm fetches, for every song's `master`, the action entry and outputs
++of `master` and of every rule node beneath it, so the first `field build`
+ is hits all the way down. It writes only under `.field/`, which is
+ gitignored, so a warmed checkout is a clean one. A song whose generative
+ requests have no committed takes cannot be keyed and is reported in the
+@@ -117,7 +117,7 @@ local hit says `cached`:
+ ```console
+ $ field build creek
+ fetched  //songs/creek/track:pad-eq → .field/out/songs/creek/track/pad-eq.wav
+-fetched  //songs/creek/track:main → .field/out/songs/creek/track/main.wav
++fetched  //songs/creek/track:master → .field/out/songs/creek/track/master.wav
+ ```
+ 
+ `field explain <label>` reads through the same way and reports
+@@ -190,7 +190,7 @@ that does not exist.
+ 
+ `field push [git args]` is `git push` with everything after the verb
+ handed to Git, then the artifact offer: every rule entry this machine
+-holds beneath each song's `main`, sent with the commit at `HEAD` and the
++holds beneath each song's `master`, sent with the commit at `HEAD` and the
+ label it satisfies. The remote asks for the outputs it lacks, those are
+ uploaded, and a completion call registers the entry:
+ 
+@@ -202,7 +202,7 @@ tall-grass: not offered — //songs/tall-grass/gen:topline has no takes yet
+ ```
+ 
+ Nothing renders on push: an artifact you never built is simply not
+-offered. Every entry beneath `main` is offered, not only the new ones,
++offered. Every entry beneath `master` is offered, not only the new ones,
+ because the site plays by commit and label and an unchanged mix at a
+ new commit still needs to be named at that commit; the remote asks for
+ no upload when it already holds the bytes, so a second push of the same
+diff --git a/docs/tracks.md b/docs/tracks.md
+index a6c38ca2..a6ab2cf8 100644
+--- a/docs/tracks.md
++++ b/docs/tracks.md
+@@ -3,7 +3,7 @@
+ The track is Field's one structural primitive. Every definition is a
+ track: an instrument is a leaf track carrying its program, an effect is
+ an insert on a track, a submix is a track placing other tracks, and the
+-song itself is the track named `main`. Structure, local time, and the
++song itself is the track named `master`. Structure, local time, and the
+ mixer are all the same tree.
+ 
+ This page describes the track file and the tree it builds. For how
+@@ -153,8 +153,8 @@ creek is the working example: the song is three passes of a four-bar
+ phrase, and the structure says so directly —
+ 
+ ```yaml
+-# songs/creek/tracks/main.yaml (abridged)
+-name: main
++# songs/creek/tracks/master.yaml (abridged)
++name: master
+ inputs:
+   - track: phrase
+     at: [1]
+@@ -208,7 +208,7 @@ Field app on iOS writes `pan_law: equal_power` on a lane that pans that
+ way.
+ 
+ ```yaml
+-# songs/creek/tracks/main.yaml
++# songs/creek/tracks/master.yaml
+ inputs:
+   - track: lead-vocal
+     pan: -0.3
+@@ -223,7 +223,7 @@ source balances, so `explain` reports it as a balance.
+ ```console
+ $ field explain creek/track:lead-vocal
+ ...
+-reaches: track:main 0.0 dB, pan -0.3 equal power
++reaches: track:master 0.0 dB, pan -0.3 equal power
+ ```
+ 
+ ## Inserts are content
+@@ -306,11 +306,14 @@ generators").
+ 
+ ## The output track
+ 
+-The track named `main` is the song's output. It carries the song's
++The track named `master` is the song's output, `tracks/master.yaml`,
++named as music and the Field app on iOS name it. The name `main`, which
++the output had before, is reserved, so `field check` fails a track
++called `main` and says to rename it `master`. It carries the song's
+ declared `length` and `loop` and renders exactly that long, with `loop:`
+ folding the overhang back onto the start. A bare song reference resolves
+ to it: `field play creek` evaluates the song live in the engine rooted
+-at `main` (realtime.md decision 8), and `field play creek/track:main`
++at `master` (realtime.md decision 8), and `field play creek/track:master`
+ plays the built artifact of the same tree. Either spelling plays on
+ any device: when the output cannot switch to the song's rate, live
+ delivery converts through the project's own resampler
+@@ -424,7 +427,7 @@ with everything else it plays.
+ The receive's action key re-keys on exactly what §19 names — sender
+ content, gain, tap and arrivals — and on nothing else. A send-level
+ tweak re-renders the receiver and whatever consumes it, never the
+-sender: in creek, a reverb-send tweak rebuilds `space` and `main` while
++sender: in creek, a reverb-send tweak rebuilds `space` and `master` while
+ every other stem stays a cache hit. `field explain` shows a cable from
+ either end, because the edge's gain is part of a level answer neither
+ track file holds in full.
+diff --git a/examples/bloom/README.md b/examples/bloom/README.md
+index ff785e4a..a16959b4 100644
+--- a/examples/bloom/README.md
++++ b/examples/bloom/README.md
+@@ -26,12 +26,12 @@ that is the point of the example rather than a limitation of it.
+   seeded SuperCollider programs, a lead vocal generated from text by a
+   local model (placements reference **tracks**, not files), the vocal
+   clipped into the arrangement, a shared reverb (`space`) fed by cables
+-  from two depths of the tree, and a `main` track that sums it all with
++  from two depths of the tree, and a `master` track that sums it all with
+   a fader on every placement
+ - `songs/tall-grass/` — 7/8 at 132 BPM, a SuperCollider percussion loop
+   placed with `slip` to drag the groove late against the grid, and a
+   drum room fed by a send — the smallest possible cable: one sender,
+-  one fully wet return, placed in `main` like any other track
++  one fully wet return, placed in `master` like any other track
+ - `shared/` — three shelves shared across songs: `instruments/` (the
+   SuperCollider programs), `samples/`, and `plugins/`. The sample shelf is
+   empty here, because nothing recorded is committed; `field import` is what
+@@ -223,7 +223,7 @@ daemon only ever hears sample positions. Without the daemon binary,
+ 
+ ## Mixing
+ 
+-A song's output is the track named `main`, which is what the bare song name
++A song's output is the track named `master`, which is what the bare song name
+ resolves to; every audio track is a stem target, and a track sums the tracks
+ it places, applying each placement's `gain_db` and `pan`. There is nothing
+ special about the mix but its name — an alternate cut is just another track:
+@@ -238,7 +238,7 @@ field query 'deps(creek)'                     # sc recipes → stems → output
+ 
+ The dependency cut is where the incrementality lives. Stems render
+ **pre-fader**, so changing `pan: -0.2` on the pad's placement in
+-`tracks/main.yaml` — a one-line diff — re-runs only the cheap sum; the stems
++`tracks/master.yaml` — a one-line diff — re-runs only the cheap sum; the stems
+ stay cached. Moving a clip re-renders that one
+ track's stem and the sum, and no other track. Even the tempo map is precise
+ about blame: stems are keyed on clip placement *in samples*, so a tempo edit
+@@ -267,7 +267,7 @@ places in creek, one of each:
+ - **A track insert**: the pad carries a `reverb` insert, so the wash is
+   baked into its stem — and rings past the last clip (the stem simply
+   grows by the tail).
+-- **The master chain**: creek's `main` track ends in a `limit` at −1 dB —
++- **The master chain**: creek's `master` track ends in a `limit` at −1 dB —
+   the same `inserts` list as the pad's, on the track that is the song —
+   which retired the hand-tuned master gain that used to keep peaks legal.
+   The ceiling is now a guarantee, not a measurement.
+diff --git a/examples/bloom/songs/creek/tracks/main.yaml b/examples/bloom/songs/creek/tracks/master.yaml
+similarity index 98%
+rename from examples/bloom/songs/creek/tracks/main.yaml
+rename to examples/bloom/songs/creek/tracks/master.yaml
+index 42a1fbd0..c2458e17 100644
+--- a/examples/bloom/songs/creek/tracks/main.yaml
++++ b/examples/bloom/songs/creek/tracks/master.yaml
+@@ -1,4 +1,4 @@
+-name: main
++name: master
+ inserts:
+   # the limiter guards the ceiling; the hand-tuned -1 dB gain retires
+   - effect: limit
+diff --git a/examples/bloom/songs/tall-grass/tracks/main.yaml b/examples/bloom/songs/tall-grass/tracks/master.yaml
+similarity index 93%
+rename from examples/bloom/songs/tall-grass/tracks/main.yaml
+rename to examples/bloom/songs/tall-grass/tracks/master.yaml
+index fb0f7a1a..e6693dc6 100644
+--- a/examples/bloom/songs/tall-grass/tracks/main.yaml
++++ b/examples/bloom/songs/tall-grass/tracks/master.yaml
+@@ -1,4 +1,4 @@
+-name: main
++name: master
+ inputs:
+   - track: bass
+   - track: drums
+diff --git a/src/audio/plugin-hosting.test.ts b/src/audio/plugin-hosting.test.ts
+index 7db95290..69fdc61b 100644
+--- a/src/audio/plugin-hosting.test.ts
++++ b/src/audio/plugin-hosting.test.ts
+@@ -417,8 +417,8 @@ describe.skipIf(!binary || !haveFixture)('hosted chains live (plugin-hosting.md
+       ].join('\n'),
+     );
+     writeFileSync(
+-      join(root, 'songs/opener/tracks/main.yaml'),
+-      'name: main\ninputs:\n  - track: lead\n',
++      join(root, 'songs/opener/tracks/master.yaml'),
++      'name: master\ninputs:\n  - track: lead\n',
+     );
+   });
+ 
+@@ -451,8 +451,8 @@ describe.skipIf(!binary || !haveFixture)('hosted chains live (plugin-hosting.md
+     await run(binary!, ['--render-live', sessionPath, livePath], { cwd: root });
+ 
+     const { buildLabels } = await import('../commands/build.js');
+-    const offline = await buildLabels(root, ['//songs/opener/track:main']);
+-    const artifact = offline.find((o) => o.label.endsWith('track:main'))!.outputPath!;
++    const offline = await buildLabels(root, ['//songs/opener/track:master']);
++    const artifact = offline.find((o) => o.label.endsWith('track:master'))!.outputPath!;
+ 
+     const dataOf = (path: string): Buffer => {
+       const bytes = readFileSync(path);
+@@ -484,9 +484,9 @@ describe.skipIf(!binary || !haveFixture)('hosted chains live (plugin-hosting.md
+     // drain: the load consumes the latency window off the callback,
+     // and the rendered bytes must still equal the offline stem.
+     writeFileSync(
+-      join(root, 'songs/opener/tracks/main.yaml'),
++      join(root, 'songs/opener/tracks/master.yaml'),
+       [
+-        'name: main',
++        'name: master',
+         'inserts:',
+         '  - plugin: Field Fixture',
+         `    vst3: ${fixture.identifier}`,
+@@ -506,7 +506,7 @@ describe.skipIf(!binary || !haveFixture)('hosted chains live (plugin-hosting.md
+     const run = promisify(execFile);
+     const compiled = await compileSession(root, 'opener');
+     const main = (compiled.session as { tracks: { name: string; chain: { effect: string }[] }[] }).tracks.find(
+-      (t) => t.name === 'main',
++      (t) => t.name === 'master',
+     );
+     expect(main?.chain.some((c) => c.effect === 'plugin')).toBe(true);
+ 
+@@ -516,8 +516,8 @@ describe.skipIf(!binary || !haveFixture)('hosted chains live (plugin-hosting.md
+     await run(binary!, ['--render-live', sessionPath, livePath], { cwd: root });
+ 
+     const { buildLabels } = await import('../commands/build.js');
+-    const offline = await buildLabels(root, ['//songs/opener/track:main']);
+-    const artifact = offline.find((o) => o.label.endsWith('track:main'))!.outputPath!;
++    const offline = await buildLabels(root, ['//songs/opener/track:master']);
++    const artifact = offline.find((o) => o.label.endsWith('track:master'))!.outputPath!;
+     const dataOf = (path: string): Buffer => {
+       const bytes = readFileSync(path);
+       const at = bytes.indexOf('data');
+diff --git a/src/audiod/live-input.test.ts b/src/audiod/live-input.test.ts
+index 9e784506..f13e2cdc 100644
+--- a/src/audiod/live-input.test.ts
++++ b/src/audiod/live-input.test.ts
+@@ -102,8 +102,8 @@ async function scaffold(root: string): Promise<void> {
+     ['name: voice', ...VOICE_INSERTS, 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
+   );
+   writeFileSync(
+-    join(root, 'songs/opener/tracks/main.yaml'),
+-    ['name: main', ...MAIN_INSERTS, 'inputs:', '  - track: voice', '    anchor: absolute', '    at: 0', ''].join('\n'),
++    join(root, 'songs/opener/tracks/master.yaml'),
++    ['name: master', ...MAIN_INSERTS, 'inputs:', '  - track: voice', '    anchor: absolute', '    at: 0', ''].join('\n'),
+   );
+   writeFileSync(join(root, 'songs/opener/song.yaml'), SONG('opener', '[1]'));
+ 
+@@ -111,9 +111,9 @@ async function scaffold(root: string): Promise<void> {
+   createTrack(root, 'monitor', 'voice');
+   writeFileSync(join(root, 'songs/monitor/tracks/voice.yaml'), ['name: voice', ...VOICE_INSERTS, 'inputs: []', ''].join('\n'));
+   writeFileSync(
+-    join(root, 'songs/monitor/tracks/main.yaml'),
++    join(root, 'songs/monitor/tracks/master.yaml'),
+     [
+-      'name: main',
++      'name: master',
+       ...MAIN_INSERTS,
+       'inputs:',
+       '  - track: voice',
+@@ -190,9 +190,9 @@ async function splitScaffold(root: string): Promise<void> {
+       ].join('\n'),
+     );
+     writeFileSync(
+-      join(root, `songs/${song}/tracks/main.yaml`),
++      join(root, `songs/${song}/tracks/master.yaml`),
+       [
+-        'name: main',
++        'name: master',
+         ...MAIN_INSERTS,
+         'inputs:',
+         '  - track: voice',
+@@ -224,8 +224,8 @@ describe.skipIf(!binary)('live inputs through --render-live (live-supercollider.
+ 
+   it("plays an input through its track's chain and main's, as the offline render of the same signal, late by the track's latency", async () => {
+     await scaffold(root);
+-    const offline = await buildLabels(root, ['//songs/opener/track:main']);
+-    const stem = readWav(offline.find((o) => o.label.endsWith('track:main'))!.outputPath!).channels;
++    const offline = await buildLabels(root, ['//songs/opener/track:master']);
++    const stem = readWav(offline.find((o) => o.label.endsWith('track:master'))!.outputPath!).channels;
+ 
+     const { session } = await compileSession(root, 'monitor', { inputs: [{ track: 'voice', input: 'mic' }] });
+     const voice = session.tracks.find((t) => t.name === 'voice')!;
+@@ -255,13 +255,13 @@ describe.skipIf(!binary)('live inputs through --render-live (live-supercollider.
+   it('aligns every path into a track to the longest, so an input never meets itself offset', async () => {
+     await splitScaffold(root);
+     const offline = await buildLabels(root, [
+-      '//songs/split-offline/track:main',
++      '//songs/split-offline/track:master',
+       '//songs/split-offline/track:voice',
+       '//songs/split-offline/track:crush',
+     ]);
+     const stemOf = (name: string) =>
+       readWav(offline.find((o) => o.label.endsWith(`track:${name}`))!.outputPath!).channels;
+-    const stem = stemOf('main');
++    const stem = stemOf('master');
+     // Every limiter on the way reduces gain: voice's output, which is
+     // what reaches crush, goes past crush's −6 dB ceiling, and crush's
+     // output stays under it.
+@@ -338,7 +338,7 @@ describe('compiling a session with inputs (live-supercollider.md chunk 1)', () =
+     );
+     writeFileSync(join(root, 'songs/creek/tracks/pad.yaml'), 'name: pad\ninputs:\n  - audio: tone\n    anchor: absolute\n    at: 0\n');
+     writeFileSync(join(root, 'songs/creek/tracks/stray.yaml'), 'name: stray\ninputs: []\n');
+-    writeFileSync(join(root, 'songs/creek/tracks/main.yaml'), 'name: main\ninputs:\n  - track: keys-bus\n  - track: pad\n');
++    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: keys-bus\n  - track: pad\n');
+     await buildLabels(root, ['//songs/creek/track:keys-bus', '//songs/creek/track:pad']);
+   }
+ 
+@@ -368,7 +368,7 @@ describe('compiling a session with inputs (live-supercollider.md chunk 1)', () =
+       'input "mic" names "organ", which is not a track in song "creek"',
+     );
+     await expect(compileSession(root, 'creek', { inputs: [{ track: 'stray', input: 'mic' }] })).rejects.toThrow(
+-      '"stray" is not under main, so input "mic" would not be heard',
++      '"stray" is not under master, so input "mic" would not be heard',
+     );
+     await expect(
+       compileSession(root, 'creek', {
+diff --git a/src/audiod/live-monitor.test.ts b/src/audiod/live-monitor.test.ts
+index ca320e72..b7d3d4ea 100644
+--- a/src/audiod/live-monitor.test.ts
++++ b/src/audiod/live-monitor.test.ts
+@@ -34,7 +34,7 @@ function scaffold(root: string): void {
+   createSong(root, 'monitor');
+   createTrack(root, 'monitor', 'voice');
+   writeFileSync(join(root, 'songs/monitor/tracks/voice.yaml'), 'name: voice\ninputs: []\n');
+-  writeFileSync(join(root, 'songs/monitor/tracks/main.yaml'), 'name: main\ninputs:\n  - track: voice\n');
++  writeFileSync(join(root, 'songs/monitor/tracks/master.yaml'), 'name: master\ninputs:\n  - track: voice\n');
+   writeFileSync(
+     join(root, 'songs/monitor/song.yaml'),
+     'name: monitor\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: 0\n      numerator: 4\n      denominator: 4\nlength: [1]\n',
+diff --git a/src/audiod/live-ring.test.ts b/src/audiod/live-ring.test.ts
+index 5a6c0cc9..39a03208 100644
+--- a/src/audiod/live-ring.test.ts
++++ b/src/audiod/live-ring.test.ts
+@@ -49,7 +49,7 @@ function scaffold(root: string): void {
+   createSong(root, 'monitor');
+   createTrack(root, 'monitor', 'voice');
+   writeFileSync(join(root, 'songs/monitor/tracks/voice.yaml'), 'name: voice\ninputs: []\n');
+-  writeFileSync(join(root, 'songs/monitor/tracks/main.yaml'), 'name: main\ninputs:\n  - track: voice\n');
++  writeFileSync(join(root, 'songs/monitor/tracks/master.yaml'), 'name: master\ninputs:\n  - track: voice\n');
+   writeFileSync(
+     join(root, 'songs/monitor/song.yaml'),
+     'name: monitor\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: 0\n      numerator: 4\n      denominator: 4\nlength: [1]\n',
+diff --git a/src/audiod/live-session.test.ts b/src/audiod/live-session.test.ts
+index 6082f74e..0ec311f8 100644
+--- a/src/audiod/live-session.test.ts
++++ b/src/audiod/live-session.test.ts
+@@ -98,9 +98,9 @@ async function scaffold(root: string): Promise<void> {
+     ].join('\n'),
+   );
+   writeFileSync(
+-    join(root, 'songs/opener/tracks/main.yaml'),
++    join(root, 'songs/opener/tracks/master.yaml'),
+     [
+-      'name: main',
++      'name: master',
+       'inserts:',
+       '  - effect: limit',
+       '    ceiling_db: -1',
+@@ -162,8 +162,8 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+ 
+   it('renders a non-looping session byte-identically to the offline stem', async () => {
+     await scaffold(root);
+-    const offline = await buildLabels(root, ['//songs/opener/track:main']);
+-    const artifact = offline.find((o) => o.label.endsWith('track:main'))!.outputPath!;
++    const offline = await buildLabels(root, ['//songs/opener/track:master']);
++    const artifact = offline.find((o) => o.label.endsWith('track:master'))!.outputPath!;
+ 
+     const { session } = await compileSession(root, 'opener');
+     const sessionPath = join(root, 'session.json');
+@@ -198,7 +198,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+       expect(playing.live).toBe(true);
+       expect(playing.sample).toBeGreaterThan(0);
+ 
+-      await client.ramp('main', 0, -9, 10);
++      await client.ramp('master', 0, -9, 10);
+       await client.locate(0);
+       await client.stop();
+       const stopped = await client.status();
+@@ -218,14 +218,14 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+     await scaffold(root);
+     const { session: before } = await compileSession(root, 'opener');
+ 
+-    const mainPath = join(root, 'songs/opener/tracks/main.yaml');
++    const mainPath = join(root, 'songs/opener/tracks/master.yaml');
+     const mainYaml = readFileSync(mainPath, 'utf8');
+     writeFileSync(mainPath, mainYaml.replace('gain_db: -6', 'gain_db: -12'));
+     const { session: gained } = await compileSession(root, 'opener');
+     const rampEdit = diffSessions(before, gained);
+     expect(rampEdit).toEqual({
+       kind: 'ramps',
+-      ramps: [{ track: 'main', input: 2, gain_db: -12 }],
++      ramps: [{ track: 'master', input: 2, gain_db: -12 }],
+     });
+ 
+     writeFileSync(mainPath, mainYaml.replace('at: 30000', 'at: 36000'));
+@@ -269,7 +269,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+       // retires. The edit is real (a moved placement, minjudd's
+       // finding): a copy of the playing session would pass these
+       // assertions even if loadSession ignored its argument.
+-      const mainPath = join(root, 'songs/opener/tracks/main.yaml');
++      const mainPath = join(root, 'songs/opener/tracks/master.yaml');
+       writeFileSync(
+         mainPath,
+         readFileSync(mainPath, 'utf8').replace('at: 30000', 'at: 36000'),
+@@ -345,9 +345,9 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+     await importAsset(root, 'opener', tone, 'tone');
+     rmSync(tone);
+     writeFileSync(
+-      join(root, 'songs/opener/tracks/main.yaml'),
++      join(root, 'songs/opener/tracks/master.yaml'),
+       [
+-        'name: main',
++        'name: master',
+         'inserts:',
+         '  - effect: limit',
+         '  - effect: plate',
+@@ -364,7 +364,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+     );
+ 
+     const { session } = await compileSession(root, 'opener');
+-    expect(session.tracks.find((t) => t.name === 'main')!.chain[1]).toMatchObject({
++    expect(session.tracks.find((t) => t.name === 'master')!.chain[1]).toMatchObject({
+       effect: 'plate',
+       modulation: 0.3,
+     });
+@@ -381,8 +381,8 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+     const livePath = join(root, 'live.wav');
+     await execFileAsync(binary!, ['--render-live', sessionPath, livePath], { cwd: root });
+ 
+-    const offline = await buildLabels(root, ['//songs/opener/track:main']);
+-    const artifact = offline.find((o) => o.label.endsWith('track:main'))!.outputPath!;
++    const offline = await buildLabels(root, ['//songs/opener/track:master']);
++    const artifact = offline.find((o) => o.label.endsWith('track:master'))!.outputPath!;
+     expect(wavData(livePath).equals(wavData(artifact))).toBe(true);
+   });
+ 
+@@ -400,9 +400,9 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+     await importAsset(root, 'opener', tone, 'tone');
+     rmSync(tone);
+     writeFileSync(
+-      join(root, 'songs/opener/tracks/main.yaml'),
++      join(root, 'songs/opener/tracks/master.yaml'),
+       [
+-        'name: main',
++        'name: master',
+         'inserts:',
+         '  - effect: hall',
+         '    decay: 1.5',
+@@ -421,7 +421,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+     );
+ 
+     const { session } = await compileSession(root, 'opener');
+-    const chain = session.tracks.find((t) => t.name === 'main')!.chain;
++    const chain = session.tracks.find((t) => t.name === 'master')!.chain;
+     expect(chain[0]).toMatchObject({ effect: 'hall', modulation: 0.3 });
+     // The longest band governs the extent (decision 5): decay_low 1.3
+     // rings 1.95 s, so the natural length is content + predelay +
+@@ -435,8 +435,8 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+     const livePath = join(root, 'live.wav');
+     await execFileAsync(binary!, ['--render-live', sessionPath, livePath], { cwd: root });
+ 
+-    const offline = await buildLabels(root, ['//songs/opener/track:main']);
+-    const artifact = offline.find((o) => o.label.endsWith('track:main'))!.outputPath!;
++    const offline = await buildLabels(root, ['//songs/opener/track:master']);
++    const artifact = offline.find((o) => o.label.endsWith('track:master'))!.outputPath!;
+     expect(wavData(livePath).equals(wavData(artifact))).toBe(true);
+   });
+ 
+@@ -460,8 +460,8 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+       ['name: low', 'rate: 44100', 'inputs:', '  - audio: tone44', '    anchor: absolute', '    at: 0', ''].join('\n'),
+     );
+     writeFileSync(
+-      join(root, 'songs/opener/tracks/main.yaml'),
+-      ['name: main', 'inputs:', '  - track: low', '    anchor: absolute', '    at: 0', ''].join('\n'),
++      join(root, 'songs/opener/tracks/master.yaml'),
++      ['name: master', 'inputs:', '  - track: low', '    anchor: absolute', '    at: 0', ''].join('\n'),
+     );
+ 
+     // Cold: the conversion is uncached, so the child evaluates live at
+@@ -479,8 +479,8 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+     // The decision-1 golden: the engine's materialized edge conversion
+     // is the same kernel on the same samples the offline convert node
+     // runs, so the bytes cannot differ.
+-    const offline = await buildLabels(root, ['//songs/opener/track:main']);
+-    const artifact = offline.find((o) => o.label.endsWith('track:main'))!.outputPath!;
++    const offline = await buildLabels(root, ['//songs/opener/track:master']);
++    const artifact = offline.find((o) => o.label.endsWith('track:master'))!.outputPath!;
+     expect(wavData(livePath).equals(wavData(artifact))).toBe(true);
+ 
+     // Warm: the conversion is cached now, so it freezes to a file
+@@ -488,7 +488,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+     // come out — the clean case's first proof, not a re-confirmation.
+     const warm = await compileSession(root, 'opener');
+     expect(warm.dirty).toEqual([]);
+-    expect(warm.session.tracks.map((t) => t.name)).toEqual(['main']);
++    expect(warm.session.tracks.map((t) => t.name)).toEqual(['master']);
+     expect(diffSessions(cold.session, warm.session)).toEqual({ kind: 'swap' });
+     const warmPath = join(root, 'warm-session.json');
+     writeFileSync(warmPath, JSON.stringify(warm.session));
+@@ -516,8 +516,8 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+     await importAsset(root, 'opener', tone, 'tone');
+     rmSync(tone);
+     writeFileSync(
+-      join(root, 'songs/opener/tracks/main.yaml'),
+-      ['name: main', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
++      join(root, 'songs/opener/tracks/master.yaml'),
++      ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
+     );
+ 
+     const { session } = await compileSession(root, 'opener');
+@@ -568,8 +568,8 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+     await importAsset(root, 'opener', tone, 'tone');
+     rmSync(tone);
+     writeFileSync(
+-      join(root, 'songs/opener/tracks/main.yaml'),
+-      ['name: main', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
++      join(root, 'songs/opener/tracks/master.yaml'),
++      ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
+     );
+ 
+     const { session } = await compileSession(root, 'opener');
+@@ -628,7 +628,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+ 
+     // One build later the same compile serves wash as its cached stem —
+     // one file window at unity, no chain — and reports nothing dirty.
+-    await buildLabels(root, ['//songs/opener/track:main']);
++    await buildLabels(root, ['//songs/opener/track:master']);
+     const warm = await compileSession(root, 'opener');
+     expect(warm.dirty).toEqual([]);
+     const wash = warm.session.tracks.find((t) => t.name === 'wash')!;
+@@ -645,8 +645,8 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+     // The decision-4 golden: the frozen session renders byte-identically
+     // to the offline artifact — the swap between cached and live is
+     // inaudible because there is no difference to hear.
+-    const offline = await buildLabels(root, ['//songs/opener/track:main']);
+-    const artifact = offline.find((o) => o.label.endsWith('track:main'))!.outputPath!;
++    const offline = await buildLabels(root, ['//songs/opener/track:master']);
++    const artifact = offline.find((o) => o.label.endsWith('track:master'))!.outputPath!;
+     const sessionPath = join(root, 'frozen-session.json');
+     writeFileSync(sessionPath, JSON.stringify(warm.session));
+     const livePath = join(root, 'frozen-live.wav');
+diff --git a/src/audiod/midi-out.test.ts b/src/audiod/midi-out.test.ts
+index 4493e718..83b36c01 100644
+--- a/src/audiod/midi-out.test.ts
++++ b/src/audiod/midi-out.test.ts
+@@ -63,7 +63,7 @@ function scaffold(root: string): void {
+   createSong(root, 'bed');
+   createTrack(root, 'bed', 'voice');
+   writeFileSync(join(root, 'songs/bed/tracks/voice.yaml'), 'name: voice\ninputs: []\n');
+-  writeFileSync(join(root, 'songs/bed/tracks/main.yaml'), 'name: main\ninputs:\n  - track: voice\n');
++  writeFileSync(join(root, 'songs/bed/tracks/master.yaml'), 'name: master\ninputs:\n  - track: voice\n');
+   writeFileSync(
+     join(root, 'songs/bed/song.yaml'),
+     'name: bed\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: 0\n      numerator: 4\n      denominator: 4\nlength: [12]\n',
+diff --git a/src/cli.ts b/src/cli.ts
+index 18336641..fc3f5086 100644
+--- a/src/cli.ts
++++ b/src/cli.ts
+@@ -733,7 +733,7 @@ program
+       // A bare song name plays live (realtime.md decision 8: since the
+       // freeze, live evaluation is what playing a song *is* — clean
+       // subgraphs arrive as cached stems, only dirt costs). An explicit
+-      // label — `creek/track:main`, an asset, several patterns — stays
++      // label — `creek/track:master`, an asset, several patterns — stays
+       // file playback of the built artifact.
+       const liveSong =
+         patterns.length === 1 && project.songs.find((s) => s.name === patterns[0])
+diff --git a/src/commands/arrangement.test.ts b/src/commands/arrangement.test.ts
+index 6656b85d..619ac6af 100644
+--- a/src/commands/arrangement.test.ts
++++ b/src/commands/arrangement.test.ts
+@@ -34,9 +34,9 @@ function threePasses(): void {
+   track('phrase', 'name: phrase\n');
+   track('vox', 'name: vox\n');
+   track(
+-    'main',
++    'master',
+     [
+-      'name: main',
++      'name: master',
+       'inserts: []',
+       'inputs:',
+       '  - track: phrase',
+@@ -73,8 +73,8 @@ describe('field arrangement', () => {
+   it('says which placements are muted, since they are placed but silent', () => {
+     threePasses();
+     writeFileSync(
+-      join(root, 'songs/creek/tracks/main.yaml'),
+-      readFileSync(join(root, 'songs/creek/tracks/main.yaml'), 'utf8').replace(
++      join(root, 'songs/creek/tracks/master.yaml'),
++      readFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'utf8').replace(
+         '    gain_db: 3\n',
+         '    gain_db: 3\n    mute: true\n',
+       ),
+@@ -98,8 +98,8 @@ describe('field arrangement', () => {
+     const before = arrangement(root, 'creek');
+     expect(before).toContain('9.1.1');
+     writeFileSync(
+-      join(root, 'songs/creek/tracks/main.yaml'),
+-      readFileSync(join(root, 'songs/creek/tracks/main.yaml'), 'utf8').replace(
++      join(root, 'songs/creek/tracks/master.yaml'),
++      readFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'utf8').replace(
+         '    at: [9]',
+         '    at: [11]',
+       ),
+@@ -117,9 +117,9 @@ describe('field arrangement', () => {
+     writeFileSync(join(root, 'songs/creek/song.yaml'), 'name: creek\nlength: [8]\nloop: true\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: 0\n      numerator: 4\n      denominator: 4\n');
+     track('child', 'name: child\n');
+     track(
+-      'main',
++      'master',
+       [
+-        'name: main',
++        'name: master',
+         'inserts: []',
+         'inputs:',
+         '  - track: child',
+@@ -181,8 +181,8 @@ describe('field arrangement', () => {
+   });
+ 
+   it('refuses a song that has no output track, naming the rule', () => {
+-    rmSync(join(root, 'songs/creek/tracks/main.yaml'));
+-    expect(() => arrangement(root, 'creek')).toThrow('has no track named "main"');
++    rmSync(join(root, 'songs/creek/tracks/master.yaml'));
++    expect(() => arrangement(root, 'creek')).toThrow('has no track named "master"');
+     expect(() => arrangement(root, 'ghost')).toThrow('no such song');
+   });
+ });
+diff --git a/src/commands/click-daemon.test.ts b/src/commands/click-daemon.test.ts
+index b4745dcd..953e8a04 100644
+--- a/src/commands/click-daemon.test.ts
++++ b/src/commands/click-daemon.test.ts
+@@ -66,8 +66,8 @@ describe.skipIf(!binary)('the engine click', () => {
+     await importAsset(root, 'creek', src, 'bed');
+     rmSync(src);
+     writeFileSync(
+-      join(root, 'songs/creek/tracks/main.yaml'),
+-      ['name: main', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
++      join(root, 'songs/creek/tracks/master.yaml'),
++      ['name: master', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
+     );
+   });
+ 
+@@ -150,7 +150,7 @@ describe.skipIf(!binary)('the engine click', () => {
+     const client = await AudiodClient.connect(root, { nullOutput: true });
+     try {
+       await client.load(join(root, 'songs/creek/audio/bed/bed.wav'));
+-      await client.arm('//songs/creek/track:main', 1);
++      await client.arm('//songs/creek/track:master', 1);
+       // Pre-roll from beat 2 into beat 3: half a second of count-in, then
+       // the take latches mid-block at 48000, not at the block after it.
+       const started = await client.record(48000, 24000);
+diff --git a/src/commands/clone.test.ts b/src/commands/clone.test.ts
+index fdfe1c22..b7dfd8b2 100644
+--- a/src/commands/clone.test.ts
++++ b/src/commands/clone.test.ts
+@@ -86,7 +86,7 @@ beforeEach(async () => {
+     join(source, 'songs/creek/tracks/pad-eq.yaml'),
+     'name: pad-eq\ninserts:\n  - effect: eq\n    bands:\n      - type: lowpass\n        frequency: 700\ninputs:\n  - audio: pad\n',
+   );
+-  writeFileSync(join(source, 'songs/creek/tracks/main.yaml'), 'name: main\ninputs:\n  - track: pad-eq\n');
++  writeFileSync(join(source, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: pad-eq\n');
+   // A recipe-only song beside it (bloom-in-tree.md §7): its takes are
+   // not committed, so nothing above the request can be keyed.
+   createSong(source, 'tall-grass');
+@@ -94,11 +94,11 @@ beforeEach(async () => {
+     join(source, 'songs/tall-grass/tracks/topline.yaml'),
+     'name: topline\ninputs:\n  - generative:\n      text: the water knows the way\n',
+   );
+-  writeFileSync(join(source, 'songs/tall-grass/tracks/main.yaml'), 'name: main\ninputs:\n  - track: topline\n');
++  writeFileSync(join(source, 'songs/tall-grass/tracks/master.yaml'), 'name: master\ninputs:\n  - track: topline\n');
+ 
+   // The author built creek, committed, and pushed — including LFS
+   // objects when LFS is here to push them.
+-  await buildLabels(source, ['//songs/creek/track:main'], copyingRunner);
++  await buildLabels(source, ['//songs/creek/track:master'], copyingRunner);
+   git(['add', '-A'], { cwd: source });
+   git(['-c', 'user.name=field-test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', 'chemicals'], {
+     cwd: source,
+@@ -181,7 +181,7 @@ describe('field clone', { timeout: GIT_HEAVY_MS }, () => {
+ 
+     // The whole point: a build on the fresh clone, with a runner that
+     // refuses to render, is hits all the way down.
+-    const outcomes = await buildLabels(dir, ['//songs/creek/track:main'], refusingRunner);
++    const outcomes = await buildLabels(dir, ['//songs/creek/track:master'], refusingRunner);
+     expect(outcomes.filter((o) => o.committed !== true).every((o) => o.cached)).toBe(true);
+ 
+     // The recipe-only song is reported rather than crashed on, in the
+diff --git a/src/commands/create.ts b/src/commands/create.ts
+index 504e7dc5..9d3fc5c4 100644
+--- a/src/commands/create.ts
++++ b/src/commands/create.ts
+@@ -20,7 +20,7 @@ export function createSong(root: string, name: string): string {
+   writeFileSync(join(dir, 'audio', '.gitkeep'), '');
+ 
+   // Every song has an output from birth, and it is a track now: the bare
+-  // song name resolves to //songs/<name>/track:main (labels.ts
++  // song name resolves to //songs/<name>/track:master (labels.ts
+   // SONG_OUTPUT_NAME), so the thing that label points at has to be what
+   // the tool creates. Scaffolding a mix here instead would leave every new
+   // song unreachable by its own name.
+diff --git a/src/commands/land.test.ts b/src/commands/land.test.ts
+index 6fed82fd..5ae69103 100644
+--- a/src/commands/land.test.ts
++++ b/src/commands/land.test.ts
+@@ -69,19 +69,19 @@ describe('trackOrigin', () => {
+   it('sums the placements down the first path, in seconds', () => {
+     createTrack(root, 'creek', 'verse');
+     createTrack(root, 'creek', 'vox');
+-    writeTrack('main', ['inputs:', '  - track: verse', '    at: [5]']); // bar 5 = 8 s
++    writeTrack('master', ['inputs:', '  - track: verse', '    at: [5]']); // bar 5 = 8 s
+     writeTrack('verse', ['inputs:', '  - track: vox', '    at: [1, 3]']); // beat 3 = 1 s in
+     writeTrack('vox', ['inputs:', '  - record:']);
+     const project = loadProject(root);
+     const song = project.songs[0]!;
+     expect(trackOrigin(project, song, 'vox')).toEqual({ seconds: 9, placements: 1 });
+     expect(trackOrigin(project, song, 'verse')).toEqual({ seconds: 8, placements: 1 });
+-    expect(trackOrigin(project, song, 'main')).toEqual({ seconds: 0, placements: 1 });
++    expect(trackOrigin(project, song, 'master')).toEqual({ seconds: 0, placements: 1 });
+   });
+ 
+   it('a track placed twice counts from the earliest, and says how many', () => {
+     createTrack(root, 'creek', 'phrase');
+-    writeTrack('main', [
++    writeTrack('master', [
+       'inputs:',
+       '  - track: phrase',
+       '    at: [9]',
+@@ -98,7 +98,7 @@ describe('trackOrigin', () => {
+ 
+   it('a track the song never places keeps its own timeline from zero', () => {
+     createTrack(root, 'creek', 'scratch'); // which places it in main — undone below
+-    writeTrack('main', ['inputs: []']);
++    writeTrack('master', ['inputs: []']);
+     writeTrack('scratch', ['inputs:', '  - record:']);
+     const project = loadProject(root);
+     expect(trackOrigin(project, project.songs[0]!, 'scratch')).toEqual({ seconds: 0, placements: 0 });
+@@ -114,7 +114,7 @@ describe('recordNodeFor', () => {
+       trackName: 'vox',
+       node: 'vox-v2',
+     });
+-    expect(() => recordNodeFor(project, '//songs/creek/track:main')).toThrow('main has no `record:` entry');
++    expect(() => recordNodeFor(project, '//songs/creek/track:master')).toThrow('master has no `record:` entry');
+     writeTrack('vox', ['inputs:', '  - id: a', '    record:', '  - id: b', '    record:']);
+     project = loadProject(root);
+     expect(() => recordNodeFor(project, '//songs/creek/track:vox')).toThrow('carries 2 record entries');
+@@ -127,7 +127,7 @@ describe('landTake', () => {
+     // vox sits at bar 5 of the song (8 s = 384000 samples), so a take the
+     // daemon started at song sample 432000 (9 s) begins one second into
+     // the track; the device's 142 + 128 samples of latency pull it back.
+-    writeTrack('main', ['inputs:', '  - track: vox', '    at: [5]']);
++    writeTrack('master', ['inputs:', '  - track: vox', '    at: [5]']);
+     writeTrack('vox', ['inputs:', '  - record:']);
+     const manifest = writeTransaction('take-20260907-100000', {
+       track: '//songs/creek/track:vox',
+@@ -200,7 +200,7 @@ describe('landTake', () => {
+ 
+   it('a take that started before the track reads into itself by the difference', async () => {
+     createTrack(root, 'creek', 'vox');
+-    writeTrack('main', ['inputs:', '  - track: vox', '    anchor: absolute', '    at: 1000']);
++    writeTrack('master', ['inputs:', '  - track: vox', '    anchor: absolute', '    at: 1000']);
+     writeTrack('vox', ['inputs:', '  - record:']);
+     const manifest = writeTransaction('take-20260907-100100', {
+       track: '//songs/creek/track:vox',
+@@ -225,7 +225,7 @@ describe('landTake', () => {
+     // which is what minjudd's finding on #167 caught the writer and the
+     // reader disagreeing about (a bare entry hid it: window start 0).
+     createTrack(root, 'creek', 'vox');
+-    writeTrack('main', ['inputs:', '  - track: vox']);
++    writeTrack('master', ['inputs:', '  - track: vox']);
+     writeTrack('vox', ['inputs:', '  - record:', '    at: [3]']);
+     const first = writeTransaction('take-20260907-120000', {
+       track: '//songs/creek/track:vox',
+@@ -263,7 +263,7 @@ describe('landTake', () => {
+ 
+   it('reads the musical position off a song artifact bed too, but not off a foreign file', async () => {
+     createTrack(root, 'creek', 'vox');
+-    writeTrack('main', ['inputs:', '  - track: vox']);
++    writeTrack('master', ['inputs:', '  - track: vox']);
+     writeTrack('vox', ['inputs:', '  - record:']);
+     // The bed was a file under songs/creek/ — a stem or another take —
+     // so the song's map applies; a file from elsewhere says nothing.
+@@ -285,7 +285,7 @@ describe('landTake', () => {
+ 
+   it("reads the musical position off a session package's rendered bed and its own audio", async () => {
+     createTrack(root, 'creek', 'vox');
+-    writeTrack('main', ['inputs:', '  - track: vox']);
++    writeTrack('master', ['inputs:', '  - track: vox']);
+     writeTrack('vox', ['inputs:', '  - record:']);
+     // A session package keeps its files under songs/creek.field/ and its
+     // renders under .field/out/songs/creek/, the label package's path.
+@@ -293,7 +293,7 @@ describe('landTake', () => {
+     const renderedBed = writeTransaction('take-20260907-140000', {
+       track: '//songs/creek/track:vox',
+       song: undefined,
+-      source: join(root, '.field/out/songs/creek/track/main.wav'),
++      source: join(root, '.field/out/songs/creek/track/master.wav'),
+       started_at_samples: 120000,
+     });
+     expect((await landTake(root, renderedBed)).row.musical_position).toEqual([2, 2]);
+@@ -308,7 +308,7 @@ describe('landTake', () => {
+ 
+   it('converts the daemon\'s rates into the track\'s', async () => {
+     createTrack(root, 'creek', 'vox');
+-    writeTrack('main', ['inputs:', '  - track: vox']);
++    writeTrack('master', ['inputs:', '  - track: vox']);
+     writeTrack('vox', ['rate: 96000', 'inputs:', '  - record:']);
+     // The bed ran at 48 kHz and the device at 44.1 kHz; the track is at 96.
+     const manifest = writeTransaction('take-20260907-100200', {
+@@ -361,8 +361,8 @@ describe('chooseTake', () => {
+     await expect(chooseTake(root, 'creek', 'vox', 'take-20260907-999999')).rejects.toThrow(
+       'no take "take-20260907-999999" in audio/vox/',
+     );
+-    await expect(chooseTake(root, 'creek', 'main', 'take-20260907-110000')).rejects.toThrow(
+-      'no record entry "main"',
++    await expect(chooseTake(root, 'creek', 'master', 'take-20260907-110000')).rejects.toThrow(
++      'no record entry "master"',
+     );
+     expect((await check(root)).diagnostics).toEqual([]);
+   });
+@@ -404,7 +404,7 @@ describe('landMidiTake', () => {
+     // keys sits at bar 5 (384000 samples), so a take started at song
+     // sample 432000 begins one second into the track: beat 3 of keys' own
+     // bar 1, and 1920 ticks at 120 bpm.
+-    writeTrack('main', ['inputs:', '  - track: keys', '    at: [5]']);
++    writeTrack('master', ['inputs:', '  - track: keys', '    at: [5]']);
+     writeTrack('keys', ['instrument: pad', 'inputs:', '  - record:']);
+     const manifest = writeMidiTransaction(
+       'take-20261010-100000',
+@@ -510,7 +510,7 @@ describe('landMidiTake', () => {
+     createTrack(root, 'creek', 'keys');
+     // keys sits at bar 5, 384000 samples into the song, and the take starts
+     // 96000 samples before that.
+-    writeTrack('main', ['inputs:', '  - track: keys', '    at: [5]']);
++    writeTrack('master', ['inputs:', '  - track: keys', '    at: [5]']);
+     writeTrack('keys', ['instrument: pad', 'inputs:', '  - record:']);
+     const landed = await landAnyTake(
+       root,
+diff --git a/src/commands/pull.test.ts b/src/commands/pull.test.ts
+index 8a129f06..007774bc 100644
+--- a/src/commands/pull.test.ts
++++ b/src/commands/pull.test.ts
+@@ -73,8 +73,8 @@ beforeEach(async () => {
+     join(source, 'songs/creek/tracks/pad-eq.yaml'),
+     'name: pad-eq\ninserts:\n  - effect: eq\n    bands:\n      - type: lowpass\n        frequency: 700\ninputs:\n  - audio: pad\n',
+   );
+-  writeFileSync(join(source, 'songs/creek/tracks/main.yaml'), 'name: main\ninputs:\n  - track: pad-eq\n');
+-  await buildLabels(source, ['//songs/creek/track:main'], copyingRunner);
++  writeFileSync(join(source, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: pad-eq\n');
++  await buildLabels(source, ['//songs/creek/track:master'], copyingRunner);
+   git(['add', '-A'], { cwd: source });
+   git(['-c', 'user.name=field-test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', 'chemicals'], {
+     cwd: source,
+@@ -127,7 +127,7 @@ describe('field pull', { timeout: GIT_HEAVY_MS }, () => {
+     expect(out).toContainEqual(expect.stringMatching(/^creek: fetched 2 artifacts/));
+     expect(readdirSync(join(work, '.field', 'cache', 'actions'))).toHaveLength(2);
+ 
+-    const outcomes = await buildLabels(work, ['//songs/creek/track:main'], refusingRunner);
++    const outcomes = await buildLabels(work, ['//songs/creek/track:master'], refusingRunner);
+     expect(outcomes.filter((o) => o.committed !== true).every((o) => o.cached)).toBe(true);
+     // The warm writes only under .field/, so the checkout stays clean.
+     expect(git(['status', '--porcelain'], { cwd: work })).toBe('');
+diff --git a/src/commands/punch-daemon.test.ts b/src/commands/punch-daemon.test.ts
+index 9ab25902..d1d8c059 100644
+--- a/src/commands/punch-daemon.test.ts
++++ b/src/commands/punch-daemon.test.ts
+@@ -96,8 +96,8 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
+     await importAsset(root, 'creek', src, 'bed');
+     rmSync(src);
+     writeFileSync(
+-      join(root, 'songs/creek/tracks/main.yaml'),
+-      ['name: main', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
++      join(root, 'songs/creek/tracks/master.yaml'),
++      ['name: master', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
+     );
+   });
+ 
+@@ -129,7 +129,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
+       const { session } = await compileSession(root, 'creek');
+       for (const load of [() => client.session(session), () => client.load(join(root, 'songs/creek/audio/bed/bed.wav'))]) {
+         await load();
+-        await client.arm('//songs/creek/track:main', 1);
++        await client.arm('//songs/creek/track:master', 1);
+         for (let i = 0; i < 4; i++) {
+           await client.locate(NULL_RATE * 3);
+           await client.play();
+@@ -155,7 +155,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
+     const client = await AudiodClient.connect(root, { nullOutput: true });
+     try {
+       await client.session((await compileSession(root, 'creek')).session);
+-      await client.arm('//songs/creek/track:main', 1);
++      await client.arm('//songs/creek/track:master', 1);
+       // The region fits, so record sets it, and the pre-roll before zero
+       // is refused at the jump, once the transactions are open.
+       await expect(client.record(24000, -100, 48000, true)).rejects.toThrow('locate out of range');
+@@ -220,7 +220,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
+       // song is the bed every record flow chooses.
+       const { session } = await compileSession(root, 'creek');
+       await client.session(session);
+-      await client.arm('//songs/creek/track:main', 1);
++      await client.arm('//songs/creek/track:master', 1);
+       await expect(client.record(48000, undefined, 24000)).rejects.toThrow('until must be after at');
+       await expect(client.record(undefined, undefined, 24000)).rejects.toThrow('needs at');
+       await client.record(48000, undefined, 72000); // half a second, beat 3 to beat 4
+@@ -249,11 +249,11 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
+     });
+     try {
+       await client.load(join(root, 'songs/creek/audio/bed/bed.wav'));
+-      await client.arm('//songs/creek/track:main', 1);
++      await client.arm('//songs/creek/track:master', 1);
+       await expect(client.record(24000, undefined, 48000, true)).rejects.toThrow('need a live session');
+       const { session } = await compileSession(root, 'creek');
+       await client.session(session);
+-      await client.arm('//songs/creek/track:main', 1);
++      await client.arm('//songs/creek/track:master', 1);
+       await expect(client.record(24000, undefined, undefined, true)).rejects.toThrow('needs until');
+       // Beat 2 to beat 3, looping: every half second a take.
+       await client.record(24000, undefined, 48000, true);
+@@ -307,7 +307,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
+     try {
+       const { session } = await compileSession(root, 'creek');
+       await client.session(session);
+-      await client.arm('//songs/creek/track:main', 1);
++      await client.arm('//songs/creek/track:master', 1);
+       await client.record(24000, undefined, 24000 + 48 * 512, true); // 48 null-clock blocks
+       await followLoop(client, takes, 3, 8000);
+       const passes = [...takes];
+@@ -336,7 +336,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
+     try {
+       const { session } = await compileSession(root, 'creek');
+       await client.session(session);
+-      await client.arm('//songs/creek/track:main', 1);
++      await client.arm('//songs/creek/track:master', 1);
+       // A tenth of a second from beat 2. The heartbeat ticks every 250
+       // ms, so at least two wraps fall between any two ticks.
+       await client.record(24000, undefined, 28800, true);
+@@ -372,7 +372,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
+     try {
+       const { session } = await compileSession(root, 'creek');
+       await client.session(session);
+-      await client.arm('//songs/creek/track:main', 1);
++      await client.arm('//songs/creek/track:master', 1);
+       await client.record(24000, undefined, 48000, true);
+       await followLoop(client, takes, 3, 20_000);
+       await client.stop();
+@@ -401,8 +401,8 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
+     await importAsset(root, 'rill', src, 'bed');
+     rmSync(src);
+     writeFileSync(
+-      join(root, 'songs/rill/tracks/main.yaml'),
+-      ['name: main', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
++      join(root, 'songs/rill/tracks/master.yaml'),
++      ['name: master', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
+     );
+     const client = await AudiodClient.connect(root, { nullOutput: true });
+     const takes: AnyTake[] = [];
+@@ -413,7 +413,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
+       const { session } = await compileSession(root, 'creek');
+       const { session: short } = await compileSession(root, 'rill');
+       await client.session(session);
+-      await client.arm('//songs/creek/track:main', 1);
++      await client.arm('//songs/creek/track:master', 1);
+       await client.record(24000, undefined, 48000, true);
+       await followLoop(client, takes, 1, 6000);
+       await expect(client.session(short)).rejects.toThrow('does not fit');
+diff --git a/src/commands/push.test.ts b/src/commands/push.test.ts
+index 84c21d4b..f347ade8 100644
+--- a/src/commands/push.test.ts
++++ b/src/commands/push.test.ts
+@@ -75,15 +75,15 @@ beforeEach(async () => {
+     join(source, 'songs/creek/tracks/pad-eq.yaml'),
+     'name: pad-eq\ninserts:\n  - effect: eq\n    bands:\n      - type: lowpass\n        frequency: 700\ninputs:\n  - audio: pad\n',
+   );
+-  writeFileSync(join(source, 'songs/creek/tracks/main.yaml'), 'name: main\ninputs:\n  - track: pad-eq\n');
++  writeFileSync(join(source, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: pad-eq\n');
+   // A recipe-only song beside it: nothing above its request can be keyed.
+   createSong(source, 'tall-grass');
+   writeFileSync(
+     join(source, 'songs/tall-grass/tracks/topline.yaml'),
+     'name: topline\ninputs:\n  - generative:\n      text: the water knows the way\n',
+   );
+-  writeFileSync(join(source, 'songs/tall-grass/tracks/main.yaml'), 'name: main\ninputs:\n  - track: topline\n');
+-  await buildLabels(source, ['//songs/creek/track:main'], copyingRunner);
++  writeFileSync(join(source, 'songs/tall-grass/tracks/master.yaml'), 'name: master\ninputs:\n  - track: topline\n');
++  await buildLabels(source, ['//songs/creek/track:master'], copyingRunner);
+   commit('chemicals');
+   branch = git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: source });
+ 
+@@ -138,7 +138,7 @@ describe('field push', { timeout: GIT_HEAVY_MS }, () => {
+     expect(actions).toHaveLength(2);
+     expect([...project.artifacts.keys()].sort()).toEqual([...actions].sort());
+     expect(project.refs.get(`${head} //songs/creek/track:pad-eq`)).toBeDefined();
+-    expect(project.refs.get(`${head} //songs/creek/track:main`)).toBeDefined();
++    expect(project.refs.get(`${head} //songs/creek/track:master`)).toBeDefined();
+     expect(project.offers.size).toBe(0);
+ 
+     // Two entries, one blob: the mix of one unprocessed input is the
+@@ -163,7 +163,7 @@ describe('field push', { timeout: GIT_HEAVY_MS }, () => {
+   });
+ 
+   it('offers nothing for a working tree with uncommitted changes, and says so', async () => {
+-    writeFileSync(join(source, 'songs/creek/tracks/main.yaml'), 'name: main\ninputs:\n  - track: pad-eq\n# edited\n');
++    writeFileSync(join(source, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: pad-eq\n# edited\n');
+     const { opts, out } = options();
+     const result = await push(opts);
+     expect(result.note).toContain('uncommitted changes');
+diff --git a/src/commands/record-daemon.test.ts b/src/commands/record-daemon.test.ts
+index dc2ff559..4f0cf919 100644
+--- a/src/commands/record-daemon.test.ts
++++ b/src/commands/record-daemon.test.ts
+@@ -148,7 +148,7 @@ describe.skipIf(!binary)('recording through the daemon', () => {
+       client.on('event', (e: AudiodEvent) => events.push(e));
+       try {
+         await client.load(tone);
+-        const armed = await client.arm('//songs/creek/track:main', 1);
++        const armed = await client.arm('//songs/creek/track:master', 1);
+         expect(armed).toMatchObject({ device: 'null', input: 1, channels: 2, sample_rate: NULL_RATE });
+         expect((await client.status()).record?.state).toBe('armed');
+ 
+@@ -236,7 +236,7 @@ describe.skipIf(!binary)('recording through the daemon', () => {
+   it('captures the channel arm named: input 2 is the null constant', { timeout: 10_000 }, async () => {
+     const client = await AudiodClient.connect(root, { nullOutput: true });
+     try {
+-      await client.arm('//songs/creek/track:main', 2);
++      await client.arm('//songs/creek/track:master', 2);
+       // No bed: a free-running take, placed on the free clock.
+       const started = await client.record();
+       expect(started.started_at_samples).toBeGreaterThanOrEqual(0);
+@@ -246,8 +246,8 @@ describe.skipIf(!binary)('recording through the daemon', () => {
+       const wav = readWav(join(root, take.file));
+       expect(wav.channels[0]!.length).toBe(take.frames);
+       expect(wav.channels[0]!.every((s) => Math.abs(s - 0.25) < 1e-6)).toBe(true);
+-      await expect(client.arm('//songs/creek/track:main', 3)).rejects.toThrow('2 channels');
+-      await expect(client.arm('//songs/creek/track:main', 0)).rejects.toThrow('count from 1');
++      await expect(client.arm('//songs/creek/track:master', 3)).rejects.toThrow('2 channels');
++      await expect(client.arm('//songs/creek/track:master', 0)).rejects.toThrow('count from 1');
+     } finally {
+       client.close();
+     }
+@@ -259,12 +259,12 @@ describe.skipIf(!binary)('recording through the daemon', () => {
+     try {
+       await expect(client.record()).rejects.toThrow('not armed');
+       await client.load(tone);
+-      await client.arm('//songs/creek/track:main', 1);
++      await client.arm('//songs/creek/track:master', 1);
+       await client.record(0);
+       await expect(client.record()).rejects.toThrow('already recording');
+       await expect(client.locate(48000)).rejects.toThrow('stop first');
+       await expect(client.load(tone)).rejects.toThrow('stop first');
+-      await expect(client.arm('//songs/creek/track:main', 2)).rejects.toThrow('stop first');
++      await expect(client.arm('//songs/creek/track:master', 2)).rejects.toThrow('stop first');
+       await expect(client.disarm()).rejects.toThrow('stop first');
+       await expect(client.recover((await client.status()).record!.transaction!)).rejects.toThrow(
+         'still being recorded',
+@@ -287,7 +287,7 @@ describe.skipIf(!binary)('recording through the daemon', () => {
+   it('an armed daemon outlives its idle timeout; a disarmed one does not', { timeout: 15_000 }, async () => {
+     const client = await AudiodClient.connect(root, { nullOutput: true, idleSeconds: 1 });
+     const pid = client.pid;
+-    await client.arm('//songs/creek/track:main', 1);
++    await client.arm('//songs/creek/track:master', 1);
+     client.close();
+     await sleep(2500); // well past idle with no connections
+     const again = await AudiodClient.connect(root, { spawnIfNeeded: false });
+@@ -310,7 +310,7 @@ describe.skipIf(!binary)('recording through the daemon', () => {
+     { timeout: 20_000 },
+     async () => {
+       const client = await AudiodClient.connect(root, { nullOutput: true });
+-      await client.arm('//songs/creek/track:main', 1);
++      await client.arm('//songs/creek/track:master', 1);
+       const started = await client.record();
+       // Past at least one journal sync (the writer syncs once a second).
+       await sleep(1600);
+@@ -373,8 +373,8 @@ describe.skipIf(!binary)('recording through the daemon', () => {
+     await importTone('tone', NULL_RATE * 6);
+     createTrack(root, 'creek', 'lead-vocal');
+     writeFileSync(
+-      join(root, 'songs/creek/tracks/main.yaml'),
+-      ['name: main', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
++      join(root, 'songs/creek/tracks/master.yaml'),
++      ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
+     );
+     let project = loadProject(root);
+     expect(resolveRecordTarget(root, 'creek/track:lead-vocal')).toEqual({
+@@ -490,8 +490,8 @@ describe.skipIf(!binary)('recording through the daemon', () => {
+       await importTone('tone', NULL_RATE * 6);
+       createTrack(root, 'creek', 'lead-vocal');
+       writeFileSync(
+-        join(root, 'songs/creek/tracks/main.yaml'),
+-        ['name: main', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', '  - track: lead-vocal', ''].join('\n'),
++        join(root, 'songs/creek/tracks/master.yaml'),
++        ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', '  - track: lead-vocal', ''].join('\n'),
+       );
+       writeFileSync(join(root, 'songs/creek/tracks/lead-vocal.yaml'), ['name: lead-vocal', 'inputs:', '  - record:', ''].join('\n'));
+       const project = loadProject(root);
+@@ -554,14 +554,14 @@ describe.skipIf(!binary)('recording through the daemon', () => {
+     const client = await AudiodClient.connect(root);
+     try {
+       // Placed in main, but another terminal solos the bed.
+-      writeFileSync(join(root, 'songs/creek/tracks/main.yaml'), ['name: main', 'inputs:', '  - track: bed', '  - track: lead-vocal', ''].join('\n'));
++      writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), ['name: master', 'inputs:', '  - track: bed', '  - track: lead-vocal', ''].join('\n'));
+       await client.session((await compileSession(root, 'creek', { solo: 'bed' })).session);
+       await expect(recordTake(root, loadProject(root), 'creek/track:lead-vocal', { monitoring: 'host' }, {})).rejects.toThrow(
+         /^host monitoring cannot play the input through creek: .*lead-vocal/,
+       );
+       expect((await client.status()).record?.state).toBe('idle');
+       // Not placed in main at all.
+-      writeFileSync(join(root, 'songs/creek/tracks/main.yaml'), ['name: main', 'inputs:', '  - track: bed', ''].join('\n'));
++      writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), ['name: master', 'inputs:', '  - track: bed', ''].join('\n'));
+       await client.session((await compileSession(root, 'creek')).session);
+       await expect(recordTake(root, loadProject(root), 'creek/track:lead-vocal', { monitoring: 'host' }, {})).rejects.toThrow(
+         /^host monitoring cannot play the input through creek: .*lead-vocal/,
+@@ -577,8 +577,8 @@ describe.skipIf(!binary)('recording through the daemon', () => {
+     createSong(root, 'tall-grass');
+     createTrack(root, 'creek', 'lead-vocal');
+     writeFileSync(
+-      join(root, 'songs/creek/tracks/main.yaml'),
+-      ['name: main', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', '  - track: lead-vocal', ''].join('\n'),
++      join(root, 'songs/creek/tracks/master.yaml'),
++      ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', '  - track: lead-vocal', ''].join('\n'),
+     );
+     writeFileSync(join(root, 'songs/creek/tracks/lead-vocal.yaml'), ['name: lead-vocal', 'inputs:', '  - record:', ''].join('\n'));
+     let interrupted = false;
+@@ -599,15 +599,15 @@ describe.skipIf(!binary)('recording through the daemon', () => {
+     await importTone('tone', NULL_RATE * 6);
+     createTrack(root, 'creek', 'lead-vocal');
+     writeFileSync(
+-      join(root, 'songs/creek/tracks/main.yaml'),
+-      ['name: main', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', '  - track: lead-vocal', ''].join('\n'),
++      join(root, 'songs/creek/tracks/master.yaml'),
++      ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', '  - track: lead-vocal', ''].join('\n'),
+     );
+     writeFileSync(join(root, 'songs/creek/tracks/lead-vocal.yaml'), ['name: lead-vocal', 'inputs:', '  - record:', ''].join('\n'));
+     const other = await AudiodClient.connect(root);
+     try {
+       // Another terminal loops a take over the song's first beat.
+       await other.session((await compileSession(root, 'creek')).session);
+-      await other.arm('//songs/creek/track:main', 1);
++      await other.arm('//songs/creek/track:master', 1);
+       await other.record(0, undefined, 24000, true);
+       await expect(recordTake(root, loadProject(root), 'creek/track:lead-vocal', { monitoring: 'host' }, {})).rejects.toThrow(
+         'cannot re-arm while recording',
+@@ -641,11 +641,11 @@ describe.skipIf(!binary)('recording through the daemon', () => {
+   it('a stop from another terminal finalizes the take the blocking side is waiting on', { timeout: 20_000 }, async () => {
+     await importTone('tone', NULL_RATE * 20);
+     writeFileSync(
+-      join(root, 'songs/creek/tracks/main.yaml'),
+-      ['name: main', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', '  - record:', ''].join('\n'),
++      join(root, 'songs/creek/tracks/master.yaml'),
++      ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', '  - record:', ''].join('\n'),
+     );
+     const project = loadProject(root);
+-    const recording = recordTake(root, project, 'creek/track:main', {}, {});
++    const recording = recordTake(root, project, 'creek/track:master', {}, {});
+ 
+     await waitFor(
+       async () => {
+@@ -660,14 +660,14 @@ describe.skipIf(!binary)('recording through the daemon', () => {
+     );
+     const lines = await transportStatusLines(root, project);
+     expect(lines.find((l) => l.startsWith('recording: '))).toMatch(
+-      /^recording: take-\S+ \(\d+ frames\) on null input 1 → \/\/songs\/creek\/track:main$/,
++      /^recording: take-\S+ \(\d+ frames\) on null input 1 → \/\/songs\/creek\/track:master$/,
+     );
+     await transportCommand(root, 'stop');
+     const { takes } = await recording; // the take event reached the blocking side
+     const { take, landed } = takes[0]!;
+     expect(take.complete).toBe(true);
+     expect(take.frames).toBeGreaterThan(0);
+-    expect(landed.node).toBe('main');
++    expect(landed.node).toBe('master');
+     expect(landed.placements).toBe(1); // the output track is its own one placement, at zero
+   });
+ });
+diff --git a/src/commands/record-midi-daemon.test.ts b/src/commands/record-midi-daemon.test.ts
+index 00775265..3bc72288 100644
+--- a/src/commands/record-midi-daemon.test.ts
++++ b/src/commands/record-midi-daemon.test.ts
+@@ -630,8 +630,8 @@ describe.skipIf(!binary)('MIDI takes through the daemon', () => {
+         await importAsset(root, 'creek', tone, 'tone');
+         rmSync(tone);
+         writeFileSync(
+-          join(root, 'songs/creek/tracks/main.yaml'),
+-          ['name: main', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
++          join(root, 'songs/creek/tracks/master.yaml'),
++          ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
+         );
+         createTrack(root, 'creek', 'keys');
+         writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'name: keys\ninstrument: pad\ninputs:\n  - record:\n');
+diff --git a/src/commands/record-tracks-daemon.test.ts b/src/commands/record-tracks-daemon.test.ts
+index c87c0c19..1aee4b45 100644
+--- a/src/commands/record-tracks-daemon.test.ts
++++ b/src/commands/record-tracks-daemon.test.ts
+@@ -238,8 +238,8 @@ describe.skipIf(!binary)('several armed tracks through the daemon', () => {
+     await importAsset(root, 'creek', src, 'bed');
+     rmSync(src);
+     writeFileSync(
+-      join(root, 'songs/creek/tracks/main.yaml'),
+-      ['name: main', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
++      join(root, 'songs/creek/tracks/master.yaml'),
++      ['name: master', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
+     );
+     const daemon = await connect();
+     await daemon.session((await compileSession(root, 'creek')).session);
+@@ -310,8 +310,8 @@ describe.skipIf(!binary)('several armed tracks through the daemon', () => {
+       writeFileSync(join(root, 'songs/creek/tracks/vox.yaml'), 'name: vox\ninputs:\n  - record:\n');
+       writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'name: keys\ninstrument: pad\ninputs:\n  - record:\n');
+       writeFileSync(
+-        join(root, 'songs/creek/tracks/main.yaml'),
+-        ['name: main', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
++        join(root, 'songs/creek/tracks/master.yaml'),
++        ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
+       );
+       // The source must be in the daemon's list before field record arms.
+       const daemon = await connect();
+diff --git a/src/commands/ui-edits.test.ts b/src/commands/ui-edits.test.ts
+index 157fd233..d3411108 100644
+--- a/src/commands/ui-edits.test.ts
++++ b/src/commands/ui-edits.test.ts
+@@ -38,7 +38,7 @@ const full = (over: Record<string, unknown>) =>
+ 
+ describe('placement edits', () => {
+   it('writes a set value and deletes a default, leaving the file minimal', () => {
+-    const raw = track(['name: main', 'inputs:', '  - track: bass']);
++    const raw = track(['name: master', 'inputs:', '  - track: bass']);
+     const on = applyEdit(raw, 0, { mute: true });
+     if (!on.ok) throw new Error(on.message);
+     expect(on.text).toContain('mute: true');
+@@ -48,7 +48,7 @@ describe('placement edits', () => {
+   });
+ 
+   it('keeps the comment on a line it edits', () => {
+-    const raw = track(['name: main', 'inputs:', '  - track: bass', '    gain_db: -2 # trimmed for the vocal']);
++    const raw = track(['name: master', 'inputs:', '  - track: bass', '    gain_db: -2 # trimmed for the vocal']);
+     const result = applyEdit(raw, 0, { gain_db: -3 });
+     if (!result.ok) throw new Error(result.message);
+     expect(result.text).toContain('gain_db: -3 # trimmed for the vocal');
+@@ -89,13 +89,13 @@ describe('placement moves', () => {
+ 
+ describe('placement splits', () => {
+   it('cuts a windowed musical clip into two that add back up', () => {
+-    const raw = track(['name: main', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`]);
++    const raw = track(['name: master', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`]);
+     const parsed = full({ audio: 'riff', duration: barTicks * 2 });
+     const result = applySplit(raw, 0, parsed, barSamples, tempo, meter);
+     if (!result.ok) throw new Error(result.message);
+     expect(result.text).toBe(
+       track([
+-        'name: main',
++        'name: master',
+         'inputs:',
+         '  - audio: riff',
+         `    duration: ${barTicks}`,
+@@ -111,7 +111,7 @@ describe('placement splits', () => {
+     // At 120 bpm and 48 kHz a tick is 25 samples. A cut at sample 30010
+     // starts the second half on tick 1200 = sample 30000, so the read
+     // must advance by 30000 too, not by the 30010 the playhead said.
+-    const raw = track(['name: main', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`]);
++    const raw = track(['name: master', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`]);
+     const parsed = full({ audio: 'riff', duration: barTicks * 2 });
+     const result = applySplit(raw, 0, parsed, 30010, tempo, meter);
+     if (!result.ok) throw new Error(result.message);
+@@ -126,7 +126,7 @@ describe('placement splits', () => {
+ 
+   it('keeps the at spelling and comments, and leaves an open window open', () => {
+     const raw = track([
+-      'name: main',
++      'name: master',
+       'inputs:',
+       '  - audio: riff',
+       '    at: [2] # the pickup',
+@@ -148,7 +148,7 @@ describe('placement splits', () => {
+ 
+   it('splits an absolute clip in samples, and hands the fades to their halves', () => {
+     const raw = track([
+-      'name: main', 'inputs:', '  - audio: hit', '    anchor: absolute', '    at: 1000',
++      'name: master', 'inputs:', '  - audio: hit', '    anchor: absolute', '    at: 1000',
+       '    duration: 5000', '    fade_in: 10', '    fade_out: 20', '    id: whack',
+     ]);
+     const parsed = full({
+@@ -162,7 +162,7 @@ describe('placement splits', () => {
+     // the cut left off.
+     expect(result.text).toBe(
+       track([
+-        'name: main',
++        'name: master',
+         'inputs:',
+         '  - id: whack',
+         '    audio: hit',
+@@ -184,7 +184,7 @@ describe('placement splits', () => {
+     // bloom's lead-vocal authors exactly this: a beats span with a
+     // sentence explaining why. A split must not cost the sentence.
+     const raw = track([
+-      'name: main',
++      'name: master',
+       'inputs:',
+       '  - audio: take',
+       '    duration: [0, 8] # eight beats — room for any take, not just this one',
+@@ -195,7 +195,7 @@ describe('placement splits', () => {
+     if (!result.ok) throw new Error(result.message);
+     expect(result.text).toBe(
+       track([
+-        'name: main',
++        'name: master',
+         'inputs:',
+         '  - audio: take',
+         '    duration: [0, 3] # eight beats — room for any take, not just this one',
+@@ -208,7 +208,7 @@ describe('placement splits', () => {
+   });
+ 
+   it('refuses a cut past the clip end', () => {
+-    const raw = track(['name: main', 'inputs:', '  - audio: riff', `    duration: ${barTicks}`]);
++    const raw = track(['name: master', 'inputs:', '  - audio: riff', `    duration: ${barTicks}`]);
+     const parsed = full({ audio: 'riff', duration: barTicks });
+     const result = applySplit(raw, 0, parsed, barSamples * 2, tempo, meter);
+     expect(result.ok).toBe(false);
+@@ -217,12 +217,12 @@ describe('placement splits', () => {
+ 
+ describe('placement stretches', () => {
+   it('trims the end to the length the drag drew, and touches nothing else', () => {
+-    const raw = track(['name: main', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`]);
++    const raw = track(['name: master', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`]);
+     const parsed = full({ audio: 'riff', duration: barTicks * 2 });
+     const result = applyStretch(raw, 0, parsed, 'end', barSamples, tempo, meter);
+     if (!result.ok) throw new Error(result.message);
+     expect(result.text).toBe(
+-      track(['name: main', 'inputs:', '  - audio: riff', `    duration: ${barTicks}`]),
++      track(['name: master', 'inputs:', '  - audio: riff', `    duration: ${barTicks}`]),
+     );
+     // And back out again: the end edge is one key, so the round trip is
+     // the author's bytes.
+@@ -232,22 +232,22 @@ describe('placement stretches', () => {
+   });
+ 
+   it('gives an open window the length the drag drew', () => {
+-    const raw = track(['name: main', 'inputs:', '  - audio: riff']);
++    const raw = track(['name: master', 'inputs:', '  - audio: riff']);
+     const result = applyStretch(raw, 0, full({ audio: 'riff' }), 'end', barSamples * 2, tempo, meter);
+     if (!result.ok) throw new Error(result.message);
+     expect(result.text).toBe(
+-      track(['name: main', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`]),
++      track(['name: master', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`]),
+     );
+   });
+ 
+   it('spells a new duration the way the entry spells its at', () => {
+     // An open window has no duration node to copy, so a musical `at`
+     // decides: the author who typed `at: [5]` gets bars back, not ticks.
+-    const raw = track(['name: main', 'inputs:', '  - audio: riff', '    at: [5]']);
++    const raw = track(['name: master', 'inputs:', '  - audio: riff', '    at: [5]']);
+     const parsed = full({ audio: 'riff', at: barTicks * 4 });
+     const result = applyStretch(raw, 0, parsed, 'end', barSamples * 2, tempo, meter);
+     if (!result.ok) throw new Error(result.message);
+-    expect(result.text).toBe(track(['name: main', 'inputs:', '  - audio: riff', '    at: [5]', '    duration: [2]']));
++    expect(result.text).toBe(track(['name: master', 'inputs:', '  - audio: riff', '    at: [5]', '    duration: [2]']));
+   });
+ 
+   it('refuses a trim that would leave the fades longer than the clip', () => {
+@@ -255,7 +255,7 @@ describe('placement stretches', () => {
+     // would refuse the file (fades 96000 samples, window 12000), so the
+     // drag is refused instead of written.
+     const raw = track([
+-      'name: main', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`,
++      'name: master', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`,
+       '    fade_in: 48000', '    fade_out: 48000',
+     ]);
+     const parsed = full({ audio: 'riff', duration: barTicks * 2, fade_in: 48000, fade_out: 48000 });
+@@ -276,7 +276,7 @@ describe('placement stretches', () => {
+ 
+   it('trims the front through at, duration and source_offset together', () => {
+     const raw = track([
+-      'name: main',
++      'name: master',
+       'inputs:',
+       '  - audio: riff',
+       '    at: [2] # the pickup',
+@@ -290,7 +290,7 @@ describe('placement stretches', () => {
+     // of the window is exactly what sounded there before.
+     expect(result.text).toBe(
+       track([
+-        'name: main',
++        'name: master',
+         'inputs:',
+         '  - audio: riff',
+         '    at: [3] # the pickup',
+@@ -307,12 +307,12 @@ describe('placement stretches', () => {
+   });
+ 
+   it('leaves an open window open when the front is trimmed', () => {
+-    const raw = track(['name: main', 'inputs:', '  - audio: riff']);
++    const raw = track(['name: master', 'inputs:', '  - audio: riff']);
+     const result = applyStretch(raw, 0, full({ audio: 'riff' }), 'start', barSamples, tempo, meter);
+     if (!result.ok) throw new Error(result.message);
+     expect(result.text).toBe(
+       track([
+-        'name: main',
++        'name: master',
+         'inputs:',
+         '  - audio: riff',
+         `    at: ${barTicks}`,
+@@ -323,7 +323,7 @@ describe('placement stretches', () => {
+ 
+   it('stretches an absolute clip in samples', () => {
+     const raw = track([
+-      'name: main', 'inputs:', '  - audio: hit', '    anchor: absolute', '    duration: 48000',
++      'name: master', 'inputs:', '  - audio: hit', '    anchor: absolute', '    duration: 48000',
+     ]);
+     const parsed = full({ audio: 'hit', anchor: 'absolute', duration: 48000 });
+     const result = applyStretch(raw, 0, parsed, 'end', 24000, tempo, meter);
+@@ -333,7 +333,7 @@ describe('placement stretches', () => {
+ 
+   it('refuses a window with nothing left of it', () => {
+     const parsed = full({ audio: 'riff', duration: barTicks });
+-    const raw = track(['name: main', 'inputs:', '  - audio: riff', `    duration: ${barTicks}`]);
++    const raw = track(['name: master', 'inputs:', '  - audio: riff', `    duration: ${barTicks}`]);
+     const flat = applyStretch(raw, 0, parsed, 'end', 0, tempo, meter);
+     expect(flat).toEqual({ ok: false, message: 'a clip cannot end where it starts' });
+     const eaten = applyStretch(raw, 0, parsed, 'start', barSamples, tempo, meter);
+@@ -343,7 +343,7 @@ describe('placement stretches', () => {
+   it('refuses a front trim dragged before the track starts, in words', () => {
+     // The tempo map has no ticks before sample 0, so this must be refused
+     // before the conversion rather than thrown from it.
+-    const raw = track(['name: main', 'inputs:', '  - audio: riff', '    at: [2]']);
++    const raw = track(['name: master', 'inputs:', '  - audio: riff', '    at: [2]']);
+     const parsed = full({ audio: 'riff', at: barTicks });
+     expect(applyStretch(raw, 0, parsed, 'start', -barSamples * 2, tempo, meter)).toEqual({
+       ok: false,
+@@ -352,7 +352,7 @@ describe('placement stretches', () => {
+   });
+ 
+   it('refuses a front trim that reaches before the source begins', () => {
+-    const raw = track(['name: main', 'inputs:', '  - audio: riff', '    at: [2]']);
++    const raw = track(['name: master', 'inputs:', '  - audio: riff', '    at: [2]']);
+     const parsed = full({ audio: 'riff', at: barTicks });
+     const result = applyStretch(raw, 0, parsed, 'start', -barSamples, tempo, meter);
+     expect(result).toEqual({ ok: false, message: 'the source has nothing before its first sample' });
+diff --git a/src/commands/ui-timeline.test.ts b/src/commands/ui-timeline.test.ts
+index c0039416..786a1fd7 100644
+--- a/src/commands/ui-timeline.test.ts
++++ b/src/commands/ui-timeline.test.ts
+@@ -40,8 +40,8 @@ describe('timeline lanes', () => {
+ 
+   it('names a placement by its index in inputs:, past a receive ahead of it', () => {
+     writeFileSync(
+-      join(root, 'songs/creek/tracks/main.yaml'),
+-      ['name: main', 'inputs:', '  - receive: verb', '  - audio: riff', '  - audio: pad', ''].join('\n'),
++      join(root, 'songs/creek/tracks/master.yaml'),
++      ['name: master', 'inputs:', '  - receive: verb', '  - audio: riff', '  - audio: pad', ''].join('\n'),
+     );
+     expect(lanesOf().map((l) => [l.name, l.entry])).toEqual([
+       ['riff', 1],
+@@ -55,7 +55,7 @@ describe('timeline lanes', () => {
+       join(root, 'songs/creek/tracks/keys.yaml'),
+       ['name: keys', 'inputs:', '  - receive: verb', '  - audio: pad', ''].join('\n'),
+     );
+-    writeFileSync(join(root, 'songs/creek/tracks/main.yaml'), ['name: main', 'inputs:', '  - track: keys', ''].join('\n'));
++    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), ['name: master', 'inputs:', '  - track: keys', ''].join('\n'));
+     const [keys] = lanesOf();
+     expect(keys?.children?.map((l) => [l.name, l.entry])).toEqual([['pad', 1]]);
+   });
+@@ -69,8 +69,8 @@ describe('timeline lanes', () => {
+     createTrack(root, 'creek', 'harmony');
+     writeFileSync(join(root, 'songs/creek/tracks/harmony.yaml'), ['name: harmony', 'inputs:', '  - record:', ''].join('\n'));
+     writeFileSync(
+-      join(root, 'songs/creek/tracks/main.yaml'),
+-      ['name: main', 'inputs:', '  - track: vocal', '  - track: harmony', ''].join('\n'),
++      join(root, 'songs/creek/tracks/master.yaml'),
++      ['name: master', 'inputs:', '  - track: vocal', '  - track: harmony', ''].join('\n'),
+     );
+     const [vocal, harmony] = lanesOf();
+     expect(vocal?.children?.map((l) => l.name)).toEqual(['vocal-lead', 'vocal-dub']);
+@@ -83,8 +83,8 @@ describe('timeline lanes', () => {
+     createTrack(root, 'creek', 'plain');
+     writeFileSync(join(root, 'songs/creek/tracks/plain.yaml'), ['name: plain', 'inputs: []', ''].join('\n'));
+     writeFileSync(
+-      join(root, 'songs/creek/tracks/main.yaml'),
+-      ['name: main', 'inputs:', '  - track: hi', '  - track: plain', '  - audio: riff', ''].join('\n'),
++      join(root, 'songs/creek/tracks/master.yaml'),
++      ['name: master', 'inputs:', '  - track: hi', '  - track: plain', '  - audio: riff', ''].join('\n'),
+     );
+     expect(lanesOf().map((l) => [l.name, l.trackRate])).toEqual([
+       ['hi', 96000],
+@@ -100,7 +100,7 @@ describe('timeline lanes', () => {
+       join(root, 'songs/creek/tracks/synth.yaml'),
+       ['name: synth', 'inputs:', ...sc('low'), ...sc('high'), ''].join('\n'),
+     );
+-    writeFileSync(join(root, 'songs/creek/tracks/main.yaml'), ['name: main', 'inputs:', '  - track: synth', ''].join('\n'));
++    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), ['name: master', 'inputs:', '  - track: synth', ''].join('\n'));
+     const [synth] = lanesOf();
+     expect(synth?.children?.map((l) => l.name)).toEqual(['synth-low', 'synth-high']);
+   });
+@@ -109,8 +109,8 @@ describe('timeline lanes', () => {
+     // riff is 4800 frames; the song here is 96000 samples long. An open
+     // window plays the source from its read offset to its end.
+     writeFileSync(
+-      join(root, 'songs/creek/tracks/main.yaml'),
+-      ['name: main', 'inputs:', '  - audio: riff', '  - audio: pad', '    source_offset: 1200', ''].join('\n'),
++      join(root, 'songs/creek/tracks/master.yaml'),
++      ['name: master', 'inputs:', '  - audio: riff', '  - audio: pad', '    source_offset: 1200', ''].join('\n'),
+     );
+     expect(lanesOf().map((l) => [l.name, l.duration])).toEqual([
+       ['riff', 4800],
+@@ -125,8 +125,8 @@ describe('timeline lanes', () => {
+     createTrack(root, 'creek', 'keys');
+     writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), ['name: keys', 'inputs:', '  - audio: pad', ''].join('\n'));
+     writeFileSync(
+-      join(root, 'songs/creek/tracks/main.yaml'),
+-      ['name: main', 'inputs:', '  - track: keys', '    source_offset: 4800', '    slip: 1200', ''].join('\n'),
++      join(root, 'songs/creek/tracks/master.yaml'),
++      ['name: master', 'inputs:', '  - track: keys', '    source_offset: 4800', '    slip: 1200', ''].join('\n'),
+     );
+     const [keys] = lanesOf();
+     expect(keys?.start).toBe(0);
+diff --git a/src/commands/ui-timeline.ts b/src/commands/ui-timeline.ts
+index 5355c9fa..9629c2af 100644
+--- a/src/commands/ui-timeline.ts
++++ b/src/commands/ui-timeline.ts
+@@ -7,6 +7,7 @@ import { barTicks, MeterMap, TempoMap } from '../time/tempo.js';
+ import { sha256Text } from '../hash.js';
+ import type { InputEntry, TrackTime } from '../schema/index.js';
+ import type { UiInsert, UiMark, UiTimeline, UiTimelineLane } from './ui-protocol.js';
++import { SONG_OUTPUT_NAME } from '../labels.js';
+ 
+ // The song seen in time: a pure projection from the loaded project to
+ // lanes with absolute sample windows, plus the bar marks the ruler
+@@ -158,7 +159,7 @@ export function projectTimeline(
+     const row = song.assets?.data.assets.find((a) => a.name === name);
+     return row === undefined ? undefined : join(root, song.dir, row.file);
+   };
+-  const main = byName.get('main');
++  const main = byName.get(SONG_OUTPUT_NAME);
+   const songTempo = new TempoMap(song.time?.tempo ?? [{ at: 0, bpm: 120 }], sessionRate);
+   const songMeter = new MeterMap(song.time?.meter ?? [{ at: 0, numerator: 4, denominator: 4 }]);
+ 
+@@ -272,7 +273,7 @@ export function projectTimeline(
+   };
+ 
+   const lanes = placements(main?.data.inputs ?? []).map(([entry, i]) =>
+-    laneFor(main!, entry, i, 0, 0, new Set(['main'])),
++    laneFor(main!, entry, i, 0, 0, new Set([SONG_OUTPUT_NAME])),
+   );
+ 
+   return {
+diff --git a/src/commands/ui.ts b/src/commands/ui.ts
+index b2af4606..fc294aee 100644
+--- a/src/commands/ui.ts
++++ b/src/commands/ui.ts
+@@ -14,7 +14,7 @@ import type { CompiledSession } from '../graph/live.js';
+ import { compileSession } from '../graph/live.js';
+ import { readWavHeader } from '../audio/wav.js';
+ import { sha256Text } from '../hash.js';
+-import { sharedAssetName } from '../labels.js';
++import { sharedAssetName, SONG_OUTPUT_NAME } from '../labels.js';
+ import { formatDiagnostic, loadProject, type Diagnostic, type LoadedProject } from '../model/project.js';
+ import {
+   applyEdit,
+@@ -244,7 +244,7 @@ export async function runUi(root: string, songName: string, options: UiOptions =
+   const mainFile = () => {
+     const project = loadProject(root);
+     const song = project.songs.find((s) => s.name === songName);
+-    const main = song?.tracks.find((t) => t.data.name === 'main');
++    const main = song?.tracks.find((t) => t.data.name === SONG_OUTPUT_NAME);
+     if (!song || !main) throw new Error(`song "${songName}" lost its main track`);
+     return { project, song, main };
+   };
+diff --git a/src/generators/inserts.test.ts b/src/generators/inserts.test.ts
+index 41795e3a..862c0cd0 100644
+--- a/src/generators/inserts.test.ts
++++ b/src/generators/inserts.test.ts
+@@ -83,9 +83,9 @@ describe('track inserts', () => {
+     // parent and leaves this stem alone — which is the pre-fader property
+     // surviving the retirement of the thing that used to carry it.
+     writeFileSync(
+-      join(root, 'songs/creek/tracks/main.yaml'),
++      join(root, 'songs/creek/tracks/master.yaml'),
+       [
+-        'name: main',
++        'name: master',
+         'inputs:',
+         '  - track: drums',
+         '    at: 0',
+@@ -124,9 +124,9 @@ describe("the output track's chain (what the master chain became)", () => {
+     // stage (nested-tracks.md §1.13) and the reason no separate field
+     // survived the retirement.
+     writeFileSync(
+-      join(root, 'songs/creek/tracks/main.yaml'),
++      join(root, 'songs/creek/tracks/master.yaml'),
+       [
+-        'name: main',
++        'name: master',
+         'inserts:',
+         '  - effect: limit',
+         '    ceiling_db: -3',
+@@ -137,8 +137,8 @@ describe("the output track's chain (what the master chain became)", () => {
+         '',
+       ].join('\n'),
+     );
+-    const outcomes = await buildLabels(root, ['//songs/creek/track:main']);
+-    const out = outcomes.find((o) => o.label.endsWith('track:main'))!;
++    const outcomes = await buildLabels(root, ['//songs/creek/track:master']);
++    const out = outcomes.find((o) => o.label.endsWith('track:master'))!;
+     const ceiling = Math.pow(10, -3 / 20);
+     for (const channel of readWav(out.outputPath!).channels) {
+       for (const v of channel) expect(Math.abs(v)).toBeLessThanOrEqual(ceiling + 1e-6);
+@@ -151,22 +151,22 @@ describe("the output track's chain (what the master chain became)", () => {
+       runs.push(node.label.name);
+       writeFileSync(outputPath, 'out');
+     };
+-    const path = join(root, 'songs/creek/tracks/main.yaml');
++    const path = join(root, 'songs/creek/tracks/master.yaml');
+     writeFileSync(
+       path,
+-      ['name: main', 'inputs:', '  - track: drums', '    at: 0', ''].join('\n'),
++      ['name: master', 'inputs:', '  - track: drums', '    at: 0', ''].join('\n'),
+     );
+-    await buildLabels(root, ['//songs/creek/track:main'], runner);
+-    expect(runs).toEqual(['drums', 'main']);
++    await buildLabels(root, ['//songs/creek/track:master'], runner);
++    expect(runs).toEqual(['drums', 'master']);
+ 
+     writeFileSync(
+       path,
+       readFileSync(path, 'utf8').replace(
+-        'name: main\n',
+-        'name: main\ninserts:\n  - effect: limit\n    ceiling_db: -1\n',
++        'name: master\n',
++        'name: master\ninserts:\n  - effect: limit\n    ceiling_db: -1\n',
+       ),
+     );
+-    await buildLabels(root, ['//songs/creek/track:main'], runner);
+-    expect(runs).toEqual(['drums', 'main', 'main']);
++    await buildLabels(root, ['//songs/creek/track:master'], runner);
++    expect(runs).toEqual(['drums', 'master', 'master']);
+   });
+ });
+diff --git a/src/generators/stem.test.ts b/src/generators/stem.test.ts
+index 4861cb00..133e3f73 100644
+--- a/src/generators/stem.test.ts
++++ b/src/generators/stem.test.ts
+@@ -656,9 +656,9 @@ describe('track stems in the build graph', () => {
+     // output track — and moving it re-sums the parent without touching
+     // this stem, which is what the run count asserts.
+     writeFileSync(
+-      join(root, 'songs/creek/tracks/main.yaml'),
++      join(root, 'songs/creek/tracks/master.yaml'),
+       [
+-        'name: main',
++        'name: master',
+         'inputs:',
+         '  - track: drums',
+         '    at: 0',
+@@ -731,7 +731,7 @@ describe('track stems in the build graph', () => {
+     createTrack(root, 'creek', 'spare');
+     expect(queryDeps(root, '//songs/creek/track:all')).toEqual([
+       '//songs/creek/track:drums',
+-      '//songs/creek/track:main',
++      '//songs/creek/track:master',
+       '//songs/creek/track:spare',
+     ]);
+   });
+@@ -1418,16 +1418,16 @@ describe('a track as the song output (nested-tracks.md §7 chunk 2)', () => {
+ 
+   it('renders exactly the declared length, truncating the overhang', async () => {
+     declareSong(['length: 1920']);
+-    placeInnerLate('main');
+-    const out = await render('//songs/creek/track:main');
++    placeInnerLate('master');
++    const out = await render('//songs/creek/track:master');
+     expect(out).toHaveLength(48000); // 48007 without the declared length
+     expect(out[48000 - 1 + 4]).toBeUndefined();
+   });
+ 
+   it('folds the overhang back onto the start when the song loops', async () => {
+     declareSong(['length: 1920', 'loop: true']);
+-    placeInnerLate('main');
+-    const out = await render('//songs/creek/track:main');
++    placeInnerLate('master');
++    const out = await render('//songs/creek/track:master');
+     expect(out).toHaveLength(48000);
+     // The kick sat at 48003, three samples past the bar line; looping
+     // wraps it to sample 3 rather than cutting it.
+@@ -1437,26 +1437,26 @@ describe('a track as the song output (nested-tracks.md §7 chunk 2)', () => {
+ 
+   it('pads a song longer than its content, so the extent is authored', async () => {
+     declareSong(['length: 3840']); // two seconds
+-    placeInnerLate('main');
+-    const out = await render('//songs/creek/track:main');
++    placeInnerLate('master');
++    const out = await render('//songs/creek/track:master');
+     expect(out).toHaveLength(96000);
+     expect(out[48003]).toBeCloseTo(1, 4); // content still where it was
+   });
+ 
+   it('leaves every other track alone: only the output track claims the extent', async () => {
+     declareSong(['length: 1920']);
+-    placeInnerLate('main');
++    placeInnerLate('master');
+     placeInnerLate('other');
+     const other = await render('//songs/creek/track:other');
+     expect(other).toHaveLength(48007); // its own content, unbounded
+-    const main = await render('//songs/creek/track:main');
++    const main = await render('//songs/creek/track:master');
+     expect(main).toHaveLength(48000);
+   });
+ 
+   it('adds nothing to the plan when the song declares no length', async () => {
+     declareSong([]);
+-    placeInnerLate('main');
+-    const out = await render('//songs/creek/track:main');
++    placeInnerLate('master');
++    const out = await render('//songs/creek/track:master');
+     // No length, no padding, no truncation — and no key movement for
+     // every project that has never declared one.
+     expect(out).toHaveLength(48007);
+diff --git a/src/graph/build.test.ts b/src/graph/build.test.ts
+index f6733954..ac3adf4e 100644
+--- a/src/graph/build.test.ts
++++ b/src/graph/build.test.ts
+@@ -242,12 +242,12 @@ describe('build', () => {
+   it('expands wildcards, including the everything pattern', async () => {
+     const { state, runner } = countingRunner();
+     const outcomes = await buildLabels(root, ['//songs/...'], runner);
+-    // `track:main` is the scaffolded output track — empty, and a stem of
++    // `track:master` is the scaffolded output track — empty, and a stem of
+     // silence rather than no stem, so it is a buildable label like any
+     // other.
+     expect(outcomes.map((o) => o.label).sort()).toEqual([
+       '//songs/creek/asset:pad',
+-      '//songs/creek/track:main',
++      '//songs/creek/track:master',
+       '//songs/creek/track:pad-eq',
+     ]);
+     expect(state.runs).toBe(2);
+@@ -313,9 +313,9 @@ describe('build', () => {
+     // play at a time means generating, waiting, and being told about
+     // the next one (#118-era session finding).
+     writeFileSync(
+-      join(root, 'songs/tall-grass/tracks/main.yaml'),
++      join(root, 'songs/tall-grass/tracks/master.yaml'),
+       [
+-        'name: main',
++        'name: master',
+         'inputs:',
+         '  - track: topline',
+         '  - track: bridge',
+@@ -323,7 +323,7 @@ describe('build', () => {
+         '',
+       ].join('\n'),
+     );
+-    await expect(buildLabels(root, ['//songs/tall-grass/track:main'])).rejects.toThrow(
++    await expect(buildLabels(root, ['//songs/tall-grass/track:master'])).rejects.toThrow(
+       /2 generative requests have no takes yet\n\n# Use these commands to generate\.[\s\S]*\nfield generate tall-grass\/bridge\nfield generate tall-grass\/topline/,
+     );
+ 
+diff --git a/src/graph/live.test.ts b/src/graph/live.test.ts
+index 62c013dc..b3285e59 100644
+--- a/src/graph/live.test.ts
++++ b/src/graph/live.test.ts
+@@ -74,7 +74,7 @@ describe.skipIf(!binary)('compileSession under a solo', () => {
+         join(root, 'songs/opener/tracks/bed.yaml'),
+         ['name: bed', 'inputs:', '  - track: kick', '  - track: hats', ...(muteHats ? ['    mute: true'] : []), ''].join('\n'),
+       );
+-    writeFileSync(join(root, 'songs/opener/tracks/main.yaml'), ['name: main', 'inputs:', '  - track: bed', ''].join('\n'));
++    writeFileSync(join(root, 'songs/opener/tracks/master.yaml'), ['name: master', 'inputs:', '  - track: bed', ''].join('\n'));
+ 
+     // The kick-only bed is built and cached while hats is muted...
+     bed(true);
+diff --git a/src/graph/live.ts b/src/graph/live.ts
+index f252d91b..aa1d20d4 100644
+--- a/src/graph/live.ts
++++ b/src/graph/live.ts
+@@ -40,7 +40,7 @@
+ import { join } from 'node:path';
+ import { wavFrameCount } from '../audio/wav.js';
+ import { SESSION_VERSION, insertGrowth, insertLatency, type Session, type SessionInsert, type SessionTrack } from '../audiod/session.js';
+-import { formatLabel } from '../labels.js';
++import { formatLabel, SONG_OUTPUT_NAME } from '../labels.js';
+ import { formatDiagnostic, loadProject, projectPath } from '../model/project.js';
+ import { leaveOutNotes } from '../model/live-notes.js';
+ import { applySolo } from '../model/solo.js';
+@@ -201,7 +201,7 @@ export async function compileSession(
+       deps: node.deps.map((d) => formatLabel(d)),
+     });
+   }
+-  if (!shapes.has('main')) throw new Error(`song "${songName}" has no track named "main"`);
++  if (!shapes.has(SONG_OUTPUT_NAME)) throw new Error(`song "${songName}" has no track named "${SONG_OUTPUT_NAME}"`);
+ 
+   // Live inputs (live-supercollider.md §2): each input's track and
+   // every track above it on the way to main stay live — never frozen
+@@ -249,7 +249,7 @@ export async function compileSession(
+         queue.push(reader.name);
+       }
+     }
+-    if (!reach.has('main')) throw new Error(`"${track}" is not under main, so input "${input}" would not be heard`);
++    if (!reach.has(SONG_OUTPUT_NAME)) throw new Error(`"${track}" is not under ${SONG_OUTPUT_NAME}, so input "${input}" would not be heard`);
+     for (const name of reach) liveBound.add(name);
+   }
+ 
+@@ -308,7 +308,7 @@ export async function compileSession(
+   const frozen = new Set<string>();
+   const candidates = new Set<string>();
+   for (const name of shapes.keys()) {
+-    if (name === 'main' || preTapped.has(name) || liveBound.has(name)) continue;
++    if (name === SONG_OUTPUT_NAME || preTapped.has(name) || liveBound.has(name)) continue;
+     candidates.add(name);
+     // Hosted chains freeze by the same rule as built-ins now
+     // (plugin-hosting.md chunk 2 lifted chunk 1's unconditional
+@@ -340,7 +340,7 @@ export async function compileSession(
+       if (conv) visit(conv.name);
+     }
+   };
+-  visit('main');
++  visit(SONG_OUTPUT_NAME);
+   // Dirty speaks convert labels for cross-rate children (cross-rate-
+   // live.md decision 5): the background freeze builds the conversion,
+   // which builds the child's stem beneath it, and the next compile
+@@ -538,9 +538,9 @@ export async function compileSession(
+     });
+   };
+ 
+-  compile('main', []);
++  compile(SONG_OUTPUT_NAME, []);
+ 
+-  const output = shapes.get('main')!;
++  const output = shapes.get(SONG_OUTPUT_NAME)!;
+   // The session is always bounded: the declared extent when the song
+   // has one, the output's natural length — content end plus chain
+   // growth, exactly where the artifact ends — when it does not
+@@ -550,7 +550,7 @@ export async function compileSession(
+   // (clip-looping.md: "one seamless pass of the infinite
+   // performance") — and player repetition is `field play --loop`,
+   // which wraps at the same extent the length picks.
+-  const extent = output.spec.length_samples ?? postLength.get('main')!;
++  const extent = output.spec.length_samples ?? postLength.get(SONG_OUTPUT_NAME)!;
+   const session: Session = {
+     version: SESSION_VERSION,
+     song: songName,
+@@ -558,7 +558,7 @@ export async function compileSession(
+     rate: output.rate,
+     ...(extent > 0 ? { length_samples: extent } : {}),
+     ...(options.loop === true ? { loop: true } : {}),
+-    output: 'main',
++    output: SONG_OUTPUT_NAME,
+     tracks: [...compiled.values()],
+   };
+   return { session, dirty };
+diff --git a/src/graph/pan-law.test.ts b/src/graph/pan-law.test.ts
+index 3369156b..80d82d8d 100644
+--- a/src/graph/pan-law.test.ts
++++ b/src/graph/pan-law.test.ts
+@@ -87,16 +87,16 @@ describe('pan_law', () => {
+     await source('mono', 1);
+     createTrack(root, 'creek', 'voice');
+     placing('voice', '  - audio: mono\n');
+-    placing('main', '  - track: voice\n    pan: 0.25\n    pan_law: equal_power\n');
+-    expect(await clips('//songs/creek/track:main')).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
++    placing('master', '  - track: voice\n    pan: 0.25\n    pan_law: equal_power\n');
++    expect(await clips('//songs/creek/track:master')).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
+   });
+ 
+   it('plans the balance for a track that pans a mono file inside itself', async () => {
+     await source('mono', 1);
+     createTrack(root, 'creek', 'voice');
+     placing('voice', '  - audio: mono\n    pan: -0.5\n');
+-    placing('main', '  - track: voice\n    pan: 0.25\n    pan_law: equal_power\n');
+-    expect(await clips('//songs/creek/track:main')).toEqual([expect.not.objectContaining({ pan_law: 'equal_power' })]);
++    placing('master', '  - track: voice\n    pan: 0.25\n    pan_law: equal_power\n');
++    expect(await clips('//songs/creek/track:master')).toEqual([expect.not.objectContaining({ pan_law: 'equal_power' })]);
+   });
+ 
+   it('reads a track as mono when only a muted placement in it is stereo', async () => {
+@@ -104,8 +104,8 @@ describe('pan_law', () => {
+     await source('wide', 2);
+     createTrack(root, 'creek', 'voice');
+     placing('voice', '  - audio: mono\n  - audio: wide\n    mute: true\n');
+-    placing('main', '  - track: voice\n    pan: 1\n    pan_law: equal_power\n');
+-    expect(await clips('//songs/creek/track:main')).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
++    placing('master', '  - track: voice\n    pan: 1\n    pan_law: equal_power\n');
++    expect(await clips('//songs/creek/track:master')).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
+   });
+ 
+   it('reads a track as mono when the only cable into it is silent', async () => {
+@@ -115,9 +115,9 @@ describe('pan_law', () => {
+     createTrack(root, 'creek', 'room');
+     writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'name: keys\nsends:\n  verb: {}\ninputs:\n  - audio: wide\n');
+     placing('room', '  - audio: mono\n  - receive: verb\n');
+-    placing('main', '  - track: keys\n    mute: true\n  - track: room\n    pan: 1\n    pan_law: equal_power\n');
++    placing('master', '  - track: keys\n    mute: true\n  - track: room\n    pan: 1\n    pan_law: equal_power\n');
+     expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+-    expect(await clips('//songs/creek/track:main')).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
++    expect(await clips('//songs/creek/track:master')).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
+   });
+ 
+   it('explains a mono track placed under two laws as two routes, naming the equal-power one', async () => {
+@@ -128,7 +128,7 @@ describe('pan_law', () => {
+     placing('voice', '  - audio: mono\n');
+     placing('pad', '  - audio: wide\n');
+     placing(
+-      'main',
++      'master',
+       '  - track: voice\n    pan: 1\n  - track: voice\n    pan: 1\n    pan_law: equal_power\n' +
+         '  - track: pad\n    pan: 1\n  - track: pad\n    pan: 1\n    pan_law: equal_power\n',
+     );
+@@ -139,8 +139,8 @@ describe('pan_law', () => {
+       [1, ['equal_power']],
+     ]);
+     expect(voice.map(formatReach)).toEqual([
+-      'track:main 0.0 dB, pan 1',
+-      'track:main 0.0 dB, pan 1 equal power',
++      'track:master 0.0 dB, pan 1',
++      'track:master 0.0 dB, pan 1 equal power',
+     ]);
+     // A stereo track balances whatever its placement says, so both of
+     // pad's placements are one route.
+@@ -155,8 +155,8 @@ describe('pan_law', () => {
+       join(root, 'songs/creek/tracks/voice.yaml'),
+       'name: voice\ninserts:\n  - effect: reverb\ninputs:\n  - audio: mono\n',
+     );
+-    placing('main', '  - track: voice\n    pan: 0.25\n    pan_law: equal_power\n');
+-    expect(await clips('//songs/creek/track:main')).toEqual([expect.not.objectContaining({ pan_law: 'equal_power' })]);
++    placing('master', '  - track: voice\n    pan: 0.25\n    pan_law: equal_power\n');
++    expect(await clips('//songs/creek/track:master')).toEqual([expect.not.objectContaining({ pan_law: 'equal_power' })]);
+   });
+ 
+   it('refuses a law that is neither balance nor equal_power', async () => {
+diff --git a/src/graph/rates.test.ts b/src/graph/rates.test.ts
+index 01b48d55..d3264141 100644
+--- a/src/graph/rates.test.ts
++++ b/src/graph/rates.test.ts
+@@ -59,7 +59,7 @@ describe('rate: on tracks (decision 3)', () => {
+   it('refuses rate: on the song output track', () => {
+     // The output is the song, and the song's rate is song.yaml's (or
+     // project.yaml's) — a field with one correct value should not exist.
+-    writeTrack('main', ['rate: 44100']);
++    writeTrack('master', ['rate: 44100']);
+     expect(loadProject(root).diagnostics.map((d) => d.message).join('\n')).toContain(
+       'rate: in song.yaml (or sample_rate in project.yaml) is that choice',
+     );
+diff --git a/src/graph/remote-cache.test.ts b/src/graph/remote-cache.test.ts
+index 8881689a..15d2f2cb 100644
+--- a/src/graph/remote-cache.test.ts
++++ b/src/graph/remote-cache.test.ts
+@@ -70,7 +70,7 @@ beforeEach(async () => {
+     'pad-eq',
+     'name: pad-eq\ninserts:\n  - effect: eq\n    bands:\n      - type: lowpass\n        frequency: 700\ninputs:\n  - audio: pad\n',
+   );
+-  writeTrack('main', 'name: main\ninputs:\n  - track: pad-eq\n');
++  writeTrack('master', 'name: master\ninputs:\n  - track: pad-eq\n');
+ });
+ 
+ afterEach(async () => {
+@@ -94,7 +94,7 @@ const countingRunner = () => {
+   return { state, runner };
+ };
+ 
+-const MAIN = '//songs/creek/track:main';
++const MAIN = '//songs/creek/track:master';
+ const STEM = '//songs/creek/track:pad-eq';
+ const casPath = (sha256: string) => join(root, '.field', 'cache', 'cas', sha256);
+ const actionsDir = () => join(root, '.field', 'cache', 'actions');
+diff --git a/src/keys/targets.test.ts b/src/keys/targets.test.ts
+index 5a0fc99b..167d3a61 100644
+--- a/src/keys/targets.test.ts
++++ b/src/keys/targets.test.ts
+@@ -63,9 +63,9 @@ describe('field keys targets', () => {
+   });
+ 
+   it('names the effects above the track too, top-down from main', () => {
+-    writeTrack('main', ['inserts:', '  - effect: limit', '    ceiling_db: -1', 'inputs:', '  - track: band']);
++    writeTrack('master', ['inserts:', '  - effect: limit', '    ceiling_db: -1', 'inputs:', '  - track: band']);
+     expect(resolveKeysTargets(['creek/track:keys'], root)).toEqual([
+-      { program: program('juno'), track: 'creek/keys', unheardEffects: ['main', 'keys-bus'] },
++      { program: program('juno'), track: 'creek/keys', unheardEffects: ['master', 'keys-bus'] },
+     ]);
+   });
+ 
+diff --git a/src/keys/targets.ts b/src/keys/targets.ts
+index 4fdf8e2b..ef1ca6db 100644
+--- a/src/keys/targets.ts
++++ b/src/keys/targets.ts
+@@ -3,6 +3,7 @@ import { extname, join } from 'node:path';
+ import { resolveRecordTarget } from '../commands/record.js';
+ import { findProjectRoot, loadProject, type LoadedSong } from '../model/project.js';
+ import { instrumentPath } from '../sc/voice/host.js';
++import { SONG_OUTPUT_NAME } from '../labels.js';
+ 
+ // A bare instrument name resolves on the project's instruments shelf, as a
+ // supercollider: entry's source does; a path resolves from the project
+@@ -138,7 +139,7 @@ function effectsAbove(song: LoadedSong, name: string): string[] {
+     const onPath = new Set(path).add(trackName);
+     for (const entry of track.inputs) if (entry.track !== undefined) visit(entry.track, effects, onPath);
+   };
+-  visit('main', [], new Set());
++  visit(SONG_OUTPUT_NAME, [], new Set());
+   return [...found];
+ }
+ 
+diff --git a/src/labels.test.ts b/src/labels.test.ts
+index 02c19814..41246a93 100644
+--- a/src/labels.test.ts
++++ b/src/labels.test.ts
+@@ -24,7 +24,7 @@ describe('labels', () => {
+     // A bare song name is its output *track* (nested-tracks.md §7 chunk 2).
+     // Explicit `mix:` still parses — the grammar is unchanged; what moved
+     // is only which label the shorthand expands to.
+-    expect(parseLabel('songs')).toEqual({ pkg: 'songs/songs/track', name: 'main' });
++    expect(parseLabel('songs')).toEqual({ pkg: 'songs/songs/track', name: 'master' });
+     expect(parsePattern('creek/...')).toEqual({ kind: 'tree', pkg: 'songs/creek' });
+     expect(parsePattern('creek/track:all')).toEqual({
+       kind: 'package-all',
+@@ -34,7 +34,7 @@ describe('labels', () => {
+   });
+ 
+   it('a bare song name means its output track', () => {
+-    expect(parseLabel('creek')).toEqual({ pkg: 'songs/creek/track', name: 'main' });
++    expect(parseLabel('creek')).toEqual({ pkg: 'songs/creek/track', name: 'master' });
+     expect(() => parseLabel('Creek')).toThrow('invalid package');
+   });
+ 
+diff --git a/src/labels.ts b/src/labels.ts
+index c1512714..b8ce939b 100644
+--- a/src/labels.ts
++++ b/src/labels.ts
+@@ -12,7 +12,7 @@
+ // and a list hold many, which is the distinction the singular package
+ // draws attention to.
+ // Canonical form is absolute; the CLI additionally accepts songs-relative
+-// shorthand (`creek/track:main` = `//songs/creek/track:main`) because
++// shorthand (`creek/track:master` = `//songs/creek/track:master`) because
+ // nearly everything addressable lives under songs/, and a bare song name
+ // (`creek`) means its output track — `main` is a convention, not a
+ // requirement, so a song with no track by that name gets a clean
+@@ -135,10 +135,14 @@ export function parseLabel(text: string): Label {
+ // spelled: a bare song name resolves through it, and it is how a track
+ // claims the song's declared length.
+ //
+-// The kind is the track's. `creek` means `//songs/creek/track:main` — one
++// The kind is the track's. `creek` means `//songs/creek/track:master` — one
+ // spelling, no fallback to the mix, which is why this and bloom's
+ // migration are one flag day rather than two halves that each work alone.
+-export const SONG_OUTPUT_NAME = 'main';
++export const SONG_OUTPUT_NAME = 'master';
++// The output's name before it was `master`, the word music uses for it
++// and the one the Field app writes. It stays reserved, so a track of
++// that name can't be mistaken for the song's output.
++export const RETIRED_OUTPUT_NAME = 'main';
+ 
+ export function parsePattern(text: string): LabelPattern {
+   if (!text.startsWith('//')) {
+diff --git a/src/model/cables.test.ts b/src/model/cables.test.ts
+index 11456e76..ac3f9fb9 100644
+--- a/src/model/cables.test.ts
++++ b/src/model/cables.test.ts
+@@ -107,7 +107,7 @@ describe('checkCables: arrival derivation', () => {
+     const keys = trackData('keys', { sends: { verb: { gain_db: -6, tap: 'post' } } });
+     const verse = trackData('verse', { inputs: [entry({ track: 'keys', at: 3840 })] });
+     const space = trackData('space', { inputs: [entry({ receive: 'verb' })] });
+-    const main = trackData('main', {
++    const main = trackData('master', {
+       inputs: [
+         entry({ track: 'verse' }),
+         entry({ track: 'verse', at: 7680 }),
+@@ -136,7 +136,7 @@ describe('checkCables: arrival derivation', () => {
+     const verse = trackData('verse', { inputs: [entry({ track: 'keys', at: 3840 })] });
+     const space = trackData('space', { inputs: [entry({ receive: 'verb' })] });
+     const main = (mute: [boolean, boolean]) =>
+-      trackData('main', {
++      trackData('master', {
+         inputs: [
+           entry({ track: 'verse', mute: mute[0] }),
+           entry({ track: 'verse', at: 7680, mute: mute[1] }),
+@@ -154,7 +154,7 @@ describe('checkCables: arrival derivation', () => {
+ 
+   it('a looped sender placement arrives once per repetition', () => {
+     const kick = trackData('kick', { sends: { verb: { gain_db: 0, tap: 'post' } } });
+-    const main = trackData('main', {
++    const main = trackData('master', {
+       inputs: [
+         entry({
+           track: 'kick',
+@@ -175,7 +175,7 @@ describe('checkCables: arrival derivation', () => {
+     // read_offset = source_offset − slip = −4800: the content plays
+     // 4800 samples later than its window, so its zero arrives at +4800.
+     const keys = trackData('keys', { sends: { verb: { gain_db: 0, tap: 'post' } } });
+-    const main = trackData('main', {
++    const main = trackData('master', {
+       inputs: [entry({ track: 'keys', slip: 4800 }), entry({ track: 'space' })],
+     });
+     const space = trackData('space', { inputs: [entry({ receive: 'verb' })] });
+@@ -188,7 +188,7 @@ describe('checkCables: arrival derivation', () => {
+     // planned in the parent's clock, so the arrival is bar 1 in the
+     // receiver's 48 kHz samples regardless of the sender's rate.
+     const keys = trackData('keys', { sends: { verb: { gain_db: 0, tap: 'post' } } });
+-    const main = trackData('main', {
++    const main = trackData('master', {
+       inputs: [entry({ track: 'keys', at: 3840 }), entry({ track: 'space' })],
+     });
+     const space = trackData('space', { inputs: [entry({ receive: 'verb' })] });
+@@ -199,7 +199,7 @@ describe('checkCables: arrival derivation', () => {
+ 
+   it('a receiver at its own rate hears arrivals in its own samples', () => {
+     const keys = trackData('keys', { sends: { verb: { gain_db: 0, tap: 'post' } } });
+-    const main = trackData('main', {
++    const main = trackData('master', {
+       inputs: [entry({ track: 'keys', at: 3840 }), entry({ track: 'space' })],
+     });
+     const space = trackData('space', { inputs: [entry({ receive: 'verb' })] });
+@@ -218,7 +218,7 @@ describe('checkCables: arrival derivation', () => {
+     const verse = trackData('verse', {
+       inputs: [entry({ track: 'kick', at: 960 }), entry({ track: 'space' })],
+     });
+-    const main = trackData('main', {
++    const main = trackData('master', {
+       inputs: [entry({ track: 'verse' }), entry({ track: 'verse', at: 7680 })],
+     });
+     const { cables, pushed } = run([kick, space, verse, main]);
+@@ -250,7 +250,7 @@ describe('checkCables: arrival derivation', () => {
+       inputs: [entry({ receive: 'verb' }), entry({ track: 'keys' })],
+     });
+     const verse = trackData('verse', { inputs: [entry({ track: 'keys', at: 3840 })] });
+-    const main = trackData('main', {
++    const main = trackData('master', {
+       inputs: [entry({ track: 'verse' }), entry({ track: 'space' })],
+     });
+     const { cables, pushed } = run([keys, space, verse, main]);
+@@ -301,7 +301,7 @@ describe('checkCables: arrival derivation', () => {
+     const verse = trackData('verse', { inputs: [entry({ track: 'keys' })] });
+     const space = trackData('space', { inputs: [entry({ receive: 'verb' })] });
+     const both = [entry({ track: 'verse', at: 3840 }), entry({ track: 'space' })];
+-    const main = trackData('main', { inputs: both });
++    const main = trackData('master', { inputs: both });
+     const bed = trackData('bed', { inputs: [...both] });
+     const { cables, pushed } = run([keys, verse, space, main, bed]);
+     expect(pushed).toEqual([]);
+@@ -314,7 +314,7 @@ describe('cables end to end (field check)', () => {
+     track('keys', ['sends:', '  verb:', '    gain_db: -6']);
+     track('verse', ['inputs:', '  - track: keys']);
+     track('space', ['inputs:', '  - receive: verb']);
+-    track('main', [
++    track('master', [
+       'inputs:',
+       '  - track: verse',
+       '  - track: verse',
+@@ -330,14 +330,14 @@ describe('cables end to end (field check)', () => {
+   it('a bare label is a unity post-insert send', async () => {
+     track('keys', ['sends:', '  verb:']);
+     track('space', ['inputs:', '  - receive: verb']);
+-    track('main', ['inputs:', '  - track: keys', '  - track: space']);
++    track('master', ['inputs:', '  - track: keys', '  - track: space']);
+     const { result } = await messages();
+     expect(result.ok).toBe(true);
+   });
+ 
+   it('a dangling send warns without failing check (§19 decision 3)', async () => {
+     track('keys', ['sends:', '  verb:']);
+-    track('main', ['inputs:', '  - track: keys']);
++    track('master', ['inputs:', '  - track: keys']);
+     const { result, errors, warnings } = await messages();
+     expect(errors).toEqual([]);
+     expect(warnings.join()).toContain('send "verb" has no receive');
+@@ -346,7 +346,7 @@ describe('cables end to end (field check)', () => {
+ 
+   it('a dangling receive warns without failing check', async () => {
+     track('space', ['inputs:', '  - receive: verb']);
+-    track('main', ['inputs:', '  - track: space']);
++    track('master', ['inputs:', '  - track: space']);
+     const { result, warnings } = await messages();
+     expect(warnings.join()).toContain('receive "verb" has no send');
+     expect(result.ok).toBe(true);
+@@ -356,7 +356,7 @@ describe('cables end to end (field check)', () => {
+     track('keys', ['sends:', '  verb:']);
+     track('pad', ['sends:', '  verb:']);
+     track('space', ['inputs:', '  - receive: verb']);
+-    track('main', ['inputs:', '  - track: keys', '  - track: pad', '  - track: space']);
++    track('master', ['inputs:', '  - track: keys', '  - track: pad', '  - track: space']);
+     const { result, errors } = await messages();
+     expect(errors.join()).toContain('send "verb" is also declared in');
+     expect(result.ok).toBe(false);
+@@ -365,7 +365,7 @@ describe('cables end to end (field check)', () => {
+   it('a receive declared twice in one file says so, not "also declared in <this file>" (#125 review)', async () => {
+     track('keys', ['sends:', '  verb:']);
+     track('space', ['inputs:', '  - receive: verb', '  - receive: verb']);
+-    track('main', ['inputs:', '  - track: keys', '  - track: space']);
++    track('master', ['inputs:', '  - track: keys', '  - track: space']);
+     const { errors } = await messages();
+     expect(errors.join()).toContain('receive "verb" is declared twice in this file');
+     expect(errors.join()).not.toContain('also declared in');
+@@ -373,7 +373,7 @@ describe('cables end to end (field check)', () => {
+ 
+   it('a track sending to its own receive gets its own sentence (#125 review)', async () => {
+     track('verse', ['sends:', '  verb:', 'inputs:', '  - receive: verb']);
+-    track('main', ['inputs:', '  - track: verse']);
++    track('master', ['inputs:', '  - track: verse']);
+     const { errors } = await messages();
+     expect(errors.join()).toContain('"verse" both sends and receives "verb"');
+     expect(errors.join()).toContain('not a destination');
+@@ -387,7 +387,7 @@ describe('cables end to end (field check)', () => {
+     // set and must still be compared, not skipped.
+     track('keys', ['sends:', '  verb:']);
+     track('space', ['inputs:', '  - receive: verb']);
+-    track('main', ['inputs:', '  - track: keys', '  - track: space']);
++    track('master', ['inputs:', '  - track: keys', '  - track: space']);
+     track('bed', ['inputs:', '  - track: space', '    at: 3840']);
+     const { result, errors } = await messages();
+     expect(errors.join()).toContain('hears different arrivals');
+@@ -398,7 +398,7 @@ describe('cables end to end (field check)', () => {
+     track('keys', ['sends:', '  verb:']);
+     track('space', ['inputs:', '  - receive: verb']);
+     track('hall', ['inputs:', '  - receive: verb']);
+-    track('main', ['inputs:', '  - track: keys', '  - track: space', '  - track: hall']);
++    track('master', ['inputs:', '  - track: keys', '  - track: space', '  - track: hall']);
+     const { errors } = await messages();
+     expect(errors.join()).toContain('receive "verb" is also declared in');
+   });
+@@ -406,7 +406,7 @@ describe('cables end to end (field check)', () => {
+   it('a displaced receive path names the entry that carries the offset (§19 decision 4)', async () => {
+     track('keys', ['sends:', '  verb:']);
+     track('space', ['inputs:', '  - receive: verb']);
+-    track('main', [
++    track('master', [
+       'inputs:',
+       '  - track: keys',
+       '  - track: space',
+@@ -420,7 +420,7 @@ describe('cables end to end (field check)', () => {
+   it('duration and fades stay legal on the receive path — non-displacing', async () => {
+     track('keys', ['sends:', '  verb:']);
+     track('space', ['inputs:', '  - receive: verb']);
+-    track('main', [
++    track('master', [
+       'inputs:',
+       '  - track: keys',
+       '  - track: space',
+@@ -435,7 +435,7 @@ describe('cables end to end (field check)', () => {
+   it('a send cannot reach into itself (§1.7, its own message)', async () => {
+     track('verse', ['sends:', '  verb:', 'inputs:', '  - track: space']);
+     track('space', ['inputs:', '  - receive: verb']);
+-    track('main', ['inputs:', '  - track: verse']);
++    track('master', ['inputs:', '  - track: verse']);
+     const { errors } = await messages();
+     expect(errors.join()).toContain('a send cannot reach into itself');
+     expect(errors.join()).toContain('"space" is inside "verse"');
+@@ -444,7 +444,7 @@ describe('cables end to end (field check)', () => {
+   it('two cables closing a loop is a send cycle on the combined graph (§19 decision 8)', async () => {
+     track('a', ['sends:', '  x:', 'inputs:', '  - receive: y']);
+     track('b', ['sends:', '  y:', 'inputs:', '  - receive: x']);
+-    track('main', ['inputs:', '  - track: a', '  - track: b']);
++    track('master', ['inputs:', '  - track: a', '  - track: b']);
+     const { errors } = await messages();
+     expect(errors.join()).toContain('send cycle:');
+   });
+@@ -452,7 +452,7 @@ describe('cables end to end (field check)', () => {
+   it('a cable whose ends share no ancestor is an error, not silence', async () => {
+     track('keys', ['sends:', '  verb:']);
+     track('space', ['inputs:', '  - receive: verb']);
+-    track('main', ['inputs:', '  - track: keys']);
++    track('master', ['inputs:', '  - track: keys']);
+     // space is placed nowhere: no track contains both ends.
+     const { errors } = await messages();
+     expect(errors.join()).toContain('no track contains both');
+@@ -462,7 +462,7 @@ describe('cables end to end (field check)', () => {
+     track('keys', ['sends:', '  verb:']);
+     track('verse', ['inputs:', '  - track: keys']);
+     track('space', ['inputs:', '  - receive: verb']);
+-    track('main', ['inputs:', '  - track: verse', '  - track: space']);
++    track('master', ['inputs:', '  - track: verse', '  - track: space']);
+     track('alt', ['inputs:', '  - track: verse', '    at: 3840', '  - track: space']);
+     const { errors } = await messages();
+     expect(errors.join()).toContain('hears different arrivals');
+@@ -521,7 +521,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+     track('keys', ['sends:', '  verb:', '    gain_db: -6']);
+     track('verse', ['inputs:', '  - track: keys']);
+     track('space', ['inputs:', '  - receive: verb']);
+-    track('main', [
++    track('master', [
+       'inputs:',
+       '  - track: verse',
+       '  - track: verse',
+@@ -547,7 +547,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+     track('keys', ['sends:', '  verb:', '    gain_db: -6']);
+     track('verse', ['inputs:', '  - track: keys']);
+     track('space', ['inputs:', '  - receive: verb']);
+-    track('main', [
++    track('master', [
+       'inputs:',
+       '  - track: verse',
+       '    mute: true',
+@@ -563,7 +563,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+     ]);
+     // Both muted: the cable is joined but silent — no error, and the
+     // receiver no longer depends on the sender at all.
+-    track('main', [
++    track('master', [
+       'inputs:',
+       '  - track: verse',
+       '    mute: true',
+@@ -588,7 +588,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+       '    tap: pre',
+     ]);
+     track('space', ['inputs:', '  - receive: verb']);
+-    track('main', ['inputs:', '  - track: keys', '  - track: space']);
++    track('master', ['inputs:', '  - track: keys', '  - track: space']);
+     const deps = queryDeps(root, 'deps(//songs/opener/track:space)');
+     expect(deps).toContain('//songs/opener/tap:keys');
+     expect(deps).not.toContain('//songs/opener/track:keys');
+@@ -610,7 +610,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+       join(root, 'songs/opener/tracks/keys.yaml'),
+       ['name: keys', 'rate: 44100', 'sends:', '  verb:', ''].join('\n'),
+     );
+-    track('main', ['inputs:', '  - track: keys', '  - track: space']);
++    track('master', ['inputs:', '  - track: keys', '  - track: space']);
+     const deps = queryDeps(root, 'deps(//songs/opener/track:space)');
+     expect(deps).toContain('//songs/opener/convert:track-keys-48000');
+   });
+@@ -618,7 +618,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+   it('a gain tweak re-keys the receiver and only the receiver', async () => {
+     track('keys', ['sends:', '  verb:', '    gain_db: -6']);
+     track('space', ['inputs:', '  - receive: verb']);
+-    track('main', ['inputs:', '  - track: keys', '  - track: space']);
++    track('master', ['inputs:', '  - track: keys', '  - track: space']);
+     const ran: string[] = [];
+     const runner: GeneratorRunner = async (node, _inputs, outputPath) => {
+       ran.push(formatLabel(node.label));
+@@ -645,7 +645,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+     rmSync(src);
+     track('kick', ['sends:', '  verb:', '    gain_db: -6', 'inputs:', '  - audio: hit']);
+     track('space', ['inputs:', '  - receive: verb']);
+-    track('main', ['inputs:', '  - track: kick', '    at: 3840', '  - track: space']);
++    track('master', ['inputs:', '  - track: kick', '    at: 3840', '  - track: space']);
+     const outcomes = await buildLabels(root, ['//songs/opener/track:space']);
+     const out = outcomes.find((o) => o.label === '//songs/opener/track:space')!;
+     const audio = readWav(out.outputPath!);
+@@ -674,7 +674,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+         '',
+       ].join('\n'),
+     );
+-    track('main', [
++    track('master', [
+       'sends:',
+       '  verb:',
+       '    tap: pre',
+@@ -682,10 +682,10 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+       '  - effect: limit',
+     ]);
+     track('space', ['inputs:', '  - receive: verb']);
+-    track('album', ['inputs:', '  - track: main', '  - track: space']);
++    track('album', ['inputs:', '  - track: master', '  - track: space']);
+     const specs: Record<string, unknown> = {};
+     await buildLabels(root, ['//songs/opener/track:space'], captureRunner(specs));
+-    const tap = specs['//songs/opener/tap:main'] as StemSpec;
++    const tap = specs['//songs/opener/tap:master'] as StemSpec;
+     expect(tap.inserts).toBeUndefined();
+     expect(tap.length_samples).toBe(96000);
+   });
+@@ -702,7 +702,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+       '    tap: pre',
+     ]);
+     track('space', ['inputs:', '  - receive: verb']);
+-    track('main', ['inputs:', '  - track: keys', '  - track: space']);
++    track('master', ['inputs:', '  - track: keys', '  - track: space']);
+     // A tap travels nowhere but its cable; the sender's placement path
+     // is the stem's answer, and repeating it here would be confidently
+     // wrong about where the pre signal goes.
+@@ -715,7 +715,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+   it('explain shows the cable from either end', async () => {
+     track('keys', ['sends:', '  verb:', '    gain_db: -6']);
+     track('space', ['inputs:', '  - receive: verb']);
+-    track('main', ['inputs:', '  - track: keys', '  - track: space']);
++    track('master', ['inputs:', '  - track: keys', '  - track: space']);
+     const sender = await explainLabel(root, '//songs/opener/track:keys');
+     const receiver = await explainLabel(root, '//songs/opener/track:space');
+     expect(sender.levels?.cables).toHaveLength(1);
+@@ -729,7 +729,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+   it('explain says a cable is silent when every sender placement is muted', async () => {
+     track('keys', ['sends:', '  verb:', '    gain_db: -6']);
+     track('space', ['inputs:', '  - receive: verb']);
+-    track('main', ['inputs:', '  - track: keys', '    mute: true', '  - track: space']);
++    track('master', ['inputs:', '  - track: keys', '    mute: true', '  - track: space']);
+     const cable = (await explainLabel(root, '//songs/opener/track:space')).levels!.cables[0]!;
+     expect(formatCable(cable, 'space')).toBe(
+       'receive "verb" ← track:keys, -6.0 dB (tap post), silent: every placement of track:keys that reaches here is muted',
+@@ -743,11 +743,11 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+ describe('warnings hold no gate', () => {
+   it('build proceeds under a warning and surfaces it (§19 chunk 4)', async () => {
+     track('keys', ['sends:', '  verb:']);
+-    track('main', ['inputs:', '  - track: keys']);
++    track('master', ['inputs:', '  - track: keys']);
+     const warned: string[] = [];
+     const outcomes = await buildLabels(
+       root,
+-      ['//songs/opener/track:main'],
++      ['//songs/opener/track:master'],
+       undefined,
+       (line) => warned.push(line),
+     );
+diff --git a/src/model/levels.test.ts b/src/model/levels.test.ts
+index 48fc1b12..9d5ad8d1 100644
+--- a/src/model/levels.test.ts
++++ b/src/model/levels.test.ts
+@@ -52,9 +52,9 @@ function creek(): void {
+   );
+   const passes = ['  - track: phrase', '    at: [1]', '  - track: phrase', '    at: [5]', '  - track: phrase', '    at: [9]'];
+   track(
+-    'main',
++    'master',
+     [
+-      'name: main',
++      'name: master',
+             'inputs:',
+       ...passes,
+       '  - track: pad',
+@@ -77,7 +77,7 @@ describe('effective levels', () => {
+     // about — that is the whole reason the question needs answering.
+     expect(reaches(song(), 'keys').map((r) => [r.to, r.gainDb])).toEqual([
+       ['bed', -4],
+-      ['main', -4],
++      ['master', -4],
+     ]);
+   });
+ 
+@@ -85,12 +85,12 @@ describe('effective levels', () => {
+     creek();
+     // phrase is placed in main and in bed; mute it in main only.
+     track(
+-      'main',
+-      ['name: main', 'inputs:', '  - track: phrase', '    at: [1]', '    mute: true', ''].join('\n'),
++      'master',
++      ['name: master', 'inputs:', '  - track: phrase', '    at: [1]', '    mute: true', ''].join('\n'),
+     );
+     expect(reaches(song(), 'keys').map((r) => [r.to, r.muted])).toEqual([
+       ['bed', false],
+-      ['main', true],
++      ['master', true],
+     ]);
+   });
+ 
+@@ -101,9 +101,9 @@ describe('effective levels', () => {
+     // level of its own and they stop agreeing — which is the case a
+     // deeper tree makes ordinary.
+     track(
+-      'main',
++      'master',
+       [
+-        'name: main',
++        'name: master',
+                 'inputs:',
+         '  - track: phrase',
+         '    at: [1]',
+@@ -111,7 +111,7 @@ describe('effective levels', () => {
+                 '',
+       ].join('\n'),
+     );
+-    expect(reaches(song(), 'keys').find((r) => r.to === 'main')!.gainDb).toBe(-6);
++    expect(reaches(song(), 'keys').find((r) => r.to === 'master')!.gainDb).toBe(-6);
+   });
+ 
+   it('an entry with an id and a window is still just a placement on the path', () => {
+@@ -119,9 +119,9 @@ describe('effective levels', () => {
+     // One list (nested-tracks.md §18): whatever else the entry carries —
+     // an id, a window — the level question sees only the edge.
+     track(
+-      'main',
++      'master',
+       [
+-        'name: main',
++        'name: master',
+         'inputs:',
+         '  - id: phrase-take-x1a2b',
+         '    track: phrase',
+@@ -131,7 +131,7 @@ describe('effective levels', () => {
+         '',
+       ].join('\n'),
+     );
+-    const toMain = reaches(song(), 'keys').find((r) => r.to === 'main')!;
++    const toMain = reaches(song(), 'keys').find((r) => r.to === 'master')!;
+     expect(toMain.gainDb).toBe(-6);
+     expect(toMain.via).toEqual(['phrase']);
+     expect(toMain.pans).toEqual([{ in: 'phrase', track: 'keys', pan: 0.2, law: 'balance' }]);
+@@ -141,7 +141,7 @@ describe('effective levels', () => {
+     creek();
+     // `phrase` is placed three times by main at the same level. That is
+     // one fact about the level, not three.
+-    const toMain = reaches(song(), 'phrase').find((r) => r.to === 'main')!;
++    const toMain = reaches(song(), 'phrase').find((r) => r.to === 'master')!;
+     expect(toMain.paths).toBe(3);
+     expect(toMain.gainDb).toBe(0);
+   });
+@@ -151,9 +151,9 @@ describe('effective levels', () => {
+     // Collapsing on the destination alone would report one of these and
+     // hide the other, which is precisely the surprise this answers.
+     track(
+-      'main',
++      'master',
+       [
+-        'name: main',
++        'name: master',
+                 'inputs:',
+         '  - track: phrase',
+         '    at: [1]',
+@@ -165,8 +165,8 @@ describe('effective levels', () => {
+     );
+     expect(reaches(song(), 'phrase').map((r) => [r.to, r.gainDb, r.paths])).toEqual([
+       ['bed', 0, 3], // untouched: bed still makes three passes at one level
+-      ['main', 0, 1],
+-      ['main', -3, 1],
++      ['master', 0, 1],
++      ['master', -3, 1],
+     ]);
+   });
+ 
+@@ -175,19 +175,19 @@ describe('effective levels', () => {
+     // `bed` is a second render target: nothing places it, and
+     // `field build creek/track:bed` renders it. A walk that stopped at
+     // `main` would say `keys` reaches one place when it reaches two.
+-    expect(reaches(song(), 'keys').map((r) => r.to)).toEqual(['bed', 'main']);
++    expect(reaches(song(), 'keys').map((r) => r.to)).toEqual(['bed', 'master']);
+   });
+ 
+   it('names the tracks in between, and not the destination', () => {
+     creek();
+-    expect(reaches(song(), 'keys').find((r) => r.to === 'main')!.via).toEqual(['phrase']);
++    expect(reaches(song(), 'keys').find((r) => r.to === 'master')!.via).toEqual(['phrase']);
+     // `pad` is placed directly, so there is nothing in between.
+-    expect(reaches(song(), 'pad').find((r) => r.to === 'main')!.via).toEqual([]);
++    expect(reaches(song(), 'pad').find((r) => r.to === 'master')!.via).toEqual([]);
+   });
+ 
+   it('is empty for a track nothing places', () => {
+     creek();
+-    expect(reaches(song(), 'main')).toEqual([]);
++    expect(reaches(song(), 'master')).toEqual([]);
+     expect(reaches(song(), 'bed')).toEqual([]);
+   });
+ 
+@@ -199,9 +199,9 @@ describe('effective levels', () => {
+     // second copy of that law in TypeScript to drift against the one the
+     // audio goes through.
+     track(
+-      'main',
++      'master',
+       [
+-        'name: main',
++        'name: master',
+                 'inputs:',
+         '  - track: phrase',
+         '    at: [1]',
+@@ -209,22 +209,22 @@ describe('effective levels', () => {
+                 '',
+       ].join('\n'),
+     );
+-    const toMain = reaches(song(), 'keys').find((r) => r.to === 'main')!;
++    const toMain = reaches(song(), 'keys').find((r) => r.to === 'master')!;
+     expect(toMain.pans).toEqual([
+       { in: 'phrase', track: 'keys', pan: 0.2, law: 'balance' },
+-      { in: 'main', track: 'phrase', pan: -0.5, law: 'balance' },
++      { in: 'master', track: 'phrase', pan: -0.5, law: 'balance' },
+     ]);
+     // The route keeps its position on every line, so the caveat comes
+     // after it — two parenthetical groups back to back read as one.
+     expect(formatReach(toMain)).toBe(
+-      'track:main -4.0 dB, pan 0.2 in track:phrase, then -0.5 in track:main (via track:phrase) — balances compose per channel, not into one pan',
++      'track:master -4.0 dB, pan 0.2 in track:phrase, then -0.5 in track:master (via track:phrase) — balances compose per channel, not into one pan',
+     );
+   });
+ });
+ 
+ describe('formatting a reach', () => {
+   const reach = (over: Partial<Reach> = {}): Reach => ({
+-    to: 'main',
++    to: 'master',
+     gainDb: 0,
+     pans: [],
+     via: [],
+@@ -234,31 +234,31 @@ describe('formatting a reach', () => {
+   });
+ 
+   it('signs the level and keeps one decimal', () => {
+-    expect(formatReach(reach({ gainDb: 3 }))).toBe('track:main +3.0 dB');
+-    expect(formatReach(reach({ gainDb: -4 }))).toBe('track:main -4.0 dB');
++    expect(formatReach(reach({ gainDb: 3 }))).toBe('track:master +3.0 dB');
++    expect(formatReach(reach({ gainDb: -4 }))).toBe('track:master -4.0 dB');
+     // Levels are authored in tenths; -0.0 dB is a rounding artifact that
+     // reads as an attenuation nobody wrote.
+-    expect(formatReach(reach({ gainDb: -0.04 }))).toBe('track:main 0.0 dB');
++    expect(formatReach(reach({ gainDb: -0.04 }))).toBe('track:master 0.0 dB');
+   });
+ 
+   it('says a muted path is silent, ahead of the other notes', () => {
+     expect(formatReach(reach({ gainDb: -4, via: ['phrase'], muted: true }))).toBe(
+-      'track:main -4.0 dB (via track:phrase) — muted on this path, so it is silent here',
++      'track:master -4.0 dB (via track:phrase) — muted on this path, so it is silent here',
+     );
+   });
+ 
+   it('says the route only when there is one', () => {
+     expect(formatReach(reach({ via: ['phrase'], paths: 3 }))).toBe(
+-      'track:main 0.0 dB (via track:phrase, 3 placements)',
++      'track:master 0.0 dB (via track:phrase, 3 placements)',
+     );
+-    expect(formatReach(reach({ paths: 3 }))).toBe('track:main 0.0 dB (3 placements)');
+-    expect(formatReach(reach())).toBe('track:main 0.0 dB');
++    expect(formatReach(reach({ paths: 3 }))).toBe('track:master 0.0 dB (3 placements)');
++    expect(formatReach(reach())).toBe('track:master 0.0 dB');
+   });
+ 
+   it('distinguishes the song output from a track nothing consumes', () => {
+     // Same graph fact, very different news: one is the mix, the other is
+     // what a typo in an `inputs:` entry leaves behind.
+-    expect(rootNote('main')).toContain("song's output");
++    expect(rootNote('master')).toContain("song's output");
+     expect(rootNote('bed')).toContain('build it directly');
+   });
+ });
+@@ -270,12 +270,12 @@ describe('explain', () => {
+     expect(keys.levels?.track).toBe('keys');
+     expect(keys.levels?.reaches.map((r) => formatReach(r))).toEqual([
+       'track:bed -4.0 dB, pan 0.2 (via track:phrase, 3 placements)',
+-      'track:main -4.0 dB, pan 0.2 (via track:phrase, 3 placements)',
++      'track:master -4.0 dB, pan 0.2 (via track:phrase, 3 placements)',
+     ]);
+     // A root track still reports — an empty list is the answer, and the
+     // CLI turns it into rootNote.
+-    expect((await explainLabel(root, '//songs/creek/track:main')).levels).toEqual({
+-      track: 'main',
++    expect((await explainLabel(root, '//songs/creek/track:master')).levels).toEqual({
++      track: 'master',
+       reaches: [],
+       cables: [],
+     });
+diff --git a/src/model/live-notes.test.ts b/src/model/live-notes.test.ts
+index b9d092d4..36228d40 100644
+--- a/src/model/live-notes.test.ts
++++ b/src/model/live-notes.test.ts
+@@ -135,7 +135,7 @@ describe.skipIf(process.platform === 'win32')('a seq: input at session compile',
+   it('keeps a track above it as long too', async () => {
+     createTrack(root, 'creek', 'band');
+     writeFileSync(join(root, 'songs/creek/tracks/band.yaml'), 'name: band\ninputs:\n  - track: keys\n    at: [3]\n');
+-    writeFileSync(join(root, 'songs/creek/tracks/main.yaml'), 'name: main\ninputs:\n  - track: band\n');
++    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: band\n');
+     const { session: live } = await compileSession(root, 'creek', { inputs: [{ track: 'keys', input: 'seq:creek/keys' }] });
+     const { session: rendered } = await compileSession(root, 'creek');
+     expect(live.length_samples).toBe(rendered.length_samples);
+diff --git a/src/model/local-time.test.ts b/src/model/local-time.test.ts
+index 5f306baf..17e1d709 100644
+--- a/src/model/local-time.test.ts
++++ b/src/model/local-time.test.ts
+@@ -225,9 +225,9 @@ describe('composition is offset addition, not map arithmetic', () => {
+       ].join('\n'),
+     );
+     writeFileSync(
+-      join(root, 'songs/creek/tracks/main.yaml'),
++      join(root, 'songs/creek/tracks/master.yaml'),
+       [
+-        'name: main',
++        'name: master',
+         'inserts: []',
+         'inputs:',
+         '  - track: figure',
+@@ -246,7 +246,7 @@ describe('composition is offset addition, not map arithmetic', () => {
+     // The parent's placement: bar 2 of 4/4 at 120 bpm is 2.000 s. The two
+     // maps are never reconciled — each side resolved to samples under its
+     // own, and the daemon sums at this offset.
+-    const parent = await explainLabel(root, '//songs/creek/track:main');
++    const parent = await explainLabel(root, '//songs/creek/track:master');
+     const placed = (parent.parameters as { clips: { start: number }[] }).clips;
+     expect(placed[0]!.start).toBe(96000);
+   });
+diff --git a/src/model/project.test.ts b/src/model/project.test.ts
+index 0eb9f675..9abafb1c 100644
+--- a/src/model/project.test.ts
++++ b/src/model/project.test.ts
+@@ -111,7 +111,7 @@ describe('song and track creation', () => {
+     // The scaffolded output track plus lead-vocal — and not the dotfile,
+     // which is what this is about.
+     const names = loadProject(root).songs[0]!.tracks.map((t) => t.data.name).sort();
+-    expect(names).toEqual(['lead-vocal', 'main']);
++    expect(names).toEqual(['lead-vocal', 'master']);
+   });
+ });
+ 
+@@ -268,12 +268,12 @@ describe('loadProject with an override', () => {
+       ['name: keys', 'sends:', '  verb:', '    gain_db: -6', 'inputs: []', ''].join('\n'),
+     );
+     writeFileSync(join(root, 'songs/opener/tracks/room.yaml'), ['name: room', 'inputs:', '  - receive: verb', ''].join('\n'));
+-    const main = join(root, 'songs/opener/tracks/main.yaml');
+-    const valid = ['name: main', 'inputs:', '  - track: keys', '  - track: room', ''].join('\n');
++    const main = join(root, 'songs/opener/tracks/master.yaml');
++    const valid = ['name: master', 'inputs:', '  - track: keys', '  - track: room', ''].join('\n');
+     writeFileSync(main, valid);
+     expect(loadProject(root).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+ 
+-    const moved = ['name: main', 'inputs:', '  - track: keys', '  - track: room', '    at: 960', ''].join('\n');
++    const moved = ['name: master', 'inputs:', '  - track: keys', '  - track: room', '    at: 960', ''].join('\n');
+     const errors = loadProject(root, { override: { path: main, text: moved } }).diagnostics.filter(
+       (d) => d.severity !== 'warning',
+     );
+@@ -1103,8 +1103,8 @@ describe("a song's output (nested-tracks.md §7 chunk 2)", () => {
+ 
+   function writeOutputTrack(): void {
+     writeFileSync(
+-      join(root, 'songs/opener/tracks/main.yaml'),
+-      'name: main\ninputs:\n  - track: verse\n    at: 0\n',
++      join(root, 'songs/opener/tracks/master.yaml'),
++      'name: master\ninputs:\n  - track: verse\n    at: 0\n',
+     );
+   }
+ 
+@@ -1120,8 +1120,8 @@ describe("a song's output (nested-tracks.md §7 chunk 2)", () => {
+     // carries the song's extent — starting empty is exactly how `field
+     // song create` writes it.
+     writeFileSync(
+-      join(root, 'songs/opener/tracks/main.yaml'),
+-      'name: main\n',
++      join(root, 'songs/opener/tracks/master.yaml'),
++      'name: master\n',
+     );
+     expect(await messages()).toBe('');
+   });
+diff --git a/src/model/project.ts b/src/model/project.ts
+index 7f510315..4f6e9837 100644
+--- a/src/model/project.ts
++++ b/src/model/project.ts
+@@ -25,7 +25,7 @@ import {
+   type StateBlob,
+ } from '../audio/plugins.js';
+ import { sha256File } from '../hash.js';
+-import { genRefName, recordRefName, sharedAssetName, SONG_OUTPUT_NAME } from '../labels.js';
++import { genRefName, recordRefName, RETIRED_OUTPUT_NAME, sharedAssetName, SONG_OUTPUT_NAME } from '../labels.js';
+ import type { SourceNames } from '../generators/types.js';
+ import {
+   assetsFileOrder,
+@@ -762,6 +762,12 @@ function validate(project: LoadedProject): void {
+       if (track.data.name !== expected) {
+         push(track.path, `name "${track.data.name}" must match filename "${expected}"`);
+       }
++      if (track.data.name === RETIRED_OUTPUT_NAME) {
++        push(
++          track.path,
++          `"${RETIRED_OUTPUT_NAME}" is reserved — the song's output is "${SONG_OUTPUT_NAME}", so rename the file tracks/${SONG_OUTPUT_NAME}.yaml and its name`,
++        );
++      }
+       // The output track is the song, and the song's rate is song.yaml's
+       // `rate:` (falling back to project.yaml's `sample_rate`) — a
+       // `rate:` here could only restate it or contradict it, and a field
+diff --git a/src/model/session-package.test.ts b/src/model/session-package.test.ts
+index 91e234ea..88009a23 100644
+--- a/src/model/session-package.test.ts
++++ b/src/model/session-package.test.ts
+@@ -43,7 +43,7 @@ describe('session packages', () => {
+ 
+     const project = loadProject(root);
+     expect(project.songs.map((s) => [s.name, s.dir, s.pkg])).toEqual([['creek', 'songs/creek.field', 'songs/creek']]);
+-    expect(buildGraph(project).nodes.has('//songs/creek/track:main')).toBe(true);
++    expect(buildGraph(project).nodes.has('//songs/creek/track:master')).toBe(true);
+   });
+ 
+   it("ignores the app's own state: app.yaml and the undo history in .history/", async () => {
+@@ -82,7 +82,7 @@ describe('session packages', () => {
+       ).rejects.toThrow(ambiguous);
+       await expect(chooseVariant(root, 'line', { song: 'creek', variant: 1 })).rejects.toThrow(ambiguous);
+       await expect(chooseTake(root, 'creek', 'vox', 'take-1')).rejects.toThrow(ambiguous);
+-      expect(() => recordNodeFor(loadProject(root), '//songs/creek/track:main')).toThrow(ambiguous);
++      expect(() => recordNodeFor(loadProject(root), '//songs/creek/track:master')).toThrow(ambiguous);
+     } finally {
+       rmSync(source, { force: true });
+     }
+diff --git a/src/model/solo.test.ts b/src/model/solo.test.ts
+index 37d9f583..0d8f08f6 100644
+--- a/src/model/solo.test.ts
++++ b/src/model/solo.test.ts
+@@ -30,7 +30,7 @@ const song = (): LoadedSong =>
+     name: 'creek',
+     dir: 'songs/creek',
+     tracks: [
+-      track('main', [entry({ track: 'bed' }), entry({ audio: 'vox' })]),
++      track('master', [entry({ track: 'bed' }), entry({ audio: 'vox' })]),
+       track('bed', [entry({ track: 'drums' }), entry({ track: 'keys' })]),
+       track('drums', [entry({ audio: 'kit' })]),
+       track('keys', [entry({ audio: 'piano' })]),
+@@ -48,7 +48,7 @@ describe('solo', () => {
+     applySolo(s, 'drums');
+     const by = new Map(s.tracks.map((t) => [t.data.name, t.data.inputs]));
+     // main carries only the path to the solo: the vocal drops.
+-    expect(by.get('main')!.map((e) => e.track)).toEqual(['bed']);
++    expect(by.get('master')!.map((e) => e.track)).toEqual(['bed']);
+     // bed keeps drums, drops keys.
+     expect(by.get('bed')!.map((e) => e.track)).toEqual(['drums']);
+     // the soloed subtree is untouched.
+@@ -64,7 +64,7 @@ describe('solo', () => {
+     const s = song();
+     applySolo(s, 'bed');
+     const by = new Map(s.tracks.map((t) => [t.data.name, t.data.inputs]));
+-    expect(by.get('main')!.map((e) => e.track)).toEqual(['bed']);
++    expect(by.get('master')!.map((e) => e.track)).toEqual(['bed']);
+     expect(by.get('bed')!).toHaveLength(2); // drums AND keys: both are the solo
+   });
+ 
+@@ -77,7 +77,7 @@ describe('solo', () => {
+     // therefore keeps nothing either — the solo is inaudible, which is
+     // the honest rendering of soloing a muted placement.
+     expect(view.keptInputs.get('bed') ?? new Set()).toEqual(new Set());
+-    expect(view.keptInputs.get('main') ?? new Set()).toEqual(new Set());
++    expect(view.keptInputs.get('master') ?? new Set()).toEqual(new Set());
+   });
+ 
+   it('refuses a track that does not exist', () => {
+diff --git a/src/package/read.test.ts b/src/package/read.test.ts
+index 6dc5c936..b33ef4e5 100644
+--- a/src/package/read.test.ts
++++ b/src/package/read.test.ts
+@@ -106,7 +106,7 @@ describe('reading a song package', () => {
+       tempo: [{ at: 0, bpm: 90 }],
+       meter: [{ at: 0, numerator: 3, denominator: 4 }],
+     });
+-    const main = track('main');
++    const main = track('master');
+     expect(main.inputs.map((e) => [e.track, e.gain_db, e.pan, e.pan_law, e.mute])).toEqual([
+       ['bass', 0, 0, 'balance', true],
+       ['keys', -3.5, 0.25, 'equal_power', false],
+@@ -121,7 +121,7 @@ describe('reading a song package', () => {
+     write('tracks/bass/inserts/eq.yaml', 'effect: eq\nposition: 1\npower: false\nbank: a\n');
+     write('tracks/empty/eq.yaml', 'effect: eq\n'); // a retired eq.yaml alone holds nothing
+     lane('master', 'kick');
+-    expect(track('main').inputs.map((e) => e.track)).toEqual(['kick', 'bass']);
++    expect(track('master').inputs.map((e) => e.track)).toEqual(['kick', 'bass']);
+     expect(song().tracks.map((t) => t.data.name)).not.toContain('empty');
+   });
+ 
+@@ -223,8 +223,8 @@ describe('reading a song package', () => {
+         { type: 'bell', frequency: 500, gain_db: -3, bandwidth: 2 },
+       ],
+     });
+-    expect(track('main').inserts.map((i) => ('effect' in i ? i.effect : i.plugin))).toEqual(['eq', 'eq', 'limit']);
+-    expect(track('main').inserts[2]).toMatchObject({ ceiling_db: -0.5 });
++    expect(track('master').inserts.map((i) => ('effect' in i ? i.effect : i.plugin))).toEqual(['eq', 'eq', 'limit']);
++    expect(track('master').inserts[2]).toMatchObject({ ceiling_db: -0.5 });
+   });
+ 
+   it("fails a channel with two EQs of its own, and warns of effects it doesn't play", async () => {
+@@ -242,12 +242,12 @@ describe('reading a song package', () => {
+   it('reads tracks/main/ as the output before version 16, and refuses it at 16', async () => {
+     write('song.yaml', 'name: creek\nversion: 15\nrate: 48000\n');
+     write('app.yaml', 'version: 15\n');
+-    write('tracks/main/track.yaml', 'name: main\n');
++    write('tracks/main/track.yaml', 'name: master\n');
+     write('tracks/kick/track.yaml', 'name: kick\n');
+-    lane('main', 'kick');
++    lane('master', 'kick');
+     rmSync(join(pkg, 'tracks/master'), { recursive: true });
+     expect((await check(root)).ok).toBe(true);
+-    expect(track('main').inputs.map((e) => e.track)).toEqual(['kick']);
++    expect(track('master').inputs.map((e) => e.track)).toEqual(['kick']);
+ 
+     write('song.yaml', 'name: creek\nversion: 16\nrate: 48000\n');
+     write('app.yaml', 'version: 16\n');
+diff --git a/src/sc/voice/routing-voice.test.ts b/src/sc/voice/routing-voice.test.ts
+index 4d048ac4..d27a60ac 100644
+--- a/src/sc/voice/routing-voice.test.ts
++++ b/src/sc/voice/routing-voice.test.ts
+@@ -76,7 +76,7 @@ describe.skipIf(!binary || !sclang || !fieldOut || process.platform === 'win32')
+       createSong(root, 'creek');
+       createTrack(root, 'creek', 'bass');
+       writeFileSync(join(root, 'songs/creek/tracks/bass.yaml'), 'name: bass\ninstrument: pad\ninputs:\n  - record:\n');
+-      writeFileSync(join(root, 'songs/creek/tracks/main.yaml'), 'name: main\ninputs:\n  - track: bass\n');
++      writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: bass\n');
+     });
+     afterEach(async () => {
+       for (const source of published.splice(0)) source.kill('SIGKILL');
+@@ -134,7 +134,7 @@ describe.skipIf(!binary || !sclang || !fieldOut || process.platform === 'win32')
+       const two = await publish(second);
+       createTrack(root, 'creek', 'lead');
+       writeFileSync(join(root, 'songs/creek/tracks/lead.yaml'), 'name: lead\ninstrument: pad\ninputs:\n  - record:\n');
+-      writeFileSync(join(root, 'songs/creek/tracks/main.yaml'), 'name: main\ninputs:\n  - track: bass\n  - track: lead\n');
++      writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: bass\n  - track: lead\n');
+ 
+       const program = join(root, 'shared/instruments/pad.scd');
+       routing = (await routeVoices(
+diff --git a/src/sc/voice/routing.test.ts b/src/sc/voice/routing.test.ts
+index 3fca3119..8597292c 100644
+--- a/src/sc/voice/routing.test.ts
++++ b/src/sc/voice/routing.test.ts
+@@ -44,7 +44,7 @@ describe.skipIf(!binary || process.platform === 'win32')('routing armed tracks t
+       createSong(root, song);
+       createTrack(root, song, 'bass');
+       writeFileSync(join(root, `songs/${song}/tracks/bass.yaml`), 'name: bass\ninstrument: pad\ninputs:\n  - record:\n');
+-      writeFileSync(join(root, `songs/${song}/tracks/main.yaml`), 'name: main\ninputs:\n  - track: bass\n');
++      writeFileSync(join(root, `songs/${song}/tracks/master.yaml`), 'name: master\ninputs:\n  - track: bass\n');
+     }
+     // A song at a rate the null device does not run at, so the daemon
+     // converts its delivery.
+@@ -157,8 +157,8 @@ describe.skipIf(!binary || process.platform === 'win32')('routing armed tracks t
+     // withholds its lookahead again; the delay after it must hold that
+     // many zeros again, or the next idle block reads past its end.
+     writeFileSync(
+-      join(root, 'songs/creek/tracks/main.yaml'),
+-      'name: main\ninserts:\n  - effect: limit\n    ceiling_db: -1\ninputs:\n  - track: bass\n',
++      join(root, 'songs/creek/tracks/master.yaml'),
++      'name: master\ninserts:\n  - effect: limit\n    ceiling_db: -1\ninputs:\n  - track: bass\n',
+     );
+     const routed = (await routeVoices([{ program: pad(), track: 'creek/bass' }], root, { kind: 'keys', env })) as Routing;
+     const client = await AudiodClient.connect(root);
