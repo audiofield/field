@@ -796,7 +796,7 @@ function wireCables(out: { path: string; data: Yaml }[], sendsOf: Map<string, Se
   const after = (a: readonly [string, string], b: readonly [string, string]) => textOrder(a[0], b[0]) || textOrder(a[1], b[1]);
   const off = new Set<SendInsert>();
   for (;;) {
-    const cycle = loopOf(parentsOf, cables.filter((c) => !off.has(c.send)));
+    const cycle = routingLoop(parentsOf, cables.filter((c) => !off.has(c.send)));
     if (cycle === undefined) break;
     const last = cycle.reduce((a, b) => (after(sendKey(b), sendKey(a)) > 0 ? b : a));
     off.add(last.send);
@@ -859,7 +859,7 @@ function laneOf(parent: Yaml, child: string): Yaml | undefined {
 // edges in the order of what they reach, a placement before a cable, and
 // cables by their send. Each edge leads from a child to the track that
 // places it, or from a sending track to the one it feeds.
-function loopOf(parentsOf: Map<string, string[]>, cables: Cable[]): Cable[] | undefined {
+function routingLoop(parentsOf: Map<string, string[]>, cables: Cable[]): Cable[] | undefined {
   type Edge = { to: string; cable?: Cable };
   const edges = new Map<string, Edge[]>();
   const add = (from: string, edge: Edge) => edges.set(from, [...(edges.get(from) ?? []), edge]);
