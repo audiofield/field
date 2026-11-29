@@ -8,7 +8,8 @@ import { createTrack } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { loadProject } from '../model/project.js';
-import { addPackageInsert } from './edit.js';
+import { addInsert } from '../commands/insert.js';
+import { addPackageInsert, packageChain } from './edit.js';
 
 // The edits Field makes to a song package write only the files they
 // change, in the app's own shapes.
@@ -82,5 +83,53 @@ describe('editing a song package', () => {
     expect(read('tracks/bass/inserts/insert-a.yaml')).toBe('effect: limit\nposition: 3\n');
     const chain = loadProject(root).songs[0]!.tracks.find((t) => t.data.name === 'bass')!.data.inserts;
     expect(chain.map((i) => ('plugin' in i ? i.plugin : i.effect))).toEqual(['eq', 'Crush', 'limit']);
+  });
+
+  it('appends after a disabled insert, so the new one plays last', () => {
+    write('tracks/bass/inserts/eq.yaml', 'effect: eq\nposition: 1\npower: false\n');
+    write('tracks/bass/inserts/alpha.yaml', 'plugin: Alpha\nau: aufx/alph/Demo\nversion: "1.0"\nposition: 3\n');
+    const chain = packageChain(pkg, 'bass');
+    expect(chain.map((r) => r.id)).toEqual(['eq', 'alpha']);
+    addPackageInsert(pkg, 'bass', { plugin: 'Beta', au: 'aufx/beta/Demo', version: '1.0' }, chain.length, 'beta');
+    const played = loadProject(root).songs[0]!.tracks.find((t) => t.data.name === 'bass')!.data.inserts;
+    expect(played.map((i) => ('plugin' in i ? i.plugin : i.effect))).toEqual(['Alpha', 'Beta']);
+  });
+
+  it("writes an older package's output in tracks/main/, where its version keeps it", async () => {
+    write('song.yaml', 'name: creek\nversion: 15\nrate: 48000\n');
+    write('app.yaml', 'version: 15\n');
+    rmSync(join(pkg, 'tracks/master'), { recursive: true });
+    write('tracks/main/track.yaml', 'name: main\n');
+    write('tracks/main/inputs/bass.yaml', 'position: 1\n');
+    createTrack(root, 'creek', 'keys');
+    expect(existsSync(join(pkg, 'tracks/main/inputs/keys.yaml'))).toBe(true);
+    addPackageInsert(pkg, 'master', { plugin: 'Alpha', au: 'aufx/alph/Demo', version: '1.0' }, 0, 'alpha');
+    expect(existsSync(join(pkg, 'tracks/main/inserts/alpha.yaml'))).toBe(true);
+    expect(existsSync(join(pkg, 'tracks/master'))).toBe(false);
+    expect((await check(root)).ok).toBe(true);
+  });
+
+  it('refuses a second instance of a plugin without ids, as a chain in Field\'s own layout does', async () => {
+    mkdirSync(join(root, '.field'), { recursive: true });
+    const alpha = { format: 'au', name: 'Alpha', identifier: 'aufx/alph/Demo', version: '1.0', manufacturer: 'Demo', path: 'x', latency: 0, params: [] };
+    writeFileSync(join(root, '.field/plugins.json'), JSON.stringify({ plugins: [alpha], failed: [] }));
+    await addInsert(root, 'creek/bass', { plugin: 'Alpha' });
+    await expect(addInsert(root, 'creek/bass', { plugin: 'Alpha' })).rejects.toThrow('is already in this chain, so every instance needs an id');
+    await expect(addInsert(root, 'creek/bass', { plugin: 'Alpha', id: 'two' })).rejects.toThrow('give each existing one an `id:` in its file');
+    expect(packageChain(pkg, 'bass')).toHaveLength(1);
+  });
+
+  it('retries an import whose copy failed, under the same name', async () => {
+    mkdirSync(join(pkg, 'audio/riff'), { recursive: true }); // a failed attempt's folder, without audio.yaml
+    const source = join(root, '..', `field-edit-retry-${Date.now()}.wav`);
+    writeWavFloat32(source, 48000, [new Float32Array(48).fill(0.25)]);
+    try {
+      expect((await importAsset(root, 'creek', source, 'riff')).file).toBe('audio/riff/riff.wav');
+    } finally {
+      rmSync(source, { force: true });
+    }
+    expect(existsSync(join(pkg, 'audio/riff/audio.yaml'))).toBe(true);
+    await expect(importAsset(root, 'creek', join(root, 'missing.wav'), 'gone')).rejects.toThrow();
+    expect(existsSync(join(pkg, 'audio/gone'))).toBe(false);
   });
 });

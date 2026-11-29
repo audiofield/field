@@ -4,6 +4,7 @@ import { parseDocument } from 'yaml';
 import { SONG_OUTPUT_NAME } from '../labels.js';
 import type { WavHeader } from '../audio/wav.js';
 import type { Insert } from '../schema/index.js';
+import { packageVersion } from './read.js';
 import { importRecordText, insertRecordText } from './write.js';
 
 // The edits Field makes to a song package in place (song-packages.md
@@ -24,12 +25,20 @@ const positions = (dir: string): number[] =>
         .filter((p): p is number => typeof p === 'number' && Number.isFinite(p))
     : [];
 
+// The folder a track's files are in: the output's moved from
+// tracks/main/ to tracks/master/ at version 16, and an older package that
+// held tracks/master/ would hold a track of that name.
+export function trackFolder(songDir: string, track: string): string {
+  if (track !== SONG_OUTPUT_NAME) return join(songDir, 'tracks', track);
+  return join(songDir, 'tracks', (packageVersion(songDir) ?? 0) >= 16 ? 'master' : 'main');
+}
+
 // A new track: its folder, and a lane at the end of the output's, as the
 // app adds a track.
 export function addPackageTrack(songDir: string, name: string): string {
   const folder = join(songDir, 'tracks', name);
   if (existsSync(folder)) throw new Error(`track "${name}" already exists`);
-  const lanes = join(songDir, 'tracks', SONG_OUTPUT_NAME, 'inputs');
+  const lanes = join(trackFolder(songDir, SONG_OUTPUT_NAME), 'inputs');
   const position = Math.max(0, ...positions(lanes)) + 1;
   const count = existsSync(lanes) ? readdirSync(lanes).filter((f) => f.endsWith('.yaml')).length : 0;
   mkdirSync(folder, { recursive: true });
@@ -66,17 +75,37 @@ export function addPackageImport(
   );
 }
 
-// An insert at `index` in a track's chain, in the order the package
-// sorts it: its position goes between its neighbours', so no other file
-// changes. A lane's own fader and pan aren't places in Field's chain.
-export function addPackageInsert(songDir: string, track: string, insert: Insert, index: number, id: string): string {
-  const dir = join(songDir, 'tracks', track, 'inserts');
-  const chain = (existsSync(dir) ? readdirSync(dir) : [])
+// A track's chain as its files hold it, in the order the package sorts
+// it, disabled inserts included: the places a new insert can go. A lane's
+// own fader and pan aren't places in Field's chain.
+export interface ChainRecord {
+  id: string;
+  position: number;
+  record: Record<string, unknown>;
+}
+
+export function packageChain(songDir: string, track: string): ChainRecord[] {
+  const dir = join(trackFolder(songDir, track), 'inserts');
+  return (existsSync(dir) ? readdirSync(dir) : [])
     .filter((f) => f.endsWith('.yaml') && !f.startsWith('.'))
-    .map((f) => readMap(join(dir, f)))
-    .filter((r) => r['control'] !== 'lane' && (typeof r['effect'] === 'string' || typeof r['plugin'] === 'string'))
-    .map((r) => (typeof r['position'] === 'number' ? r['position'] : Infinity))
-    .sort((a, b) => a - b);
+    .map((f) => {
+      const record = readMap(join(dir, f));
+      const position =
+        typeof record['position'] === 'number' && Number.isFinite(record['position']) ? record['position'] : Infinity;
+      return { id: f.slice(0, -'.yaml'.length), position, record };
+    })
+    .filter(
+      ({ record }) =>
+        record['control'] !== 'lane' && (typeof record['effect'] === 'string' || typeof record['plugin'] === 'string'),
+    )
+    .sort((a, b) => a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+// An insert at `index` in packageChain's list: its position goes between
+// its neighbours', so no other file changes.
+export function addPackageInsert(songDir: string, track: string, insert: Insert, index: number, id: string): string {
+  const dir = join(trackFolder(songDir, track), 'inserts');
+  const chain = packageChain(songDir, track).map((r) => r.position);
   const before = index > 0 ? chain[index - 1] : undefined;
   const after = chain[index];
   const position =
