@@ -468,11 +468,11 @@ name and a version rather than a hash.
 
 ```console
 $ field export tall-grass --to /tmp/mixes
-exported //songs/tall-grass/track:master → /tmp/mixes/tall-grass-track-main-v1.wav
+exported //songs/tall-grass/track:master → /tmp/mixes/tall-grass-track-master-v1.wav
 $ field export tall-grass --to /tmp/mixes
-current  //songs/tall-grass/track:master → /tmp/mixes/tall-grass-track-main-v1.wav
+current  //songs/tall-grass/track:master → /tmp/mixes/tall-grass-track-master-v1.wav
 $ field export tall-grass --rate 44100 --bit-depth 16 --to /tmp/mixes
-exported //songs/tall-grass/track:master → /tmp/mixes/tall-grass-track-main.44100-16-v1.wav
+exported //songs/tall-grass/track:master → /tmp/mixes/tall-grass-track-master.44100-16-v1.wav
 ```
 
 The file is named for the label, without the `songs` prefix. A delivery

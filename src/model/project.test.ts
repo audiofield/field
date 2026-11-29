@@ -76,6 +76,12 @@ describe('song and track creation', () => {
     expect(project.songs[0]!.tracks[0]!.data.name).toBe('lead-vocal');
   });
 
+  it("refuses a track named main, which the output's name was, before writing anything", () => {
+    createSong(root, 'opener');
+    expect(() => createTrack(root, 'opener', 'main')).toThrow('"main" is reserved — the song\'s output is "master"');
+    expect(existsSync(join(root, 'songs/opener/tracks/main.yaml'))).toBe(false);
+  });
+
   it('rejects non-slug names', () => {
     expect(() => createSong(root, 'My Song')).toThrow('slug');
     createSong(root, 'opener');

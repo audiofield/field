@@ -88,7 +88,7 @@ label with its punctuation flattened, minus the `songs/` prefix:
 
 ```console
 $ field export creek
-exported //songs/creek/track:master → ~/Desktop/creek-track-main-v1.wav
+exported //songs/creek/track:master → ~/Desktop/creek-track-master-v1.wav
 ```
 
 Shared material keeps its shelf (`shared-asset-water-v1.wav`). Export
@@ -111,7 +111,7 @@ always is: you cannot predict the file you are about to get.
   float source (everything Field renders) has no integer depth of its
   own, so `--rate` alone on a stem refuses and asks for `--bit-depth`.
 - The effective pair joins the name after a dot
-  (`creek-track-main.44100-16-v1.wav`) — a character no label can
+  (`creek-track-master.44100-16-v1.wav`) — a character no label can
   carry — so a converted family never versions an unconverted one, nor a
   label that happens to end in digits. A CD deliverable is an
   invocation, not a node in the song.
