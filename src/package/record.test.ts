@@ -165,4 +165,24 @@ describe('recording into a song package', () => {
     await landTake(root, transaction('take-20260907-100100', 48000));
     expect(existsSync(join(pkg, 'tracks/bass/parts/take-20260907-100100.yaml'))).toBe(true);
   });
+
+  it("refuses a take id an erased take's retained audio still holds, and lands again only the same capture", async () => {
+    await landTake(root, transaction('take-20260907-100000', 48000));
+    const audioFile = join(pkg, 'audio/take-20260907-100000/take-20260907-100000.wav');
+    const before = readFileSync(audioFile);
+    // The take's only part is erased; its audio, record, and comp stay.
+    rmSync(join(pkg, 'tracks/bass/parts/take-20260907-100000.yaml'));
+    write('part-deletions/20260907-110000-test.yaml', 'type: deletion\npart: take-20260907-100000\nrelocated: { generation: 1, device: test }\n');
+    const other = { ...transaction('take-20260907-100000', 0, 2400), started_wall: '2026-09-07T10:00:00.500-04:00' };
+    writeFileSync(join(root, '.field/recording/take-20260907-100000/manifest.json'), JSON.stringify(other));
+    await expect(landTake(root, other)).rejects.toThrow('is already a name in creek');
+    expect(readFileSync(audioFile)).toEqual(before);
+
+    // The same capture, landing again after it stopped before its part,
+    // lands.
+    rmSync(join(pkg, 'part-deletions'), { recursive: true });
+    const same = transaction('take-20260907-100000', 48000);
+    await landTake(root, same);
+    expect(existsSync(join(pkg, 'tracks/bass/parts/take-20260907-100000.yaml'))).toBe(true);
+  });
 });

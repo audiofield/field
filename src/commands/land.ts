@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Document, isSeq, parseDocument } from 'yaml';
@@ -231,7 +232,7 @@ function beginLanding(root: string, take: AnyTake): Landing {
   if (
     assets.some((a) => a.name === take.id) ||
     takenSongNames(songDir).has(take.id) ||
-    (song.package !== undefined && packageTakeTaken(songDir, trackName, take.id))
+    (song.package !== undefined && packageTakeTaken(songDir, trackName, take.id, captureOf(root, take)))
   ) {
     throw new Error(`"${take.id}" is already a name in ${song.name} — was this take landed already?`);
   }
@@ -382,16 +383,33 @@ export async function landTake(root: string, take: Take, options: LandOptions = 
   return landed(landing, file, row, header.frames, header.sampleRate);
 }
 
+// What makes a capture this one: its bytes, as its record would pin them,
+// and when it started.
+function captureOf(root: string, take: AnyTake): { sha256: string; recordedAt: string } {
+  return {
+    sha256: createHash('sha256').update(readFileSync(join(root, take.file))).digest('hex'),
+    recordedAt: take.started_wall,
+  };
+}
+
 // Whether a take's id is already used in a package, so landing it would
 // overwrite audio. A landing writes the take's file, its record, its comp,
-// then its part, so one that stopped partway left at most those, recorded
-// on this track, and nothing names them. Anything that names the take or
-// its comp means it landed, and the app may since have moved or reused it:
-// a part of that name or placing that comp on any track, a comp other than
-// its own placing its audio or nesting its comp, or its record naming
-// another track. Files are read as the app reads them, leniently, so one it
-// would skip can't stop a landing.
-function packageTakeTaken(songDir: string, trackName: string, id: string): boolean {
+// then its part. Anything that names the take or its comp means it landed,
+// and the app may since have moved or reused it: a part of that name or
+// placing that comp on any track, or a comp other than its own placing its
+// audio or nesting its comp. With nothing naming it, a take whose record
+// exists may still be a completed capture whose part was erased, so the
+// record must be this capture's own, on this track, with this file's pin
+// and this start, for the landing to be done again. A take with no record
+// pins nothing, so its file is only a landing that stopped partway. Files
+// are read as the app reads them, leniently, so one it would skip can't
+// stop a landing.
+function packageTakeTaken(
+  songDir: string,
+  trackName: string,
+  id: string,
+  capture: { sha256: string; recordedAt: string },
+): boolean {
   const read = (path: string): Record<string, unknown> => {
     try {
       const value: unknown = parseDocument(readFileSync(path, 'utf8')).toJS();
@@ -418,7 +436,9 @@ function packageTakeTaken(songDir: string, trackName: string, id: string): boole
     if (entries(comp['parts']).some((part) => part['comp'] === id)) return true;
   }
   const record = join(songDir, 'audio', id, 'audio.yaml');
-  return existsSync(record) && read(record)['track'] !== trackName;
+  if (!existsSync(record)) return false;
+  const own = read(record);
+  return own['track'] !== trackName || own['sha256'] !== capture.sha256 || own['recorded_at'] !== capture.recordedAt;
 }
 
 // A take into a song package, as the app lands one an outside tool
