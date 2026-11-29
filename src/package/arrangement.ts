@@ -261,14 +261,16 @@ interface Run {
   piece?: PieceNode | undefined;
 }
 
+// Whether one file plays on across a seam at one alignment and level, which
+// the app plays as one take, with no fade.
+const playsOn = (a: PieceNode | undefined, b: PieceNode | undefined): boolean =>
+  a !== undefined && b !== undefined && a.audio === b.audio && a.shift === b.shift && a.gainDb === b.gainDb && a.muted === b.muted;
+
+// Whether two runs are one window: one take playing on under one part. A
+// run that plays on into another part's stays a window of its own, so each
+// part's own fades reach only the audio it plays.
 const sameTake = (a: PieceNode | undefined, b: PieceNode | undefined): boolean =>
-  a === b ||
-  (a !== undefined &&
-    b !== undefined &&
-    a.audio === b.audio &&
-    a.shift === b.shift &&
-    a.gainDb === b.gainDb &&
-    a.muted === b.muted);
+  a === b || (playsOn(a, b) && a!.part === b!.part);
 
 // A window of one file that a track places: song frames [at, at +
 // duration), reading the file from `fileOffset`, with linear fades.
@@ -357,6 +359,8 @@ export function playedWindows(
       if (wb !== undefined && b!.lo > 0) wb.fadeIn = fadeOf(b!);
       continue;
     }
+    // One file playing on into another part's run: no seam to fade.
+    if (playsOn(a.piece, b.piece)) continue;
     if (wa !== undefined && wb !== undefined) {
       // The crossfade lies inside B's run where A has audio past the seam,
       // else inside A's where B has audio before it, each side reading on
