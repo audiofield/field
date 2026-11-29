@@ -1,0 +1,125 @@
+{
+ "version": 1,
+ "name": "Song package recording",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 258,
+  "title": "Record into a song package: any track arms, and each take lands as its own audio, comp, and part on top",
+  "head": "03e2a28c1210fb2700a0327d81efc7ff2cbb6e88",
+  "headRef": "package-record",
+  "base": "8a8304696f901245d541cb0afb00492f313e513d",
+  "baseRef": "package-edits",
+  "basePr": 257
+ },
+ "overview": {
+  "summary": [
+   "Recording produces a temporary transaction until its audio and placement become part of the song. This change lets a song package accept those takes without an authored <code>record:</code> entry.",
+   "Each take becomes a pinned audio file, a comp that selects the file, and a part that places the comp on its track. A raised timestamp makes the newest overlapping part play on top. Positions use flicks, the package's unit of time.",
+   "The MIDI storage format remains deferred, and choose, generate, and UI edits still refuse packages. The review spans the original head and a rebase whose recording changes are identical."
+  ],
+  "cards": [
+   {
+    "id": "verification",
+    "title": "Validation and review result",
+    "html": "<ul class=\"tight\"><li>CLI build, typecheck, and project-plan validation passed.</li><li>105 focused package, landing, arming, native recording, and monitoring tests passed using a daemon with identical native and build inputs. The no-MIDI-source test skipped because this machine has a MIDI service.</li><li>Temporary transactions and a killed-process retry reproduced the four flagged defects.</li><li>Physical recording hardware, the full suite, Linux, and Windows were not exercised.</li></ul>"
+   },
+   {
+    "id": "record-files",
+    "title": "What each file does",
+    "html": "<ul class=\"tight\"><li><b>Audio record:</b> the file hash, WAV facts, device, input, and start position beside the WAV.</li><li><b>Comp:</b> the recording window and any file offset needed to skip audio before the song begins.</li><li><b>Part:</b> the source and position on the track, with the timestamp that decides which overlapping take plays.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "files",
+   "title": "Write the take before its references",
+   "kicker": "Audio record, comp, then part",
+   "intro": [
+    "A package keeps each take's metadata beside its audio. The writer adds a comp, which selects that audio, before adding the part that places the comp. Existing parts stay on disk; the new part receives the highest raised timestamp."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "note": "Exports the existing YAML serializer so recording files use the package's flow-map formatting."
+    },
+    {
+     "path": "src/package/edit.ts",
+     "note": "Writes the audio metadata, comp, and topmost part without rewriting surrounding package files.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 111,
+       "text": "Recording the output track master creates a part the package reader never plays. A version-15 package also gains the forbidden tracks/master folder. The transaction is removed despite the missing playback."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "landing",
+   "title": "Arm a package track and place its audio",
+   "kicker": "The existing capture flow gains package landing",
+   "intro": [
+    "The arming lookup supplies a synthetic record entry for a package track. Once capture completes, the package path converts latency and duration to the track's rate, pins the WAV, and writes the comp and part. A take heard before the song begins skips its early file samples."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/land.ts",
+     "note": "Selects the package recording path and converts a finalized audio transaction into package files.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 213,
+       "text": "An instrument track is accepted for MIDI capture by planArm, but the package refusal runs only when its finished performance reaches landing. Refuse unsupported MIDI targets before opening the daemon."
+      },
+      {
+       "kind": "flag",
+       "line": 223,
+       "text": "A killed landing leaves audio/<take>/ behind. The complete transaction is retained, but retry treats that partial directory as an already-landed take and refuses recovery."
+      },
+      {
+       "kind": "flag",
+       "line": 424,
+       "text": "The writer fixes every take to source s1 and treats song position as source position. A package on s2 loses playback entirely, and a nonzero source-range start shifts the take."
+      },
+      {
+       "kind": "verify",
+       "line": 390,
+       "text": "The existing package tests verify a 48000-sample start with 120 samples of round-trip latency lands at sample 47880, and pre-song audio is skipped."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "coverage",
+   "title": "Describe and test package recording",
+   "kicker": "Happy paths and the remaining limits",
+   "intro": [
+    "The new tests exercise arming without a record entry, the files written for one take, overlap priority, and a take that begins before the song. The living model document adds recording to the commands that edit a package; the project remains in progress."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/record.test.ts",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All four added package-recording tests pass with real temporary directories and WAV transactions."
+      }
+     ]
+    },
+    {
+     "path": "docs/project-model.md"
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md"
+    }
+   ]
+  }
+ ]
+}
