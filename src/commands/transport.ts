@@ -2,7 +2,7 @@ import { relative, resolve, sep } from 'node:path';
 import { readWavHeader } from '../audio/wav.js';
 import { AudiodClient } from '../audiod/client.js';
 import { DEFAULT_SAMPLE_RATE } from '../constants.js';
-import type { LoadedProject } from '../model/project.js';
+import type { LoadedProject, LoadedSong } from '../model/project.js';
 import { MeterMap, TempoMap } from '../time/tempo.js';
 
 // Musical time stays CLI-side (playback.md §3.6): the daemon only ever
@@ -26,9 +26,7 @@ export function musicalContext(
   // response or the artifact's own header (playedRate).
   sampleRate: number,
 ): MusicalContext | undefined {
-  // A label's package or a path's directory: they differ for a session
-  // package, whose directory carries `.field`.
-  const song = project.songs.find((s) => s.pkg === songDir || s.dir === songDir);
+  const song = songAtDir(project, songDir);
   if (!song?.time) return undefined;
   return {
     tempo: new TempoMap(song.time.tempo, sampleRate),
@@ -43,9 +41,18 @@ export function playedRate(project: LoadedProject, path: string): number {
   try {
     return readWavHeader(path).sampleRate;
   } catch {
-    const song = project.songs.find((s) => s.dir === songDirOfPath(project.root, path));
+    const song = songAtDir(project, songDirOfPath(project.root, path));
     return song?.song?.data.rate ?? project.manifest?.data.sample_rate ?? DEFAULT_SAMPLE_RATE;
   }
+}
+
+// The song a songs/<segment> names, whether the segment came from a
+// label's package or a path's directory. They differ for a session
+// package: its files sit under songs/<song>.field/, and its build
+// outputs under .field/out/songs/<song>/, where the label package puts
+// them.
+export function songAtDir(project: LoadedProject, songDir: string | undefined): LoadedSong | undefined {
+  return project.songs.find((s) => s.pkg === songDir || s.dir === songDir);
 }
 
 // songs/<song>/... → songs/<song> (the label package or a package prefix).

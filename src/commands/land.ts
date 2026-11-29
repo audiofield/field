@@ -16,7 +16,7 @@ import { entryTick } from '../time/notes.js';
 import { MeterMap, TempoMap } from '../time/tempo.js';
 import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
 import { appendLedgerRow, openLedger } from './import.js';
-import { songDirOfPath } from './transport.js';
+import { songAtDir, songDirOfPath } from './transport.js';
 
 // Landing a take (recording.md §3, chunk 2): the daemon finalized a
 // transaction under .field/recording/<id>/ — bytes, manifest, journal —
@@ -236,7 +236,7 @@ function beginLanding(root: string, take: AnyTake): Landing {
   // when it was some other file.
   const bedIsSong =
     take.song === song.name ||
-    (take.source !== undefined && songDirOfPath(root, take.source) === song.dir);
+    (take.source !== undefined && songAtDir(project, songDirOfPath(root, take.source)) === song);
   const position =
     bedIsSong && song.time !== undefined
       ? musicalPosition(
