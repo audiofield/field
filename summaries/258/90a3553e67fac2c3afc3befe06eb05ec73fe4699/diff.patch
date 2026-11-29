@@ -1,0 +1,505 @@
+diff --git a/docs/project-model.md b/docs/project-model.md
+index e81db6ee..1c2ce168 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -241,8 +241,20 @@ stays as it was:
+ - **`field insert`** writes the insert's own file, with a `position`
+   between its neighbours'.
+ 
+-`field record`, `field choose`, `field generate`, and edits in
+-`field ui` don't write a package yet. They refuse one and name it, and
++- **`field record`** arms a track of a package with no `record:`
++  entry, as the app records on any track, but not the output, whose
++  parts the app doesn't play, and not a track with an `instrument`,
++  since a package can't hold a MIDI take yet. Both refuse before
++  anything is captured. It lands each audio take as the app does: its file
++  and its record, with its pin and where it started, in
++  `audio/<take>/`, then a comp that places the whole file, then a part
++  raised above every other part on the track, so the newest take plays
++  on top where it sounds. Audio heard before the song's start doesn't
++  play, so its part begins at the song's start. A MIDI take is refused
++  until a package can hold one.
++
++`field choose`, `field generate`, and edits in `field ui` don't write a
++package yet. They refuse one and name it, and
+ `field fmt` leaves its files alone.
+ 
+ ## Tracks
+diff --git a/docs/projects/song-packages/readme.md b/docs/projects/song-packages/readme.md
+index a3181e42..323bd376 100644
+--- a/docs/projects/song-packages/readme.md
++++ b/docs/projects/song-packages/readme.md
+@@ -8,8 +8,8 @@ priority: now
+ **Status:** Layer 1 of §6, the reader for songs of one segment and the
+ refusal to write, is built. Every song now moves to the package layout
+ (§9): the writer and `field song convert` are built (§9.4 step 1), and
+-`field track create`, `field import`, and `field insert` write a package
+-in place (step 3). `field record`, `field choose`, `field generate`, and
++`field track create`, `field import`, `field insert`, and `field record`
++write a package in place (step 3). `field choose`, `field generate`, and
+ `field ui` are next. Every session on the author's devices, ten
+ at versions 16 and 17, passes `field check` and builds, and three tracks
+ match the app's frame counts exactly (§8).
+diff --git a/src/commands/land.ts b/src/commands/land.ts
+index cff2a34b..80c052dc 100644
+--- a/src/commands/land.ts
++++ b/src/commands/land.ts
+@@ -1,4 +1,4 @@
+-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
++import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+ import { dirname, join } from 'node:path';
+ import { Document, isSeq, parseDocument } from 'yaml';
+ import { readWavHeader } from '../audio/wav.js';
+@@ -10,14 +10,16 @@ import { parseLabel, SONG_OUTPUT_NAME } from '../labels.js';
+ import { takenSongNames } from '../model/namespace.js';
+ import type { TrackTime } from '../graph/graph.js';
+ import { loadProject, recordTakesPath, songNamed, songOfPkg, type LoadedProject, type LoadedSong } from '../model/project.js';
+-import { recordTakesOrder, recordTakesSchema, type InputEntry, type RecordedTake } from '../schema/index.js';
++import { inputEntrySchema, recordTakesOrder, recordTakesSchema, type InputEntry, type RecordedTake } from '../schema/index.js';
+ import { formatNotesFile, notesFromMessages, type CapturedMessage, type TimedNotes } from '../schema/notes.js';
+ import { entryTick } from '../time/notes.js';
+ import { MeterMap, TempoMap } from '../time/tempo.js';
+ import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
+ import { appendLedgerRow, openLedger } from './import.js';
+ import { songAtDir, songDirOfPath } from './transport.js';
+-import { refusePackageWrite } from '../package/read.js';
++import { refusePackageWrite, songOrigin } from '../package/read.js';
++import { writePackageTake } from '../package/edit.js';
++import { flicksOf } from '../package/flicks.js';
+ 
+ // Landing a take (recording.md §3, chunk 2): the daemon finalized a
+ // transaction under .field/recording/<id>/ — bytes, manifest, journal —
+@@ -49,6 +51,24 @@ export function recordNodeFor(project: LoadedProject, trackLabel: string): Recor
+   if (song === undefined || track === undefined) {
+     throw new Error(`no such track ${trackLabel}`);
+   }
++  // A song package's tracks all record, as the app's do, with no entry
++  // to say so: a take lands as audio of its own on the track, counted
++  // from the song's start.
++  if (song.package !== undefined) {
++    // The app plays no parts on the output, and a package can't hold a
++    // MIDI take yet, so neither arms: a performance must never be
++    // captured where it can't land.
++    if (track.data.name === SONG_OUTPUT_NAME) {
++      throw new Error(`the output, ${SONG_OUTPUT_NAME}, doesn't record in a song package — record onto a track and place it`);
++    }
++    if (track.data.instrument !== undefined) {
++      throw new Error(
++        `${track.data.name} records MIDI for ${track.data.instrument}, which a song package can't hold yet (song-packages.md §9.3)`,
++      );
++    }
++    const entry = inputEntrySchema.parse({ record: {} }) as InputEntry;
++    return { song, trackName: track.data.name, node: track.data.name, entry, instrument: track.data.instrument };
++  }
+   const entries = track.data.inputs.filter((e) => e.record !== undefined);
+   if (entries.length === 0) {
+     throw new Error(
+@@ -201,11 +221,18 @@ function beginLanding(root: string, take: AnyTake): Landing {
+     throw new Error(`${take.id} is an audio take, and ${trackName} records MIDI for ${instrument}`);
+   }
+   const songDir = join(root, song.dir);
+-  refusePackageWrite(songDir, 'field record');
++  if (song.package !== undefined && midi) {
++    throw new Error(`${take.id} is a MIDI take, which a song package can't hold yet (song-packages.md §9.3)`);
++  }
+   const track = song.tracks.find((t) => t.data.name === trackName)!.data;
+   if (!existsSync(join(root, take.file))) throw new Error(`${take.file} is missing — nothing to land`);
+-  const { doc: ledger, assets } = openLedger(songDir);
+-  if (assets.some((a) => a.name === take.id) || takenSongNames(songDir).has(take.id)) {
++  const { doc: ledger, assets } =
++    song.package !== undefined ? { doc: new Document({ assets: [] }), assets: [] } : openLedger(songDir);
++  if (
++    assets.some((a) => a.name === take.id) ||
++    takenSongNames(songDir).has(take.id) ||
++    (song.package !== undefined && packageTakeTaken(songDir, trackName, take.id))
++  ) {
+     throw new Error(`"${take.id}" is already a name in ${song.name} — was this take landed already?`);
+   }
+ 
+@@ -334,6 +361,7 @@ function sharedRow(landing: Landing, latency: number) {
+ 
+ export async function landTake(root: string, take: Take, options: LandOptions = {}): Promise<LandedTake> {
+   const landing = beginLanding(root, take);
++  if (landing.node.song.package !== undefined) return landPackageTake(landing, take);
+   // The bytes, into the song's ledger under the record node's directory.
+   const { file, dest, sha256, bytes } = await placeFile(landing, '.wav', (to) => copyFileSync(join(root, take.file), to));
+   const header = readWavHeader(dest);
+@@ -354,6 +382,109 @@ export async function landTake(root: string, take: Take, options: LandOptions =
+   return landed(landing, file, row, header.frames, header.sampleRate);
+ }
+ 
++// Whether a take's id is already used in a package, so landing it would
++// overwrite audio. A landing writes the take's file, its record, its comp,
++// then its part, so one that stopped partway left at most those, recorded
++// on this track, and nothing names them. Anything that names the take or
++// its comp means it landed, and the app may since have moved or reused it:
++// a part of that name or placing that comp on any track, a comp other than
++// its own placing its audio or nesting its comp, or its record naming
++// another track. Files are read as the app reads them, leniently, so one it
++// would skip can't stop a landing.
++function packageTakeTaken(songDir: string, trackName: string, id: string): boolean {
++  const read = (path: string): Record<string, unknown> => {
++    try {
++      const value: unknown = parseDocument(readFileSync(path, 'utf8')).toJS();
++      return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
++    } catch {
++      return {};
++    }
++  };
++  const yamls = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.yaml') && !f.startsWith('.')) : []);
++  const entries = (v: unknown): Record<string, unknown>[] =>
++    Array.isArray(v) ? v.filter((e): e is Record<string, unknown> => e !== null && typeof e === 'object') : [];
++  const tracks = join(songDir, 'tracks');
++  for (const track of existsSync(tracks) ? readdirSync(tracks) : []) {
++    const parts = join(tracks, track, 'parts');
++    for (const file of yamls(parts)) {
++      if (file === `${id}.yaml` || read(join(parts, file))['comp'] === id) return true;
++    }
++  }
++  const comps = join(songDir, 'comps');
++  for (const file of yamls(comps)) {
++    if (file === `${id}.yaml`) continue;
++    const comp = read(join(comps, file));
++    if (entries(comp['inputs']).some((input) => input['audio'] === id)) return true;
++    if (entries(comp['parts']).some((part) => part['comp'] === id)) return true;
++  }
++  const record = join(songDir, 'audio', id, 'audio.yaml');
++  return existsSync(record) && read(record)['track'] !== trackName;
++}
++
++// A take into a song package, as the app lands one an outside tool
++// recorded: the take's audio and its record in audio/<take>/, a comp
++// that places the whole file, and a part raised above every other part
++// on the track, so it plays on top where it sounds. Audio before the
++// song's start never plays, so the part begins at the song's start and
++// the comp reads on from there.
++async function landPackageTake(landing: Landing, take: Take): Promise<LandedTake> {
++  const { root, songDir, trackRate } = landing;
++  const trackName = landing.node.trackName;
++  const file = `audio/${take.id}/${take.id}.wav`;
++  const dest = join(songDir, file);
++  mkdirSync(dirname(dest), { recursive: true });
++  copyFileSync(join(root, take.file), dest);
++  const header = readWavHeader(dest);
++  const sha256 = await sha256File(dest);
++  const bytes = statSync(dest).size;
++  const latency = Math.round(((take.input_latency + take.output_latency) * trackRate) / take.sample_rate);
++  const placedAt = landing.windowStart + landing.startedAt - latency;
++  const frames = Math.round((header.frames * trackRate) / header.sampleRate);
++  const skipped = Math.max(0, -placedAt);
++  const flicks = (samples: number) => flicksOf(samples, trackRate);
++  // Song time 0 is where the song's addition starts on its source, so a
++  // take's source position counts from there.
++  const { source, start: sourceStart } = songOrigin(songDir);
++  writePackageTake(songDir, trackName, {
++    id: take.id,
++    record: {
++      type: 'take',
++      recording: 'punch',
++      file: `${take.id}.wav`,
++      track: trackName,
++      started: { source, at: sourceStart + flicks(placedAt) },
++      latency,
++      device: take.device,
++      input: take.input,
++      recorded_at: take.started_wall,
++      sha256,
++      bytes,
++      sample_rate: header.sampleRate,
++      bit_depth: header.bitsPerSample,
++      channels: header.channels,
++      frames: header.frames,
++    },
++    comp: {
++      inputs: [
++        {
++          audio: take.id,
++          ...(skipped > 0 ? { source_offset: Math.round((skipped * header.sampleRate) / trackRate) } : {}),
++          duration: flicks(frames - skipped),
++        },
++      ],
++    },
++    part: {
++      source,
++      comp: take.id,
++      ...(sourceStart + flicks(Math.max(0, placedAt)) !== 0 ? { at: sourceStart + flicks(Math.max(0, placedAt)) } : {}),
++      duration: flicks(frames - skipped),
++    },
++  });
++  rmSync(join(root, '.field', 'recording', take.id), { recursive: true, force: true });
++  const row: RecordedTake = { ...sharedRow(landing, latency), device: take.device, input: take.input };
++  return { ...landed(landing, file, row, header.frames, header.sampleRate), placedAt };
++}
++
+ // A MIDI take (keyboard-instrument.md §12.1, sequencer.md §2.4): the
+ // captured messages pair into notes, and every time becomes ticks from
+ // the take's start through the track's tempo map, after the output
+diff --git a/src/package/edit.ts b/src/package/edit.ts
+index c7d13b66..8aa40d40 100644
+--- a/src/package/edit.ts
++++ b/src/package/edit.ts
+@@ -5,7 +5,7 @@ import { SONG_OUTPUT_NAME } from '../labels.js';
+ import type { WavHeader } from '../audio/wav.js';
+ import type { Insert } from '../schema/index.js';
+ import { packageVersion } from './read.js';
+-import { importRecordText, insertRecordText } from './write.js';
++import { importRecordText, insertRecordText, yamlText } from './write.js';
+ 
+ // The edits Field makes to a song package in place (song-packages.md
+ // §9.4 step 3), each writing the few files it changes and nothing else,
+@@ -136,3 +136,30 @@ export function addPackageInsert(songDir: string, track: string, insert: Insert,
+   writeFileSync(path, insertRecordText(insert, position));
+   return path;
+ }
++
++// A recorded take: its record in audio/<take>/audio.yaml, beside the file
++// the caller put there, then its comp, then its part, each before the
++// file that names it, as the app writes them. The part is raised above
++// every part on the track, a millisecond past the highest if the clock
++// trails it, so it plays on top where it sounds.
++export function writePackageTake(
++  songDir: string,
++  track: string,
++  take: { id: string; record: Record<string, unknown>; comp: Record<string, unknown>; part: Record<string, unknown> },
++  now: Date = new Date(),
++): void {
++  writeFileSync(join(songDir, 'audio', take.id, 'audio.yaml'), yamlText(take.record));
++  mkdirSync(join(songDir, 'comps'), { recursive: true });
++  writeFileSync(join(songDir, 'comps', `${take.id}.yaml`), yamlText(take.comp));
++  const parts = join(songDir, 'tracks', track, 'parts');
++  const highest = Math.max(
++    -Infinity,
++    ...(existsSync(parts) ? readdirSync(parts) : [])
++      .filter((f) => f.endsWith('.yaml') && !f.startsWith('.'))
++      .map((f) => Date.parse(String((readMap(join(parts, f))['raised'] as Record<string, unknown> | undefined)?.['at'])))
++      .filter((ms) => Number.isFinite(ms)),
++  );
++  const raised = new Date(Math.max(now.getTime(), highest + 1)).toISOString();
++  mkdirSync(parts, { recursive: true });
++  writeFileSync(join(parts, `${take.id}.yaml`), yamlText({ ...take.part, raised: { at: raised, device: 'field' } }));
++}
+diff --git a/src/package/read.ts b/src/package/read.ts
+index 7ebebc35..bf8157a9 100644
+--- a/src/package/read.ts
++++ b/src/package/read.ts
+@@ -111,6 +111,22 @@ function idOrder(a: string, b: string): number {
+   return a < b ? -1 : a > b ? 1 : 0;
+ }
+ 
++// Where a plain addition starts on its source: song time 0 is that
++// source position.
++function origin(addition: Yaml): { source: string; start: number } {
++  return { source: str(addition['source']) ?? 's1', start: int(list(addition['range'])[0]) ?? 0 };
++}
++
++// The source a song's one addition plays and where it starts on it, as
++// the reader places parts: what a new part's source position counts from.
++export function songOrigin(songDirAbs: string): { source: string; start: number } {
++  const plays = yamlNames(join(songDirAbs, 'time'))
++    .map((id) => ({ id, data: readYaml(join(songDirAbs, 'time', `${id}.yaml`)) ?? {} }))
++    .filter((a) => a.data['type'] === undefined || a.data['type'] === 'addition')
++    .sort((a, b) => idOrder(a.id, b.id));
++  return plays[0] !== undefined ? origin(plays[0].data) : { source: 's1', start: 0 };
++}
++
+ export function readPackage(songDirAbs: string, songDir: string, version: number): PackageSong {
+   const diagnostics: PackageDiagnostic[] = [];
+   const warn = (file: string, message: string) => diagnostics.push({ file: `${songDir}/${file}`, message, severity: 'warning' });
+@@ -151,9 +167,8 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+       const n = int(m['numerator']);
+       const d = int(m['denominator']);
+       if (n !== undefined && n > 0 && d !== undefined && [1, 2, 4, 8, 16, 32].includes(d)) meter = { numerator: n, denominator: d };
+-      source = str(data['source']) ?? 's1';
++      ({ source, start: sourceStart } = origin(data));
+       const range = list(data['range']);
+-      sourceStart = int(range[0]) ?? 0;
+       sourceEnd = int(range[1]) ?? Infinity;
+       if ((fraction(data['speed']) ?? 1) !== 1) warn(`time/${first.id}.yaml`, 'plays at another speed, which this Field does not play yet');
+       if (int(data['downbeat']) !== undefined && int(data['downbeat']) !== sourceStart) {
+diff --git a/src/package/record.test.ts b/src/package/record.test.ts
+new file mode 100644
+index 00000000..54001c8e
+--- /dev/null
++++ b/src/package/record.test.ts
+@@ -0,0 +1,168 @@
++import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { dirname, join } from 'node:path';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { writeWavFloat32 } from '../audio/wav.js';
++import type { Take } from '../audiod/protocol.js';
++import { check } from '../commands/check.js';
++import { landTake, recordNodeFor } from '../commands/land.js';
++import { init } from '../commands/init.js';
++import { loadProject } from '../model/project.js';
++
++// A take recorded into a song package lands as the app lands one: its
++// audio and record in audio/<take>/, a comp, and a part on top.
++
++let root: string;
++let pkg: string;
++
++beforeEach(() => {
++  root = mkdtempSync(join(tmpdir(), 'field-package-record-'));
++  init({ dir: root, name: 'album' });
++  pkg = join(root, 'songs', 'creek.field');
++  write('song.yaml', 'name: creek\nversion: 16\nrate: 48000\n');
++  write('app.yaml', 'version: 16\n');
++  write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 120\n');
++  write('tracks/master/track.yaml', 'name: master\n');
++  write('tracks/bass/track.yaml', 'name: bass\n');
++  write('tracks/master/inputs/bass.yaml', 'position: 1\nnumber: 1\n');
++});
++
++afterEach(() => {
++  rmSync(root, { recursive: true, force: true });
++});
++
++function write(rel: string, text: string): void {
++  mkdirSync(dirname(join(pkg, rel)), { recursive: true });
++  writeFileSync(join(pkg, rel), text);
++}
++
++// The transaction the daemon leaves: a mono take whose samples count up.
++function transaction(id: string, startedAt: number, frames = 4800): Take {
++  const dir = join(root, '.field', 'recording', id);
++  mkdirSync(dir, { recursive: true });
++  writeWavFloat32(join(dir, 'take.wav'), 48000, [Float32Array.from({ length: frames }, (_, i) => (i + 1) / 100000)]);
++  const take: Take = {
++    id,
++    file: `.field/recording/${id}/take.wav`,
++    track: '//songs/creek/track:bass',
++    device: 'Apollo Twin X',
++    input: 1,
++    sample_rate: 48000,
++    timeline_rate: 48000,
++    channels: 1,
++    bit_depth: 32,
++    format: 'float',
++    input_latency: 100,
++    output_latency: 20,
++    started_wall: '2026-09-07T10:00:00.000-04:00',
++    started_at_samples: startedAt,
++    daemon: '0.12.0',
++    complete: true,
++    frames,
++    dropped: 0,
++    song: 'creek',
++  };
++  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(take));
++  writeFileSync(join(dir, 'journal.json'), JSON.stringify({ frames, dropped: 0 }));
++  return take;
++}
++
++const bass = () =>
++  loadProject(root).songs[0]!.tracks.find((t) => t.data.name === 'bass')!.data.inputs.filter((e) => e.audio !== undefined);
++
++describe('recording into a song package', () => {
++  it('arms any track, with no record entry to name', () => {
++    expect(recordNodeFor(loadProject(root), '//songs/creek/track:bass')).toMatchObject({ trackName: 'bass', node: 'bass' });
++  });
++
++  it('lands a take as audio of its own, placed where it was heard, on top of the track', async () => {
++    const landed = await landTake(root, transaction('take-20260907-100000', 48000));
++    // 48000 less the 120 samples of round-trip latency
++    expect(landed.placedAt).toBe(47880);
++    const record = readFileSync(join(pkg, 'audio/take-20260907-100000/audio.yaml'), 'utf8');
++    expect(record).toMatch(/^type: take\nrecording: punch\nfile: take-20260907-100000\.wav\ntrack: bass\nstarted: \{ source: s1, at: 703836000 \}\nlatency: 120\n/);
++    expect(existsSync(join(pkg, 'comps/take-20260907-100000.yaml'))).toBe(true);
++    expect(readFileSync(join(pkg, 'tracks/bass/parts/take-20260907-100000.yaml'), 'utf8')).toMatch(
++      /^source: s1\ncomp: take-20260907-100000\nat: 703836000\nduration: 70560000\nraised: \{ at: .*Z, device: field \}\n$/,
++    );
++    expect(existsSync(join(root, '.field/recording/take-20260907-100000'))).toBe(false);
++    expect(bass()).toEqual([expect.objectContaining({ audio: 'take-20260907-100000', at: 47880, duration: 4800 })]);
++    expect((await check(root)).ok).toBe(true);
++  });
++
++  it('plays the newer of two overlapping takes where they meet', async () => {
++    await landTake(root, transaction('take-20260907-100000', 1120));
++    await landTake(root, transaction('take-20260907-100100', 2120, 1000));
++    expect(bass().map((e) => [e.audio, e.at ?? 0])).toEqual([
++      ['take-20260907-100000', 1000],
++      ['take-20260907-100100', 2000],
++      ['take-20260907-100000', 2760],
++    ]);
++  });
++
++  it('starts a take heard before the song began at the song, reading on into its file', async () => {
++    await landTake(root, transaction('take-20260907-100000', 0));
++    expect(bass()).toEqual([expect.objectContaining({ at: 0, duration: 4680, source_offset: 120 })]);
++  });
++
++  it("places a take on the source the song's addition plays, counted from where it starts", () => {
++    write('time/a.yaml', 'source: s7\nrange: [14700000]\nat: start\ntempo: 120\n'); // source frame 1000
++    return landTake(root, transaction('take-20260907-100000', 48000)).then(() => {
++      const part = readFileSync(join(pkg, 'tracks/bass/parts/take-20260907-100000.yaml'), 'utf8');
++      // source frame 1000 plus the 47880 the take was heard at
++      expect(part).toMatch(/^source: s7\ncomp: take-20260907-100000\nat: 718536000\n/);
++      expect(bass()).toEqual([expect.objectContaining({ at: 47880, duration: 4800 })]);
++    });
++  });
++
++  it("refuses to arm the output, whose parts the app doesn't play, and a MIDI track, before capturing anything", () => {
++    expect(() => recordNodeFor(loadProject(root), '//songs/creek/track:master')).toThrow("the output, master, doesn't record in a song package");
++    write('tracks/bass/track.yaml', 'name: bass\ninstrument: pad\n');
++    expect(() => recordNodeFor(loadProject(root), '//songs/creek/track:bass')).toThrow('bass records MIDI for pad, which a song package can');
++  });
++
++  it('lands a take again where an earlier landing stopped before writing its part', async () => {
++    const take = transaction('take-20260907-100000', 48000);
++    mkdirSync(join(pkg, 'audio/take-20260907-100000'), { recursive: true });
++    writeFileSync(join(pkg, 'audio/take-20260907-100000/take-20260907-100000.wav'), 'half a file');
++    await landTake(root, take);
++    expect(bass().map((e) => e.audio)).toEqual(['take-20260907-100000']);
++    expect((await check(root)).ok).toBe(true);
++  });
++
++  it("refuses a take id that another track's take already holds, leaving that audio as it was", async () => {
++    write('tracks/keys/track.yaml', 'name: keys\n');
++    write('tracks/master/inputs/keys.yaml', 'position: 2\nnumber: 2\n');
++    await landTake(root, transaction('take-20260907-100000', 48000));
++    const before = readFileSync(join(pkg, 'audio/take-20260907-100000/take-20260907-100000.wav'));
++    const again = { ...transaction('take-20260907-100000', 0, 100), track: '//songs/creek/track:keys' };
++    writeFileSync(join(root, '.field/recording/take-20260907-100000/manifest.json'), JSON.stringify(again));
++    await expect(landTake(root, again)).rejects.toThrow('"take-20260907-100000" is already a name in creek');
++    expect(readFileSync(join(pkg, 'audio/take-20260907-100000/take-20260907-100000.wav'))).toEqual(before);
++  });
++
++  it('refuses a take id whose part the app moved to another track, leaving that take as it was', async () => {
++    write('tracks/guitar/track.yaml', 'name: guitar\n');
++    write('tracks/master/inputs/guitar.yaml', 'position: 2\nnumber: 2\n');
++    await landTake(root, transaction('take-20260907-100000', 48000));
++    const part = join(pkg, 'tracks/bass/parts/take-20260907-100000.yaml');
++    const moved = readFileSync(part, 'utf8') + 'relocated: { generation: 1, device: test }\n';
++    rmSync(part);
++    write('tracks/guitar/parts/take-20260907-100000.yaml', moved);
++    const before = readFileSync(join(pkg, 'audio/take-20260907-100000/take-20260907-100000.wav'));
++    await expect(landTake(root, transaction('take-20260907-100000', 0, 2400))).rejects.toThrow('is already a name in creek');
++    expect(readFileSync(join(pkg, 'audio/take-20260907-100000/take-20260907-100000.wav'))).toEqual(before);
++  });
++
++  it("refuses a take id whose comp another part places, and lands past a comp it can't read", async () => {
++    await landTake(root, transaction('take-20260907-100000', 48000));
++    const part = join(pkg, 'tracks/bass/parts/take-20260907-100000.yaml');
++    write('tracks/bass/parts/copy.yaml', readFileSync(part, 'utf8'));
++    rmSync(part);
++    await expect(landTake(root, transaction('take-20260907-100000', 0, 2400))).rejects.toThrow('is already a name in creek');
++
++    write('comps/odd.yaml', 'inputs: not a list\nparts: { also: wrong }\n');
++    await landTake(root, transaction('take-20260907-100100', 48000));
++    expect(existsSync(join(pkg, 'tracks/bass/parts/take-20260907-100100.yaml'))).toBe(true);
++  });
++});
+diff --git a/src/package/write.ts b/src/package/write.ts
+index 78b23f67..900a48a9 100644
+--- a/src/package/write.ts
++++ b/src/package/write.ts
+@@ -27,7 +27,7 @@ export interface PackageFiles {
+ // Keys whose maps and lists the app writes on one line.
+ const FLOW = new Set(['meter', 'range', 'raised', 'loop', 'started']);
+ 
+-function yamlText(value: Record<string, unknown>): string {
++export function yamlText(value: Record<string, unknown>): string {
+   const doc = new Document(value);
+   visit(doc, {
+     Pair(_, pair) {
