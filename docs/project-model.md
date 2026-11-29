@@ -159,6 +159,7 @@ songs/creek.field/
 │       ├── track.yaml
 │       ├── inputs/<child>.yaml    # on a group
 │       ├── inserts/<id>.yaml      # one effect each, ordered by position
+│       ├── receives/cable-<hash>.yaml  # one instance of a send it hears
 │       └── parts/<id>.yaml        # where the track places a comp
 ├── comps/<id>.yaml       # what a comp places: takes, imports, other parts
 ├── audio/<id>/           # one take or import: audio.yaml and its file
@@ -185,6 +186,16 @@ on it as on any song:
   two of its own.
 - **A level in the chain**, the app's `gain` or a `fader` that isn't
   the lane's own, plays as a `gain` insert.
+- **A send** is a cable, labeled by the send's insert id. It plays
+  from each lane its track plays in that a file in the receiving track's
+  `receives/` names: `cable-` and the SHA-256 of the sending track, the
+  lane's parent, and the insert, joined by NUL. Its level is its
+  `gain_db`, which starts at -96 dB when the file has none. A send before
+  every insert the track plays taps `pre`, and one after them taps
+  `post`, ahead of the lane's level and pan. A send past the lane's
+  fader adds the lane's level to its own. A send that's off, or that
+  closes a loop of cables and lanes, plays nothing, and Field turns off
+  the same send in a loop that the app does.
 - **The master section** plays its EQ, then its output fader as a
   `gain`, then a `limit` at its `ceiling_db`. An EQ whose bands are all
   bells or shelves at 0 dB plays nothing, so it isn't an insert.
@@ -195,8 +206,11 @@ on it as on any song:
 Some of what the app plays, Field doesn't play yet, and `field check`
 warns about each one, naming its file. The song still builds without it:
 
-- channel effects other than EQ, gain, and a fader, such as a send, a
+- channel effects other than EQ, gain, a fader, and a send, such as a
   compressor, a delay, or a reverb;
+- a send that taps between the inserts Field plays, which it taps after
+  them, that taps after a pan, or that only some of its track's lanes
+  send from;
 - the master section's band dynamics and bus compressor, which play
   through the Fyra Mastering Audio Unit once Field hosts it;
 - a part that plays at another speed or backwards, or past its window
@@ -214,8 +228,11 @@ Every song is moving to the package layout (song-packages.md §9). Today
 where it is. The command refuses, naming each one, what a package can't
 hold yet:
 
-- a `record:`, `generative:`, `supercollider:`, `notes:`, or `receive:`
-  entry, and the parts in `notes/`;
+- a `record:`, `generative:`, `supercollider:`, or `notes:` entry,
+  and the parts in `notes/`;
+- a cable to or from the output, with one end, with a level or a window
+  on its receive, or that sends above +6 dB or below -96 dB, the app's
+  range;
 - a tempo or meter change, and a track's own `time:`;
 - an `audio:` placement that loops, that pans inside its track, that
   overlaps another on its track, or that plays a shared asset.
@@ -233,6 +250,9 @@ Field keeps what only it has in keys and files the app reads past:
   Field app plays, is kept in step. A placement in samples is a part
   anchored to its time, the default, and stays put when the tempo
   changes. Both programs follow the same rule (song-packages.md §9.8).
+- A cable is a send insert at the end of the chain it taps, before
+  the first insert for `pre` and after the last for `post`, with one
+  receive for each lane that plays its track.
 - An EQ holds `normalize: false`.
 - field-cli's own effects keep their kinds: `limit`, `plate`, `hall`,
   and `freeverb`, field-cli's Freeverb. `effect: reverb` is the Field

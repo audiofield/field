@@ -5,6 +5,7 @@ import { SONG_OUTPUT_NAME } from '../labels.js';
 import type { LoadedProject, LoadedSong } from '../model/project.js';
 import { isHostedInsert, type Asset, type EqBand, type InputEntry, type Insert, type Track } from '../schema/index.js';
 import { MeterMap, musicalPosition, TempoMap } from '../time/tempo.js';
+import { cableName, SEND_GAIN } from './cable.js';
 import { CHANNEL_BANDS } from './eq.js';
 import { flicksOf } from './flicks.js';
 
@@ -151,6 +152,13 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
   const assets = new Map((song.assets?.data.assets ?? []).map((a) => [a.name, a]));
   const written = new Set<string>();
   const trackNames = new Set(song.tracks.map((t) => t.data.name));
+  // Each cable's two ends: the track that sends on it and the one that
+  // receives it, and the tracks whose lanes play each track.
+  const senders = new Map(song.tracks.flatMap((t) => Object.keys(t.data.sends ?? {}).map((label) => [label, t.data.name] as const)));
+  const receivers = new Map(
+    song.tracks.flatMap((t) => t.data.inputs.flatMap((e) => (e.receive !== undefined ? [[e.receive, t.data.name] as const] : []))),
+  );
+  const parentsOf = (name: string) => song.tracks.filter((t) => t.data.inputs.some((e) => e.track === name)).map((t) => t.data.name);
 
   for (const file of song.tracks) {
     const track: Track = file.data;
@@ -172,7 +180,6 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
       }),
     );
     if (track.time !== undefined) refuse(file.path, "has a local time:, which Field doesn't write yet");
-    if (Object.keys(track.sends ?? {}).length > 0) refuse(file.path, "sends on a cable, which Field doesn't write yet");
 
     let eqs = 0;
     track.inserts.forEach((insert, i) => {
@@ -198,6 +205,40 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
       }
     });
 
+    // A send is an insert at the end of the chain it taps: before it for a
+    // pre tap, and for a post tap after it and ahead of the fader the app
+    // adds after every insert. It feeds the receiving track by one cable
+    // for each lane that plays this one, which the receiver holds.
+    const chainIds = new Set(
+      [...files.keys()].filter((k) => k.startsWith(`${folder}/inserts/`)).map((k) => posix.basename(k, '.yaml')),
+    );
+    for (const [label, send] of Object.entries(track.sends ?? {})) {
+      const receiver = receivers.get(label);
+      const where = `${file.path}: the send "${label}"`;
+      if (isOutput) {
+        refuse(where, "is on the output, which a package's output can't carry");
+        continue;
+      }
+      if (receiver === undefined) {
+        refuse(where, 'has no receive, and a package names the track a send feeds');
+        continue;
+      }
+      if (receiver === SONG_OUTPUT_NAME) {
+        refuse(where, "feeds the output, which can't receive in a package");
+        continue;
+      }
+      if (send.gain_db < SEND_GAIN.min || send.gain_db > SEND_GAIN.max) {
+        refuse(where, `sends at ${send.gain_db} dB, and the app's send reaches from ${SEND_GAIN.min} to +${SEND_GAIN.max} dB`);
+        continue;
+      }
+      const id = chainIds.has(label) ? `send-${label}` : label;
+      const position = send.tap === 'pre' ? 0.5 : track.inserts.length + 1;
+      files.set(`${folder}/inserts/${id}.yaml`, yamlText({ effect: 'send', position, power: true, gain_db: send.gain_db, destination: receiver }));
+      for (const parent of parentsOf(track.name)) {
+        files.set(`tracks/${receiver}/receives/${cableName(track.name, parent, id)}.yaml`, yamlText({ source: track.name, parent, insert: id }));
+      }
+    }
+
     const seen = new Map<string, number>();
     lanes.forEach((entry, i) => {
       const child = entry.track!;
@@ -213,6 +254,15 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
       const what = `${file.path}: input ${i + 1}`;
       if (entry.audio !== undefined && isOutput) {
         return refuse(what, 'plays audio on the output, where a package places only tracks — move it onto a track of its own');
+      }
+      // A receive is written from its send's end, and the app sums a cable
+      // into the track whole.
+      if (entry.receive !== undefined) {
+        if (!senders.has(entry.receive)) return refuse(what, `receives "${entry.receive}", which no track sends on`);
+        if (entry.gain_db !== 0 || entry.mute || entry.duration !== undefined || entry.fade_in !== 0 || entry.fade_out !== 0) {
+          return refuse(what, `sets a level or a window on the cable "${entry.receive}", which a package's cable can't hold`);
+        }
+        return;
       }
       if (entry.audio === undefined) {
         if (entry.record !== undefined) return refuse(what, "is a record: entry, which Field doesn't write yet");

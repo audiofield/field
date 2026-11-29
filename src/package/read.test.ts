@@ -438,6 +438,73 @@ describe('reading a song package', () => {
     );
   });
 
+  describe('sends', () => {
+    const cable = (source: string, parent: string, insert: string) =>
+      `cable-${createHash('sha256').update(`${source}\0${parent}\0${insert}`).digest('hex')}`;
+    const receive = (dest: string, source: string, parent: string, insert: string, name = cable(source, parent, insert)) =>
+      write(`tracks/${dest}/receives/${name}.yaml`, `source: ${source}\nparent: ${parent}\ninsert: ${insert}\n`);
+    const tracks = (...names: string[]) => {
+      for (const name of names) write(`tracks/${name}/track.yaml`, `name: ${name}\n`);
+    };
+
+    it('plays a send where its cable names the lane, at its level, tapped after the inserts before the fader', () => {
+      tracks('keys', 'room');
+      write('tracks/keys/inserts/eq.yaml', 'effect: eq\nposition: 1\n');
+      write('tracks/keys/inserts/gain.yaml', 'effect: gain\nposition: 1.2\ngain_db: -3\n');
+      write('tracks/keys/inserts/fader.yaml', 'effect: fader\nposition: 2\ncontrol: lane\n');
+      write('tracks/keys/inserts/verb.yaml', 'effect: send\nposition: 1.5\ngain_db: -12\ndestination: room\n');
+      // No gain_db: the app's send starts at -96 dB.
+      write('tracks/keys/inserts/quiet.yaml', 'effect: send\nposition: 1.6\ndestination: room\n');
+      lane('master', 'keys');
+      lane('master', 'room', 'position: 2\n');
+      receive('room', 'keys', 'master', 'verb');
+      receive('room', 'keys', 'master', 'quiet');
+      expect(track('keys').sends).toEqual({ verb: { gain_db: -12, tap: 'post' }, quiet: { gain_db: -96, tap: 'post' } });
+      expect(track('room').inputs.filter((e) => e.receive !== undefined).map((e) => e.receive)).toEqual(['verb', 'quiet']);
+    });
+
+    it("plays nothing from a cable whose name isn't its lane's, or a send that's off", () => {
+      tracks('keys', 'room');
+      write('tracks/keys/inserts/verb.yaml', 'effect: send\nposition: 1\ngain_db: -12\ndestination: room\n');
+      write('tracks/keys/inserts/off.yaml', 'effect: send\nposition: 2\npower: false\ngain_db: 0\ndestination: room\n');
+      lane('master', 'keys');
+      lane('master', 'room', 'position: 2\n');
+      receive('room', 'keys', 'master', 'verb', cable('keys', 'group', 'verb'));
+      receive('room', 'keys', 'master', 'off');
+      expect(track('keys').sends).toEqual({});
+      expect(track('room').inputs.filter((e) => e.receive !== undefined)).toEqual([]);
+    });
+
+    it('taps before the inserts, and past the fader adds the lane level', () => {
+      tracks('keys', 'room');
+      write('tracks/keys/inserts/gain.yaml', 'effect: gain\nposition: 1\ngain_db: -3\n');
+      write('tracks/keys/inserts/fader.yaml', 'effect: fader\nposition: 2\ncontrol: lane\n');
+      write('tracks/keys/inserts/pre.yaml', 'effect: send\nposition: 0.5\ngain_db: -6\ndestination: room\n');
+      write('tracks/keys/inserts/post.yaml', 'effect: send\nposition: 2.5\ngain_db: -6\ndestination: room\n');
+      lane('master', 'keys', 'position: 1\ngain_db: -4\n');
+      lane('master', 'room', 'position: 2\n');
+      receive('room', 'keys', 'master', 'pre');
+      receive('room', 'keys', 'master', 'post');
+      expect(track('keys').sends).toEqual({ pre: { gain_db: -6, tap: 'pre' }, post: { gain_db: -10, tap: 'post' } });
+    });
+
+    it('turns off the last send in a loop, as the Field app breaks one', async () => {
+      tracks('a', 'b');
+      write('tracks/a/inserts/to-b.yaml', 'effect: send\nposition: 1\ngain_db: -6\ndestination: b\n');
+      write('tracks/b/inserts/to-a.yaml', 'effect: send\nposition: 1\ngain_db: -6\ndestination: a\n');
+      lane('master', 'a');
+      lane('master', 'b', 'position: 2\n');
+      receive('b', 'a', 'master', 'to-b');
+      receive('a', 'b', 'master', 'to-a');
+      // `to-b` sorts after `to-a`, so it's the one off.
+      expect(track('a').sends).toEqual({});
+      expect(track('b').sends).toEqual({ 'to-a': { gain_db: -6, tap: 'post' } });
+      expect(await messages()).toContain(
+        'songs/creek.field/tracks/a/inserts/to-b.yaml: warning: closes a loop through its cables and lanes, so it plays nothing, as the Field app turns off the last send in a loop',
+      );
+    });
+  });
+
   it('warns of a loop past the 4096 repetitions the app plays, and plays those', async () => {
     take('take-1', 100, () => 0.25);
     write('tracks/track-1/track.yaml', 'name: track-1\n');
