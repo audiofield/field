@@ -159,6 +159,20 @@ describe('reading a song package', () => {
     ]);
   });
 
+  it("fades only the windows a part plays, not another part's raised over it", () => {
+    take('take-1', 4800, () => 0.25);
+    take('take-2', 4800, () => 0.5);
+    write('tracks/track-1/track.yaml', 'name: track-1\n');
+    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(4800)}\n`);
+    write('comps/c2.yaml', `inputs:\n  - audio: take-2\n    duration: ${f(1000)}\n`);
+    // The lower part fades in over its first 480 samples, but the higher
+    // part plays over that start, so the window there isn't the lower one's.
+    write('tracks/track-1/parts/low.yaml', `comp: c1\nduration: ${f(4800)}\nfade_in: 480\n`);
+    write('tracks/track-1/parts/high.yaml', `comp: c2\nduration: ${f(1000)}\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
+    lane('master', 'track-1');
+    expect(audio('track-1')[0]).toMatchObject({ audio: 'take-2', fade_in: 0 });
+  });
+
   it("plays a comp's pick over the take listed above it", () => {
     take('take-1', 3000, () => 0.25);
     take('take-2', 3000, () => 0.5);

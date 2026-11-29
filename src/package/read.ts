@@ -531,7 +531,10 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       if (fades[0] === 0 && fades[1] === 0) continue;
       const start = p.at + p.slip;
       const end = p.duration !== undefined ? start + p.duration : undefined;
+      // Only the windows this part plays: another part raised over it may
+      // play where it starts or ends, and its fades aren't that part's.
       for (const w of windows) {
+        if (w.part !== p.id) continue;
         if (w.at === start) w.fadeIn = Math.max(w.fadeIn, fades[0]);
         if (end !== undefined && w.at + w.duration === end) w.fadeOut = Math.max(w.fadeOut, fades[1]);
         if (w.fadeIn + w.fadeOut > w.duration) w.fadeOut = Math.max(0, w.duration - w.fadeIn);

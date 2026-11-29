@@ -59,6 +59,7 @@ const empty = (s: Span) => s.hi <= s.lo;
 interface PieceNode {
   kind: 'piece';
   id: string;
+  part: string; // the track's part it plays under
   lo: number;
   hi: number;
   audio: string;
@@ -161,6 +162,7 @@ function inStretch(p: Placement, songEnd: number, low: Lowering): Placement | un
 
 function expand(
   p: Placement,
+  part: string,
   shift: number,
   visible: Span,
   gainDb: number,
@@ -192,7 +194,7 @@ function expand(
         low.missing.add(p.child.audio);
         continue;
       }
-      nodes.push({ kind: 'piece', id: p.id, ...seen, audio: p.child.audio, shift: childShift, gainDb: level, muted: muted || p.muted });
+      nodes.push({ kind: 'piece', id: p.id, part, ...seen, audio: p.child.audio, shift: childShift, gainDb: level, muted: muted || p.muted });
       continue;
     }
     const comp = low.comps.get(p.child.comp);
@@ -205,7 +207,7 @@ function expand(
       kind: 'comp',
       id: p.id,
       ...seen,
-      children: comp.children.flatMap((c) => expand(c, childShift, seen, level, muted || p.muted, low, inner)),
+      children: comp.children.flatMap((c) => expand(c, part, childShift, seen, level, muted || p.muted, low, inner)),
       picks: comp.picks.map((pick) => ({ ...pick, from: pick.from + childShift, to: pick.to + childShift })),
     });
   }
@@ -272,6 +274,7 @@ const sameTake = (a: PieceNode | undefined, b: PieceNode | undefined): boolean =
 // duration), reading the file from `fileOffset`, with linear fades.
 export interface Window {
   audio: string;
+  part: string; // the track's part it plays under
   at: number;
   duration: number;
   fileOffset: number;
@@ -301,7 +304,7 @@ export function playedWindows(
     children: parts
       .map((p) => inStretch(p, songEnd, low))
       .filter((p): p is Placement => p !== undefined)
-      .flatMap((p) => expand(p, 0, { lo: 0, hi: Infinity }, 0, false, low, new Set())),
+      .flatMap((p) => expand(p, p.id, 0, { lo: 0, hi: Infinity }, 0, false, low, new Set())),
     picks: rootPicks,
   };
   const cuts = new Set<number>([0]);
@@ -329,6 +332,7 @@ export function playedWindows(
     if (r.piece === undefined) continue;
     windows.set(r, {
       audio: r.piece.audio,
+      part: r.piece.part,
       at: r.lo,
       duration: r.hi - r.lo,
       fileOffset: r.lo - r.piece.shift,
