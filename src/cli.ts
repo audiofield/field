@@ -31,6 +31,7 @@ import {
   transportStatusLines,
 } from './commands/transport.js';
 import { check } from './commands/check.js';
+import { convertSong } from './commands/convert.js';
 import { createSong, createTrack } from './commands/create.js';
 import { fmt } from './commands/fmt.js';
 import { importAsset } from './commands/import.js';
@@ -441,6 +442,18 @@ song
     try {
       const dir = createSong(requireRoot(), name);
       process.stdout.write(`created ${dir}\n`);
+    } catch (err) {
+      fail(err);
+    }
+  });
+
+song
+  .command('convert <name>')
+  .description("rewrite a song as a song package, songs/<name>.field/, the layout the Field app opens")
+  .action((name: string) => {
+    try {
+      const { dir, version } = convertSong(requireRoot(), name);
+      process.stdout.write(`converted songs/${name} into ${dir}, version ${version}\n`);
     } catch (err) {
       fail(err);
     }

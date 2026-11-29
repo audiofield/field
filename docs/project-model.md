@@ -205,10 +205,35 @@ warns about each one, naming its file. The song still builds without it:
 A song of more than one segment, such as one whose bars the app doubled
 or cut, fails `field check`, because Field can't place its parts yet.
 
-Field doesn't write a package yet. `field track create`, `field import`,
-`field insert`, `field record`, `field choose`, `field generate`, and edits in
-`field ui` refuse one and name it, and `field fmt` leaves its files
-alone. Edit a package in the app, and play it in Field.
+Every song is moving to the package layout (song-packages.md §9). Today
+`field song convert <song>` rewrites one of Field's songs as a package,
+`songs/<song>.field/`, with its tracks, lanes, EQs and other inserts,
+`audio:` placements, markers, and `length` and `loop`. Its audio stays
+where it is. The command refuses, naming each one, what a package can't
+hold yet:
+
+- a `record:`, `generative:`, `supercollider:`, `notes:`, or `receive:`
+  entry, and the parts in `notes/`;
+- a tempo or meter change, and a track's own `time:`;
+- an `audio:` placement that loops, that pans inside its track, that
+  overlaps another on its track, or that plays a shared asset.
+
+Field keeps what only it has in keys and files the app reads past:
+
+- A lane holds Field's window on the child, such as `at` and `fade_in`,
+  beside the app's level and pan. A second placement of one child is a
+  lane file of its own, `<child>.2.yaml`, that says `track: <child>`.
+- A part holds `fade_in` and `fade_out`, in samples.
+- An EQ holds `normalize: false`.
+- Field's own effects keep their kinds, with its reverb as
+  `effect: freeverb`, since the app's `reverb` is another algorithm.
+
+The app opens a song with an effect kind it doesn't know read-only.
+
+The commands that edit a song don't write a package yet:
+`field track create`, `field import`, `field insert`, `field record`,
+`field choose`, `field generate`, and edits in `field ui` refuse one and
+name it, and `field fmt` leaves its files alone.
 
 ## Tracks
 

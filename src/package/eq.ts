@@ -81,7 +81,7 @@ export function eqInsert(
   settings: Record<string, unknown>,
   defaults: DefaultBand[],
   bankKey?: string,
-): { effect: 'eq'; bands: EqBand[]; normalize: true } | undefined {
+): { effect: 'eq'; bands: EqBand[]; normalize: boolean } | undefined {
   if (settings['power'] === false) return undefined;
   const banks = (settings['banks'] !== null && typeof settings['banks'] === 'object' ? settings['banks'] : {}) as Record<
     string,
@@ -98,5 +98,8 @@ export function eqInsert(
         bandwidth: clamp(b.bandwidth, 0.1, 16),
       }),
     );
-  return bands.length === 0 ? undefined : { effect: 'eq', bands, normalize: true };
+  if (bands.length === 0) return undefined;
+  // `normalize: false` is Field's own key, which the app reads past and
+  // plays compensated.
+  return { effect: 'eq', bands, normalize: settings['normalize'] !== false };
 }
