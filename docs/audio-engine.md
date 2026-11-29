@@ -8,8 +8,8 @@ hosted plugins, the input side of recording — arm, record, stop, a
 crash-safe transaction and its recovery — described in
 [architecture.md](architecture.md) and under
 [Capture as built](#capture-as-built) below, and MIDI outputs that send
-scheduled MIDI and MIDI clock on time ([MIDI outputs](#midi-outputs)). Takes land in the project
-and build in place
+scheduled MIDI and MIDI clock on time ([MIDI outputs](#midi-outputs)).
+Takes land in the project and build in place
 ([projects/recording/readme.md](projects/recording/readme.md));
 monitoring through the engine is `field record --monitoring host`
 ([Monitoring](#monitoring-host-vs-apollo-direct)), and comping is later
@@ -467,7 +467,12 @@ open under that name:
 | `clock` | Optional. `{pulses}`, the samples of MIDI clock pulses, described below. |
 
 A replaced schedule keeps the output's port, so whatever listens to a
-source stays connected. The daemon refuses a replacement that names
+source stays connected. A replacement with new events sends them from
+the transport's position, as an output opened there would, so one
+inside the lead the last block already took leaves at the next block's
+start. A loop wrap in that stretch still ends the notes they start,
+while the clock moves the gear at the wrap only once. The daemon
+refuses a replacement that names
 another port, a second output on a source or destination already in
 use, and a 65th output. `midi_out_close` with the `name` closes an
 output, and an output closes on its own when the connection that opened
