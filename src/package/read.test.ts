@@ -283,17 +283,19 @@ describe('reading a song package', () => {
     expect(audio('track-1').map((e) => [e.at ?? 0, e.duration, e.source_offset])).toEqual([[0, 2000, 500]]);
   });
 
-  it("ends a part a slip moves past the song's end at the song's end", () => {
+  it("cuts a part's window to the song's stretch before its slip, which then moves the window's audio", () => {
     write('time/a.yaml', `source: s1\nrange: [0, ${f(3000)}]\nat: start\ntempo: 120\n`);
     take('take-1', 6000, () => 0.25);
     write('tracks/track-1/track.yaml', 'name: track-1\n');
     write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(6000)}\n`);
     write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(4000)}\nslip: ${f(1000)}\n`);
     lane('master', 'track-1');
-    expect(audio('track-1').map((e) => [e.at ?? 0, e.duration])).toEqual([[1000, 2000]]);
+    // The stretch keeps the window's first 3000 frames, and the slip plays
+    // them at 1000 to 4000, as a part trimmed to 3000 frames would.
+    expect(audio('track-1').map((e) => [e.at ?? 0, e.duration])).toEqual([[1000, 3000]]);
   });
 
-  it('keeps what a part slipped earlier plays inside the song, as it does with no end to the range', () => {
+  it("cuts a part slipped earlier at the stretch's end, then slips what's left", () => {
     take('take-1', 6000, () => 0.25);
     write('tracks/track-1/track.yaml', 'name: track-1\n');
     write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(6000)}\n`);
@@ -302,7 +304,9 @@ describe('reading a song package', () => {
     const open = audio('track-1').map((e) => [e.at ?? 0, e.duration]);
     expect(open).toEqual([[0, 3000]]);
     write('time/a.yaml', `source: s1\nrange: [0, ${f(3000)}]\nat: start\ntempo: 120\n`);
-    expect(audio('track-1').map((e) => [e.at ?? 0, e.duration])).toEqual(open);
+    // The window keeps frames 0 to 3000, and the −1000 slip plays the
+    // part of them after song frame 0.
+    expect(audio('track-1').map((e) => [e.at ?? 0, e.duration])).toEqual([[0, 2000]]);
   });
 
   it('warns of a loop past the 4096 repetitions the app plays, and plays those', async () => {

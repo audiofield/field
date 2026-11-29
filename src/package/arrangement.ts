@@ -95,9 +95,6 @@ export interface Lowering {
   // Placements whose loop repeats past what the app plays, which plays
   // only their first repetitions here.
   capped: Set<string>;
-  // The song's frames, which nothing plays outside of, wherever a slip
-  // moves it; set by playedWindows.
-  song?: Span | undefined;
 }
 
 // The most repetitions one placement plays, as the app counts them; past
@@ -140,6 +137,28 @@ function repetitions(p: Placement, duration: number, low: Lowering): { start: nu
   return reps;
 }
 
+// A part's window cut to the song's stretch of its source, [0, songEnd)
+// in song frames, before any slip: a start cut advances where the window
+// reads its comp, or a looped part's phase, and a part the stretch doesn't
+// play is gone.
+function inStretch(p: Placement, songEnd: number, low: Lowering): Placement | undefined {
+  const duration = windowLength(p, low);
+  if (duration === undefined) return p;
+  const lo = Math.max(0, p.at);
+  const hi = Math.min(songEnd, p.at + duration);
+  if (hi <= lo) return undefined;
+  const cut = lo - p.at;
+  if (cut === 0 && hi === p.at + duration) return p;
+  return {
+    ...p,
+    at: lo,
+    duration: hi - lo,
+    ...(p.loop !== undefined
+      ? { loop: { ...p.loop, phase: (p.loop.phase + cut) % p.loop.every } }
+      : { sourceOffset: p.sourceOffset + cut }),
+  };
+}
+
 function expand(
   p: Placement,
   shift: number,
@@ -159,11 +178,10 @@ function expand(
   for (const rep of repetitions(p, duration, low)) {
     const from = shift + p.at + rep.start;
     const sits = clip(clip({ lo: from, hi: from + rep.length }, visible), window);
-    const bound = low.song ?? { lo: 0, hi: Infinity };
-    const seen = clip({ lo: sits.lo + p.slip, hi: sits.hi + p.slip }, bound);
+    const seen = clip({ lo: sits.lo + p.slip, hi: sits.hi + p.slip }, { lo: 0, hi: Infinity });
     const gap = clip(clip({ lo: from + rep.length, hi: from + rep.slot }, visible), window);
     if (!empty(gap)) {
-      const heard = clip({ lo: gap.lo + p.slip, hi: gap.hi + p.slip }, bound);
+      const heard = clip({ lo: gap.lo + p.slip, hi: gap.hi + p.slip }, { lo: 0, hi: Infinity });
       if (!empty(heard)) nodes.push({ kind: 'silence', id: p.id, ...heard });
     }
     if (empty(seen)) continue;
@@ -264,8 +282,10 @@ export interface Window {
 
 // The track's root: its parts, lowest first, each placing its comp at
 // its own `at` in song frames, and the picks its parts' `over` ranges
-// make. `fadeFrames` is the app's default seam fade, 5 ms at the rate,
-// and nothing plays at or past `songEnd`, where the song's material ends.
+// make. `fadeFrames` is the app's default seam fade, 5 ms at the rate.
+// The song plays its source up to `songEnd`, and cuts each part's window
+// to that stretch before its slip moves it, as the app lowers a part: the
+// slip then moves the window's audio as it would any part's.
 export function playedWindows(
   parts: Placement[],
   rootPicks: Pick[],
@@ -273,16 +293,15 @@ export function playedWindows(
   fadeFrames: number,
   songEnd = Infinity,
 ): Window[] {
-  const song: Span = { lo: 0, hi: songEnd };
-  low.song = song;
   const root: CompNode = {
     kind: 'comp',
     id: '',
-    ...song,
-    // A part's own window clips it, and the song's frames clip what it
-    // plays once its slip has moved it, so the root itself hides nothing:
-    // a part slipped earlier keeps the frames that move into the song.
-    children: parts.flatMap((p) => expand(p, 0, { lo: -Infinity, hi: Infinity }, 0, false, low, new Set())),
+    lo: 0,
+    hi: Infinity,
+    children: parts
+      .map((p) => inStretch(p, songEnd, low))
+      .filter((p): p is Placement => p !== undefined)
+      .flatMap((p) => expand(p, 0, { lo: 0, hi: Infinity }, 0, false, low, new Set())),
     picks: rootPicks,
   };
   const cuts = new Set<number>([0]);
