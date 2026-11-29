@@ -109,7 +109,7 @@ describe('track inserts', () => {
   it('a reverb insert grows the stem by its tail', async () => {
     writeFileSync(
       join(root, 'songs/creek/tracks/drums.yaml'),
-      trackYaml(['inserts:', '  - effect: reverb', '    decay: 0.5']),
+      trackYaml(['inserts:', '  - effect: freeverb', '    decay: 0.5']),
     );
     const outcomes = await buildLabels(root, ['//songs/creek/track:drums']);
     const stem = outcomes.find((o) => o.label.endsWith(':drums'))!;

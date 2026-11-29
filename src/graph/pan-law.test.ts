@@ -153,7 +153,7 @@ describe('pan_law', () => {
     createTrack(root, 'creek', 'voice');
     writeFileSync(
       join(root, 'songs/creek/tracks/voice.yaml'),
-      'name: voice\ninserts:\n  - effect: reverb\ninputs:\n  - audio: mono\n',
+      'name: voice\ninserts:\n  - effect: freeverb\ninputs:\n  - audio: mono\n',
     );
     placing('master', '  - track: voice\n    pan: 0.25\n    pan_law: equal_power\n');
     expect(await clips('//songs/creek/track:master')).toEqual([expect.not.objectContaining({ pan_law: 'equal_power' })]);

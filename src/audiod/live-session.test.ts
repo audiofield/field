@@ -87,7 +87,7 @@ async function scaffold(root: string): Promise<void> {
     [
       'name: wash',
       'inserts:',
-      '  - effect: reverb',
+      '  - effect: freeverb',
       '    mix: 0.5',
       '    decay: 0.4',
       '    predelay_ms: 5',

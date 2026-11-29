@@ -221,7 +221,7 @@ LiveSession::LiveSession (const juce::var& session, const juce::File& projectRoo
                 spec.limiter.sampleRate = (double) track.rate;
                 spec.horizonDb = requireNumber (insert, "horizon_db", "limit insert");
             }
-            else if (effect == "reverb")
+            else if (effect == "freeverb")
             {
                 spec.kind = 2;
                 spec.reverb.mix = requireNumber (insert, "mix", "reverb insert");

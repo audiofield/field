@@ -171,7 +171,7 @@ $ field explain tall-grass/track:room
 //songs/tall-grass/track:room (rule)
 type: stem v1
 input: //songs/tall-grass/track:drums (not built)
-parameters: {"clips":[{"input":0,"start":0,"read_offset":0,"gain_db":-10,"fade_in":0,"fade_out":0}],"inserts":[{"effect":"reverb","mix":1,"decay":1.2,"predelay_ms":10,"damping":0.7}]}
+parameters: {"clips":[{"input":0,"start":0,"read_offset":0,"gain_db":-10,"fade_in":0,"fade_out":0}],"inserts":[{"effect":"freeverb","mix":1,"decay":1.2,"predelay_ms":10,"damping":0.7}]}
 reaches: track:master -6.0 dB
 cable: receive "drum-verb" ← track:drums, -10.0 dB (tap post), arrives at sample 0
 ```

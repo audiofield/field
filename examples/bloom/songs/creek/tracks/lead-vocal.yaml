@@ -20,7 +20,7 @@ inserts:
     bands:
       - type: lowpass
         frequency: 700
-  - effect: reverb
+  - effect: freeverb
     mix: 0.3
     decay: 1.8
     predelay_ms: 40 # dry ahead of the wash; at 700 Hz that is body, not

@@ -236,7 +236,7 @@ in an effect is a different track, cached per link.
 
 An entry is a built-in effect, discriminated on `effect:` — EQ,
 `gain`, a level in the chain from −96 to +24 dB that what follows it
-hears, limiter, and the reverbs (`reverb`, the Freeverb classic; `plate`, the
+hears, limiter, and the reverbs (`freeverb`, the Freeverb classic; `plate`, the
 Dattorro tank with a modulated tail; `hall`, the FDN whose lows and
 highs decay on their own clocks) — or a **hosted plugin**,
 discriminated on `plugin:` the way input entries are discriminated by
@@ -362,7 +362,7 @@ inputs:
 # songs/tall-grass/tracks/room.yaml (abridged)
 name: room
 inserts:
-  - effect: reverb
+  - effect: freeverb
     mix: 1.0
     decay: 1.2
 inputs:

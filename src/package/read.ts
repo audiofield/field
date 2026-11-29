@@ -618,10 +618,10 @@ const NOT_YET = 'which this Field does not play yet — the song plays without i
 // holds beside the app's level, pan, and mute.
 const LANE_WINDOW = ['anchor', 'at', 'duration', 'source_offset', 'slip', 'fade_in', 'fade_out', 'loop'];
 
-// Field's own effects, which a package holds under these kinds, beside
-// their place in the chain: its reverb is Freeverb, which the app's
-// `reverb` isn't, so it takes its own name.
-const FIELD_EFFECTS: Record<string, string> = { freeverb: 'reverb', limit: 'limit', plate: 'plate', hall: 'hall' };
+// Field's own effects, which a package holds under their own kinds,
+// beside their place in the chain. The app's `reverb` is another
+// algorithm, which Field doesn't play yet.
+const FIELD_EFFECTS: Record<string, string> = { freeverb: 'freeverb', limit: 'limit', plate: 'plate', hall: 'hall' };
 
 function fieldInsert(data: Yaml): Yaml {
   const { position: _position, effect, ...rest } = data;

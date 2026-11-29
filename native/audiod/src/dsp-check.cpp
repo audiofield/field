@@ -167,7 +167,7 @@ bool checkReverb (const Buffer& signal)
     Buffer whole = extended;
     field::dsp::Reverb (settings, whole.size()).process (whole);
 
-    return check ("reverb", whole, [&] (long blockSize) {
+    return check ("freeverb", whole, [&] (long blockSize) {
         Buffer out (extended.size());
         field::dsp::Reverb processor (settings, extended.size());
         for (size_t at = 0; at < extended[0].size(); at += (size_t) blockSize)

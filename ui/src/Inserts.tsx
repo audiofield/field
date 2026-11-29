@@ -19,7 +19,7 @@ import { autoGainDb, responseDb, type EqBandLike } from '../../src/audio/eq-resp
 // gain and frequency; bandwidth and type sit in the band strip below,
 // because two axes is what a drag has.
 
-const EFFECTS = ['eq', 'limit', 'reverb', 'plate', 'hall'] as const;
+const EFFECTS = ['eq', 'limit', 'freeverb', 'plate', 'hall'] as const;
 
 // Knob ranges, mirrored from schema/effects.ts. The schema stays the
 // authority — the server revalidates every write against it — these
@@ -30,7 +30,7 @@ const KNOBS: Record<string, { key: string; min: number; max: number; step: numbe
     { key: 'lookahead_ms', min: 0.1, max: 50, step: 0.1 },
     { key: 'release_ms', min: 1, max: 2000, step: 1 },
   ],
-  reverb: [
+  freeverb: [
     { key: 'mix', min: 0, max: 1, step: 0.01 },
     { key: 'decay', min: 0.05, max: 30, step: 0.05 },
     { key: 'predelay_ms', min: 0, max: 500, step: 1 },

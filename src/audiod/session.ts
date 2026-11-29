@@ -118,7 +118,7 @@ export const sessionInsertSchema = z.discriminatedUnion('effect', [
     gain_db: z.number(),
   }),
   z.strictObject({
-    effect: z.literal('reverb'),
+    effect: z.literal('freeverb'),
     mix: z.number().min(0).max(1),
     decay: z.number().positive(),
     predelay_ms: z.number().min(0),
@@ -200,7 +200,7 @@ export const sessionInsertSchema = z.discriminatedUnion('effect', [
 // zero). The compiler only sums these.
 export function insertGrowth(insert: SessionInsert, rate: number): number {
   switch (insert.effect) {
-    case 'reverb':
+    case 'freeverb':
     case 'plate':
       return Math.round((insert.predelay_ms / 1000) * rate) + Math.round(insert.decay * rate);
     case 'hall':
