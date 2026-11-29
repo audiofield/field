@@ -15,6 +15,7 @@ import { RemoteReads, projectCache } from '../remote/cache.js';
 import { RemoteClient } from '../remote/client.js';
 import { defaultCredentialStore, resolveToken, type CredentialStore } from '../remote/credentials.js';
 import { resolveProjectRemote } from '../remote/origin.js';
+import { bounceRenders } from '../package/renders.js';
 
 // The project's remote as a read-through cache, or undefined when there
 // is none (remote.md §5 decisions 3 and 4): reads are on whenever the
@@ -106,7 +107,9 @@ export async function buildLabels(
   const { project, graph, warnings } = loadValid(root);
   for (const line of warnings) onWarning?.(line);
   const nodes = patterns.flatMap((p) => expandPattern(graph, parsePattern(p)));
-  return build(project, graph, nodes, runner, signal, remote);
+  const outcomes = await build(project, graph, nodes, runner, signal, remote);
+  bounceRenders(project, outcomes);
+  return outcomes;
 }
 
 export function queryDeps(root: string, query: string): string[] {

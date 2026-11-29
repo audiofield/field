@@ -228,8 +228,8 @@ Every song is moving to the package layout (song-packages.md §9). Today
 where it is. The command refuses, naming each one, what a package can't
 hold yet:
 
-- a `record:`, `generative:`, `supercollider:`, or `notes:` entry,
-  and the parts in `notes/`;
+- a `record:` entry;
+- a `supercollider:`, `generative:`, or `notes:` entry that loops;
 - a cable to or from the output, with one end, with a level or a window
   on its receive, or that sends above +6 dB or below -96 dB, the app's
   range;
@@ -250,6 +250,19 @@ Field keeps what only it has in keys and files the app reads past:
   Field app plays, is kept in step. A placement in samples is a part
   anchored to its time, the default, and stays put when the tempo
   changes. Both programs follow the same rule (song-packages.md §9.8).
+- A `supercollider:`, `generative:`, or `notes:` entry is a part with
+  no `comp`, named for its generator, that holds the entry as the track
+  file wrote it under `entry:`, beside the `at`, `duration`, gain, and
+  mute the Field app places a render with. The entry places itself, so
+  its musical window still follows the tempo. The parts in `notes/` and
+  each generation's `audio/<name>/variants.yaml` keep their places.
+- **`field build`** records in each generated part the key of its
+  render, as `render: <key>`, and writes the render to the package's
+  `renders/<key>.wav`, so the Field app can play it by its key
+  (song-packages.md §9.7). A render's key is its action key, the name
+  `field push` uploads it under, and a chosen variant's, which is a
+  committed file, is its SHA-256. A build replaces the render when the
+  key changes, and removes a render no part names.
 - A cable is a send insert at the end of the chain it taps, before
   the first insert for `pre` and after the last for `post`, with one
   receive for each lane that plays its track.

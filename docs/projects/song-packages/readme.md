@@ -307,7 +307,7 @@ goes where those rules let the app open the song and play the rest:
 | A track placed twice in one parent | A second lane file, `<child>.2.yaml`, saying `track: <child>` | Treats it as a lane that waits, and keeps it |
 | An `audio:` placement | An import, a comp, and a part, with `fade_in` and `fade_out` on the part | Plays it, without the fades |
 | A `record:` entry's takes | Takes in `audio/`, one comp holding them, picks for the chosen take | Shows them in the take view and plays the pick |
-| A MIDI take, a `notes:` part, a `generative:` or `supercollider:` entry | A part holding the entry's key and no `comp`; notes in `notes/`, variants in `audio/<name>/variants.yaml` | Skips the part, so the track plays nothing there |
+| A MIDI take, a `notes:` part, a `generative:` or `supercollider:` entry | A part with no `comp` holding the entry under `entry:` and its render's key under `render:` (§9.7); notes in `notes/`, variants in `audio/<name>/variants.yaml` | Skips the part until it plays renders by their keys |
 | A cable | A `send` insert on the sender, at the end of the chain it taps, and a receive on the receiver for each lane that plays the sender (§9.9) | Plays it at the same level and tap |
 | The song's `length` and `loop` | Keys in `song.yaml` | Ignores them |
 | A tempo or meter change | One plain addition per stretch, in id order | Plays each stretch at its tempo; a ramp plays as its first tempo |
@@ -378,6 +378,13 @@ render. The Field app plays the render for that key:
   carried render the Field app already knows how to play by its key: no
   import, no extra track, and nothing in the take view. Each change to
   a generated track commits a new render through Git LFS.
+
+field-cli writes both when `field build` builds a package song. A
+rule's render is keyed by its action key, which the remote names it by.
+A chosen generative variant is a committed file with no action, so its
+key is its SHA-256, and only `renders/` carries it to the phone. A MIDI
+take still can't be written to a package, so its part waits for the
+layer that writes one.
 
 Later, the Field app could ask a desktop running field-cli on the same
 network to render a key it lacks, so a song plays on the phone with no

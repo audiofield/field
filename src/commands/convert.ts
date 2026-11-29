@@ -45,9 +45,10 @@ export function convertSong(root: string, name: string): { dir: string; version:
     writeFileSync(join(staging, path), text);
   }
   // Audio keeps its place: each import's audio.yaml names its file from
-  // the folder it already sits in.
+  // the folder it already sits in. Notes and each generation's variants
+  // keep theirs too, where the package's generated parts find them.
   const source = join(root, song.dir);
-  for (const carried of ['audio', 'artwork.jpg']) {
+  for (const carried of ['audio', 'notes', 'artwork.jpg']) {
     const from = join(source, carried);
     if (existsSync(from)) cpSync(from, join(staging, carried), { recursive: true });
   }

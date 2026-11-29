@@ -427,6 +427,7 @@ function loadProjectFiles(root: string): LoadedProject {
     const version = packageVersion(dir);
     if (version !== undefined) {
       loadPackageSong(project, song, dir, version);
+      loadGenerated(project, song, dir);
       project.songs.push(song);
       continue;
     }
@@ -468,38 +469,7 @@ function loadProjectFiles(root: string): LoadedProject {
         | undefined;
       if (track) song.tracks.push(track);
     }
-    // Stitch each generative entry's takes in by gen node name. Two
-    // entries minting one name is a collision diagnosed in the check
-    // pass; loading the same file twice here is merely idempotent.
-    for (const track of song.tracks) {
-      for (const entry of track.data.inputs) {
-        if (entry.generative !== undefined) {
-          const name = generatorName(entry, track.data.name);
-          const takes = loadEntryTakes(project, dir, name);
-          if (takes) song.genTakes.set(name, takes);
-        } else if (entry.record !== undefined) {
-          const name = generatorName(entry, track.data.name);
-          const takes = loadRecordTakes(project, dir, name);
-          if (takes) song.recordTakes.set(name, takes);
-        }
-      }
-    }
-    // A chosen MIDI take's notes, through the ledger row that pins them.
-    // A row that names nothing, or a file outside the project, is
-    // validate's to diagnose, so neither is read here.
-    for (const takes of song.recordTakes.values()) {
-      const take = chosenTake(takes.data);
-      if (take === undefined || !isMidiTakeRow(take)) continue;
-      const asset = song.assets?.data.assets.find((a) => a.name === take.asset);
-      const { path } = asset !== undefined ? resolveAssetFile(project.root, song.dir, asset.file) : {};
-      const notes = path !== undefined ? loadFile(project, path, { schema: notesFileSchema, order: notesFileOrder }) : undefined;
-      if (notes) song.takeNotes.set(take.asset, notes);
-    }
-
-    for (const file of yamlFiles(join(dir, 'notes'))) {
-      const part = loadFile(project, file, { schema: notesFileSchema, order: notesFileOrder });
-      if (part) song.parts.set(basename(file, '.yaml'), part);
-    }
+    loadGenerated(project, song, dir);
 
     const markersYaml = join(dir, MARKERS_FILENAME);
     if (existsSync(markersYaml)) {
@@ -1704,6 +1674,44 @@ export async function verifyAssetHashes(project: LoadedProject): Promise<Diagnos
     }
   }
   return diagnostics;
+}
+
+// What a song's generated entries draw on, which a package keeps where
+// a song directory does: each generative entry's and record entry's takes,
+// by gen node name, a chosen MIDI take's notes, and the parts in notes/.
+function loadGenerated(project: LoadedProject, song: LoadedSong, dir: string): void {
+  // Stitch each generative entry's takes in by gen node name. Two
+  // entries minting one name is a collision diagnosed in the check
+  // pass; loading the same file twice here is merely idempotent.
+  for (const track of song.tracks) {
+    for (const entry of track.data.inputs) {
+      if (entry.generative !== undefined) {
+        const name = generatorName(entry, track.data.name);
+        const takes = loadEntryTakes(project, dir, name);
+        if (takes) song.genTakes.set(name, takes);
+      } else if (entry.record !== undefined) {
+        const name = generatorName(entry, track.data.name);
+        const takes = loadRecordTakes(project, dir, name);
+        if (takes) song.recordTakes.set(name, takes);
+      }
+    }
+  }
+  // A chosen MIDI take's notes, through the ledger row that pins them.
+  // A row that names nothing, or a file outside the project, is
+  // validate's to diagnose, so neither is read here.
+  for (const takes of song.recordTakes.values()) {
+    const take = chosenTake(takes.data);
+    if (take === undefined || !isMidiTakeRow(take)) continue;
+    const asset = song.assets?.data.assets.find((a) => a.name === take.asset);
+    const { path } = asset !== undefined ? resolveAssetFile(project.root, song.dir, asset.file) : {};
+    const notes = path !== undefined ? loadFile(project, path, { schema: notesFileSchema, order: notesFileOrder }) : undefined;
+    if (notes) song.takeNotes.set(take.asset, notes);
+  }
+
+  for (const file of yamlFiles(join(dir, 'notes'))) {
+    const part = loadFile(project, file, { schema: notesFileSchema, order: notesFileOrder });
+    if (part) song.parts.set(basename(file, '.yaml'), part);
+  }
 }
 
 // A song package read into the files Field's own layout holds, each

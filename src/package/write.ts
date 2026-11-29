@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
-import { Document, isCollection, isPair, isScalar, Scalar, stringify, visit } from 'yaml';
+import { Document, isCollection, isPair, isScalar, parseDocument, Scalar, stringify, visit } from 'yaml';
+import { generatorName } from '../generators/stem.js';
 import { SONG_OUTPUT_NAME } from '../labels.js';
 import type { LoadedProject, LoadedSong } from '../model/project.js';
 import { isHostedInsert, type Asset, type EqBand, type InputEntry, type Insert, type Track } from '../schema/index.js';
@@ -253,6 +254,9 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
     });
 
     const placed: { start: number; end: number; what: string }[] = [];
+    // The entries as the track file wrote them, without the defaults a
+    // parse fills in.
+    const writtenFile = parseDocument(file.raw);
     track.inputs.forEach((entry, i) => {
       if (entry.track !== undefined) return;
       const what = `${file.path}: input ${i + 1}`;
@@ -266,6 +270,39 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
         if (entry.gain_db !== 0 || entry.mute || entry.duration !== undefined || entry.fade_in !== 0 || entry.fade_out !== 0) {
           return refuse(what, `sets a level or a window on the cable "${entry.receive}", which a package's cable can't hold`);
         }
+        return;
+      }
+      // A render, a generation, or notes is a part holding the entry as
+      // the track file wrote it, with no comp, and the window the Field app
+      // places a render in once it plays one (song-packages.md §9.7).
+      if (entry.supercollider !== undefined || entry.generative !== undefined || entry.notes !== undefined) {
+        if (entry.loop !== undefined) return refuse(what, "loops, which Field doesn't write yet");
+        const written = writtenFile.getIn(['inputs', i]);
+        const start = entry.anchor === 'absolute' ? entry.at : tempoMap.ticksToSamples(entry.at);
+        const end =
+          entry.duration === undefined
+            ? undefined
+            : entry.anchor === 'absolute'
+              ? entry.at + entry.duration
+              : tempoMap.ticksToSamples(entry.at + entry.duration);
+        if (end !== undefined) {
+          for (const other of placed) {
+            if (start < other.end && other.start < end) {
+              return refuse(what, `overlaps ${other.what}, and a package plays one placement where two meet`);
+            }
+          }
+          placed.push({ start, end, what: `input ${i + 1}` });
+        }
+        files.set(
+          `${folder}/parts/${generatorName(entry, track.name)}.yaml`,
+          yamlText({
+            at: flicksOf(Math.round(start), rate),
+            ...(end !== undefined ? { duration: flicksOf(Math.round(end), rate) - flicksOf(Math.round(start), rate) } : {}),
+            ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
+            ...(entry.mute ? { muted: true } : {}),
+            entry: (written as { toJSON(): unknown } | undefined)?.toJSON() ?? entry,
+          }),
+        );
         return;
       }
       if (entry.audio === undefined) {

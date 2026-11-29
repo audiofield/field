@@ -328,6 +328,17 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       )
       .map(({ child, file }) => lane(parent, child, file));
 
+  // field-cli's own entries, a render, notes, or a generated take, as
+  // parts that hold the entry as the track file wrote it and no comp, so
+  // the Field app skips them until it plays their renders. The entry
+  // places itself, so a tempo change moves it as field-cli moves it.
+  const trackGenerated = (trackId: string): Yaml[] =>
+    yamlNames(at(`tracks/${trackId}/parts`))
+      .filter((id) => winners.get(id) === `tracks/${trackId}/parts/${id}.yaml`)
+      .map((id) => readYaml(at(`tracks/${trackId}/parts/${id}.yaml`)) ?? {})
+      .filter((data) => data['comp'] === undefined && Object.keys(map(data['entry'])).length > 0)
+      .map((data) => map(data['entry']));
+
   const sendsOf = new Map<string, SendInsert[]>();
   for (const id of tracks) {
     const path = `${songDir}/tracks/${id}/track.yaml`;
@@ -347,6 +358,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     const inserts = channelInserts(at, `tracks/${id}`, false, warn, error, sends);
     const lanes = lanesOf(id, id);
     const audioInputs = trackAudio(id, rate);
+    const generated = trackGenerated(id);
     out.push({
       path,
       data: {
@@ -354,7 +366,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         ...(ownRate !== undefined && ownRate !== songRate ? { rate: ownRate } : {}),
         ...(record['instrument'] !== undefined ? { instrument: record['instrument'] } : {}),
         inserts,
-        inputs: [...lanes, ...audioInputs],
+        inputs: [...lanes, ...audioInputs, ...generated],
       },
     });
   }
