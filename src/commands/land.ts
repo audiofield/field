@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Document, isSeq, parseDocument } from 'yaml';
 import { readWavHeader } from '../audio/wav.js';
@@ -383,11 +383,22 @@ export async function landTake(root: string, take: Take, options: LandOptions = 
 }
 
 // Whether a take's id is already used in a package, so landing it would
-// overwrite audio: landed on this track, which its part, written last,
-// says, or recorded on another, which its record says. A landing that
-// stopped partway on this track has no part yet and is done again.
+// overwrite audio. A landing writes the take's file, its record, its comp,
+// then its part, so one that stopped partway left at most those, recorded
+// on this track, with no part. Anything more means the take landed and the
+// app may have moved or reused it: a part of that name on any track, a
+// comp other than its own that places it, or a record from another track.
 function packageTakeTaken(songDir: string, trackName: string, id: string): boolean {
-  if (existsSync(join(songDir, 'tracks', trackName, 'parts', `${id}.yaml`))) return true;
+  const tracks = join(songDir, 'tracks');
+  for (const track of existsSync(tracks) ? readdirSync(tracks) : []) {
+    if (existsSync(join(tracks, track, 'parts', `${id}.yaml`))) return true;
+  }
+  const comps = join(songDir, 'comps');
+  for (const file of existsSync(comps) ? readdirSync(comps) : []) {
+    if (!file.endsWith('.yaml') || file === `${id}.yaml`) continue;
+    const comp = parseDocument(readFileSync(join(comps, file), 'utf8')).toJS() as { inputs?: { audio?: unknown }[] } | null;
+    if ((comp?.inputs ?? []).some((input) => input?.audio === id)) return true;
+  }
   const record = join(songDir, 'audio', id, 'audio.yaml');
   if (!existsSync(record)) return false;
   const doc = parseDocument(readFileSync(record, 'utf8')).toJS() as Record<string, unknown> | null;

@@ -140,4 +140,17 @@ describe('recording into a song package', () => {
     await expect(landTake(root, again)).rejects.toThrow('"take-20260907-100000" is already a name in creek');
     expect(readFileSync(join(pkg, 'audio/take-20260907-100000/take-20260907-100000.wav'))).toEqual(before);
   });
+
+  it('refuses a take id whose part the app moved to another track, leaving that take as it was', async () => {
+    write('tracks/guitar/track.yaml', 'name: guitar\n');
+    write('tracks/master/inputs/guitar.yaml', 'position: 2\nnumber: 2\n');
+    await landTake(root, transaction('take-20260907-100000', 48000));
+    const part = join(pkg, 'tracks/bass/parts/take-20260907-100000.yaml');
+    const moved = readFileSync(part, 'utf8') + 'relocated: { generation: 1, device: test }\n';
+    rmSync(part);
+    write('tracks/guitar/parts/take-20260907-100000.yaml', moved);
+    const before = readFileSync(join(pkg, 'audio/take-20260907-100000/take-20260907-100000.wav'));
+    await expect(landTake(root, transaction('take-20260907-100000', 0, 2400))).rejects.toThrow('is already a name in creek');
+    expect(readFileSync(join(pkg, 'audio/take-20260907-100000/take-20260907-100000.wav'))).toEqual(before);
+  });
 });
