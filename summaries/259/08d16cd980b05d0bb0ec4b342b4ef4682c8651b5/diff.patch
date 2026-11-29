@@ -1,0 +1,574 @@
+diff --git a/docs/project-model.md b/docs/project-model.md
+index 1c2ce168..451e207b 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -183,8 +183,11 @@ on it as on any song:
+   selected bank's enabled bands. A channel holds one EQ of its own, and
+   any other says `control: own`, so `field check` fails a channel with
+   two of its own.
+-- **The master section** plays its EQ, then a `limit` at its
+-  `ceiling_db`.
++- **A level in the chain**, the app's `gain` or a `fader` that isn't
++  the lane's own, plays as a `gain` insert.
++- **The master section** plays its EQ, then its output fader as a
++  `gain`, then a `limit` at its `ceiling_db`. An EQ whose bands are all
++  bells or shelves at 0 dB plays nothing, so it isn't an insert.
+ - **The song's ledger** is the pins in each `audio.yaml`, so
+   `field check` verifies every file as it verifies `assets.yaml`.
+ - **Markers** keep their positions, in samples at the song's rate.
+@@ -192,11 +195,10 @@ on it as on any song:
+ Some of what the app plays, Field doesn't play yet, and `field check`
+ warns about each one, naming its file. The song still builds without it:
+ 
+-- channel effects other than EQ, such as a send, a compressor, a delay,
+-  or a reverb;
++- channel effects other than EQ, gain, and a fader, such as a send, a
++  compressor, a delay, or a reverb;
+ - the master section's band dynamics and bus compressor, which play
+   through the Fyra Mastering Audio Unit once Field hosts it;
+-- the master's output fader;
+ - a part that plays at another speed or backwards, or past its window
+   with a head or a tail;
+ - a group part that windows its mix;
+diff --git a/docs/tracks.md b/docs/tracks.md
+index a6ab2cf8..2f10525b 100644
+--- a/docs/tracks.md
++++ b/docs/tracks.md
+@@ -197,7 +197,8 @@ law above. `equal_power` pans a mono source by equal power raised
+ side. A stereo source always balances, whatever the placement says. A
+ source is mono when it is a one-channel file or recorded take, or a
+ track whose every unmuted placement is a centred mono source and whose
+-chain holds only `eq` and `limit`. A panned placement gives the track
++chain holds only `eq`, `gain`, and `limit`, which treat both sides
++alike. A panned placement gives the track
+ two different sides, a reverb or a hosted plugin may widen it, and a
+ cable arriving adds a second signal, so any of them makes the track
+ stereo. A muted placement, or a cable whose every sender placement is
+@@ -234,7 +235,8 @@ moving a fader never does. Chains compose by nesting — a track wrapped
+ in an effect is a different track, cached per link.
+ 
+ An entry is a built-in effect, discriminated on `effect:` — EQ,
+-limiter, and the reverbs (`reverb`, the Freeverb classic; `plate`, the
++`gain`, a level in the chain from −96 to +24 dB that what follows it
++hears, limiter, and the reverbs (`reverb`, the Freeverb classic; `plate`, the
+ Dattorro tank with a modulated tail; `hall`, the FDN whose lows and
+ highs decay on their own clocks) — or a **hosted plugin**,
+ discriminated on `plugin:` the way input entries are discriminated by
+diff --git a/native/audiod/src/dsp/mixdown.cpp b/native/audiod/src/dsp/mixdown.cpp
+index 4ee7febf..94b05bef 100644
+--- a/native/audiod/src/dsp/mixdown.cpp
++++ b/native/audiod/src/dsp/mixdown.cpp
+@@ -105,6 +105,14 @@ void panGains (double pan, bool equalPower, double& left, double& right)
+     right = std::sqrt (2.0) * std::sin (angle);
+ }
+ 
++void applyGain (std::vector<std::vector<float>>& channels, double gainDb)
++{
++    const double scale = std::pow (10.0, gainDb / 20.0);
++    for (auto& channel : channels)
++        for (auto& sample : channel)
++            sample = (float) ((double) sample * scale);
++}
++
+ void applyDeclaredLength (std::vector<std::vector<float>>& channels, long declared, bool loop)
+ {
+     if (declared < 0)
+diff --git a/native/audiod/src/dsp/mixdown.h b/native/audiod/src/dsp/mixdown.h
+index d294de08..2ce7bd19 100644
+--- a/native/audiod/src/dsp/mixdown.h
++++ b/native/audiod/src/dsp/mixdown.h
+@@ -55,6 +55,10 @@ void balanceGains (double pan, double& left, double& right);
+ // for θ = (pan + 1)·π/4, which is unity at centre and +3 dB hard over.
+ void panGains (double pan, bool equalPower, double& left, double& right);
+ 
++// A `gain` insert: every sample scaled by the level's linear factor, in
++// double, so the offline render and the live stage give the same bytes.
++void applyGain (std::vector<std::vector<float>>& channels, double gainDb);
++
+ // The declared length, applied last — after the master chain, so even a
+ // tail the chain grew respects the bar line. With `loop`, the overhang
+ // folds back onto the start (one pass of the infinite performance);
+diff --git a/native/audiod/src/live.cpp b/native/audiod/src/live.cpp
+index 06761cbb..90d14d69 100644
+--- a/native/audiod/src/live.cpp
++++ b/native/audiod/src/live.cpp
+@@ -207,6 +207,11 @@ LiveSession::LiveSession (const juce::var& session, const juce::File& projectRoo
+                 }
+                 spec.normalize = (bool) insert.getProperty ("normalize", juce::var (false));
+             }
++            else if (effect == "gain")
++            {
++                spec.kind = 6;
++                spec.gainDb = requireNumber (insert, "gain_db", "gain insert");
++            }
+             else if (effect == "limit")
+             {
+                 spec.kind = 1;
+@@ -731,6 +736,11 @@ void LiveSession::buildStages (std::vector<ChainStage>& chain,
+             stage.hall = std::make_unique<dsp::Hall> (spec.hall, (size_t) 2);
+             stage.hall->startAt (startClock);
+         }
++        else if (spec.kind == 6)
++        {
++            stage.gain = true;
++            stage.gainDb = spec.gainDb;
++        }
+         else
+         {
+             if (reused < surviving.size())
+@@ -935,6 +945,8 @@ void LiveSession::runStages (std::vector<ChainStage>& chain,
+         auto& stage = chain[k];
+         if (stage.eq != nullptr)
+             stage.eq->process (working);
++        else if (stage.gain)
++            dsp::applyGain (working, stage.gainDb);
+         else if (stage.reverb != nullptr)
+             stage.reverb->process (working);
+         else if (stage.plate != nullptr)
+diff --git a/native/audiod/src/live.h b/native/audiod/src/live.h
+index 6e642039..436b46a9 100644
+--- a/native/audiod/src/live.h
++++ b/native/audiod/src/live.h
+@@ -126,6 +126,9 @@ class LiveSession
+         std::unique_ptr<dsp::Plate> plate;
+         std::unique_ptr<dsp::Hall> hall;
+         std::unique_ptr<LivePluginStage> plugin;
++        // A gain stage, which holds no state, only its level.
++        bool gain = false;
++        double gainDb = 0.0;
+         // A limiter's output, reserved at build, so running the chain in
+         // the callback never allocates for it.
+         std::vector<std::vector<float>> scratch;
+@@ -135,7 +138,8 @@ class LiveSession
+     // reconstructs from these.
+     struct ChainSpec
+     {
+-        int kind = 0; // 0 eq, 1 limit, 2 reverb, 3 plate, 4 hall, 5 plugin
++        int kind = 0; // 0 eq, 1 limit, 2 reverb, 3 plate, 4 hall, 5 plugin, 6 gain
++        double gainDb = 0.0;
+         std::vector<dsp::Band> bands;
+         bool normalize = false;
+         dsp::LimiterSettings limiter;
+diff --git a/native/audiod/src/plan-limits.h b/native/audiod/src/plan-limits.h
+index 7dc4d270..06bb9ef4 100644
+--- a/native/audiod/src/plan-limits.h
++++ b/native/audiod/src/plan-limits.h
+@@ -19,6 +19,8 @@ constexpr double limitLookaheadMsMin = 0.1;
+ constexpr double limitLookaheadMsMax = 50;
+ constexpr double limitReleaseMsMin = 1;
+ constexpr double limitReleaseMsMax = 2000;
++constexpr double gainDbMin = -96;
++constexpr double gainDbMax = 24;
+ constexpr double reverbMixMin = 0;
+ constexpr double reverbMixMax = 1;
+ constexpr double reverbDecayMin = 0.05;
+diff --git a/native/audiod/src/plan.cpp b/native/audiod/src/plan.cpp
+index f5861ed8..1d66b29b 100644
+--- a/native/audiod/src/plan.cpp
++++ b/native/audiod/src/plan.cpp
+@@ -196,6 +196,13 @@ void validateInsert (const juce::var& insert, const std::string& path)
+         for (int i = 0; i < bands.size(); ++i)
+             validateBand (bands[i], path + ".bands[" + std::to_string (i) + "]");
+     }
++    else if (effect == "gain")
++    {
++        checkObject (insert,
++                     path,
++                     { { "effect", Kind::string, true },
++                       { "gain_db", Kind::number, true, limits::gainDbMin, limits::gainDbMax } });
++    }
+     else if (effect == "limit")
+     {
+         checkObject (insert,
+diff --git a/native/audiod/src/render.cpp b/native/audiod/src/render.cpp
+index cf5ad618..f73ebcf3 100644
+--- a/native/audiod/src/render.cpp
++++ b/native/audiod/src/render.cpp
+@@ -124,6 +124,10 @@ void applyInsert (const juce::var& insert,
+             throw std::runtime_error ("eq insert is missing \"normalize\"");
+         dsp::eq (channels, bands, (bool) normalize, sampleRate);
+     }
++    else if (effect == "gain")
++    {
++        dsp::applyGain (channels, requireNumber (insert, "gain_db", "gain insert"));
++    }
+     else if (effect == "limit")
+     {
+         dsp::LimiterSettings settings;
+diff --git a/scripts/gen-plan-limits.ts b/scripts/gen-plan-limits.ts
+index 884f4936..3531789d 100644
+--- a/scripts/gen-plan-limits.ts
++++ b/scripts/gen-plan-limits.ts
+@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+ import { dirname, join } from 'node:path';
+ import { fileURLToPath } from 'node:url';
+ import { z } from 'zod';
+-import { eqBandSchema, eqParams, hallParams, limitParams, plateParams, reverbParams } from '../src/schema/effects.js';
++import { eqBandSchema, eqParams, gainParams, hallParams, limitParams, plateParams, reverbParams } from '../src/schema/effects.js';
+ import { bitDepth, sampleRate } from '../src/schema/common.js';
+ 
+ // Emits native/audiod/src/plan-limits.h from the zod schemas.
+@@ -56,6 +56,7 @@ pair('eqBandwidth', band('bandwidth'));
+ pair('limitCeilingDb', objectBounds(limitParams, 'ceiling_db'));
+ pair('limitLookaheadMs', objectBounds(limitParams, 'lookahead_ms'));
+ pair('limitReleaseMs', objectBounds(limitParams, 'release_ms'));
++pair('gainDb', objectBounds(gainParams, 'gain_db'));
+ pair('reverbMix', objectBounds(reverbParams, 'mix'));
+ pair('reverbDecay', objectBounds(reverbParams, 'decay'));
+ pair('reverbPredelayMs', objectBounds(reverbParams, 'predelay_ms'));
+diff --git a/src/audiod/session.ts b/src/audiod/session.ts
+index 0586be27..a042e6c2 100644
+--- a/src/audiod/session.ts
++++ b/src/audiod/session.ts
+@@ -113,6 +113,10 @@ export const sessionInsertSchema = z.discriminatedUnion('effect', [
+     // monitoring, and the offline render stays exact.
+     horizon_db: z.number().positive(),
+   }),
++  z.strictObject({
++    effect: z.literal('gain'),
++    gain_db: z.number(),
++  }),
+   z.strictObject({
+     effect: z.literal('reverb'),
+     mix: z.number().min(0).max(1),
+diff --git a/src/graph/gain.test.ts b/src/graph/gain.test.ts
+new file mode 100644
+index 00000000..cc32b255
+--- /dev/null
++++ b/src/graph/gain.test.ts
+@@ -0,0 +1,75 @@
++import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { daemonBinary } from '../audiod/client.js';
++import { readWav, writeWavFloat32 } from '../audio/wav.js';
++import { buildLabels, explainLabel } from '../commands/build.js';
++import { check } from '../commands/check.js';
++import { createSong, createTrack } from '../commands/create.js';
++import { importAsset } from '../commands/import.js';
++import { init } from '../commands/init.js';
++
++// `gain` sets a level inside a chain, so what follows it hears the
++// signal at that level.
++
++const binary = (() => {
++  try {
++    return daemonBinary();
++  } catch {
++    return undefined;
++  }
++})();
++
++let root: string;
++
++beforeEach(async () => {
++  root = mkdtempSync(join(tmpdir(), 'field-gain-'));
++  init({ dir: root, name: 'gain' });
++  createSong(root, 'creek');
++  const path = join(root, '..', `field-gain-${Date.now()}.wav`);
++  writeWavFloat32(path, 48000, [new Float32Array(4800).fill(0.5)]);
++  try {
++    await importAsset(root, 'creek', path, 'tone');
++  } finally {
++    rmSync(path, { force: true });
++  }
++  createTrack(root, 'creek', 'a');
++});
++
++afterEach(() => {
++  rmSync(root, { recursive: true, force: true });
++});
++
++const chain = (lines: string[]) =>
++  writeFileSync(join(root, 'songs/creek/tracks/a.yaml'), ['name: a', 'inserts:', ...lines, 'inputs:', '  - audio: tone', ''].join('\n'));
++
++describe('the gain insert', () => {
++  it('keeps a mono track mono through a gain, so its pan law still applies', async () => {
++    chain(['  - effect: gain', '    gain_db: -3']);
++    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: a\n    pan: 0.5\n    pan_law: equal_power\n');
++    const clips = (await explainLabel(root, '//songs/creek/track:master')).parameters?.['clips'] as { pan_law?: string }[];
++    expect(clips).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
++  });
++
++  it('refuses a level outside −96 to +24 dB', async () => {
++    chain(['  - effect: gain', '    gain_db: 30']);
++    expect((await check(root)).ok).toBe(false);
++  });
++
++  describe.skipIf(binary === undefined)('rendered', () => {
++    it('scales every sample by its level, before what follows it in the chain', async () => {
++      chain(['  - effect: gain', '    gain_db: -6']);
++      await buildLabels(root, ['//songs/creek/track:a']);
++      const quieter = readWav(join(root, '.field/out/songs/creek/track/a.wav')).channels[0]![100]!;
++      expect(quieter).toBeCloseTo(0.5 * 10 ** (-6 / 20), 6);
++
++      // +12 dB into a −6 dB ceiling limits; the same level after the
++      // limiter would not.
++      chain(['  - effect: gain', '    gain_db: 12', '  - effect: limit', '    ceiling_db: -6']);
++      await buildLabels(root, ['//songs/creek/track:a']);
++      const limited = readWav(join(root, '.field/out/songs/creek/track/a.wav')).channels[0]![2400]!;
++      expect(limited).toBeLessThanOrEqual(10 ** (-6 / 20) + 1e-6);
++    });
++  });
++});
+diff --git a/src/graph/mono.ts b/src/graph/mono.ts
+index 4d2b3168..3d88a0fc 100644
+--- a/src/graph/mono.ts
++++ b/src/graph/mono.ts
+@@ -40,7 +40,7 @@ export function monoSources(project: LoadedProject, song: LoadedSong): (ref: str
+         child !== undefined &&
+         audible.length > 0 &&
+         !song.cables.some((c) => c.receiver === child.name && c.arrivals.length > 0) &&
+-        child.inserts.every((i) => !isHostedInsert(i) && (i.effect === 'eq' || i.effect === 'limit')) &&
++        child.inserts.every((i) => !isHostedInsert(i) && (i.effect === 'eq' || i.effect === 'limit' || i.effect === 'gain')) &&
+         audible.every((e) => e.pan === 0 && mono(entryRef(e, child.name)));
+     }
+     memo.set(ref, result);
+diff --git a/src/package/edit.test.ts b/src/package/edit.test.ts
+index faf95c61..0fad913b 100644
+--- a/src/package/edit.test.ts
++++ b/src/package/edit.test.ts
+@@ -82,7 +82,9 @@ describe('editing a song package', () => {
+     expect(read('tracks/bass/inserts/insert-b.yaml')).toBe('plugin: Crush\nau: aufx/crsh/Demo\nversion: "1.0"\nposition: 2\n');
+     expect(read('tracks/bass/inserts/insert-a.yaml')).toBe('effect: limit\nposition: 3\n');
+     const chain = loadProject(root).songs[0]!.tracks.find((t) => t.data.name === 'bass')!.data.inserts;
+-    expect(chain.map((i) => ('plugin' in i ? i.plugin : i.effect))).toEqual(['eq', 'Crush', 'limit']);
++    // The EQ at its defaults plays nothing, so the chain Field plays is
++    // the other two, in position order.
++    expect(chain.map((i) => ('plugin' in i ? i.plugin : i.effect))).toEqual(['Crush', 'limit']);
+   });
+ 
+   it('appends after a disabled insert, so the new one plays last', () => {
+diff --git a/src/package/eq.ts b/src/package/eq.ts
+index d9213d38..ee29bcd7 100644
+--- a/src/package/eq.ts
++++ b/src/package/eq.ts
+@@ -98,7 +98,10 @@ export function eqInsert(
+         bandwidth: clamp(b.bandwidth, 0.1, 16),
+       }),
+     );
+-  if (bands.length === 0) return undefined;
++  // A bell or a shelf at 0 dB passes the signal as it is, so an EQ of
++  // only those plays nothing, and its compensation is 0 dB too.
++  const flat = bands.every((b) => b.gain_db === 0 && b.type !== 'highpass' && b.type !== 'lowpass');
++  if (bands.length === 0 || flat) return undefined;
+   // `normalize: false` is Field's own key, which the app reads past and
+   // plays compensated.
+   return { effect: 'eq', bands, normalize: settings['normalize'] !== false };
+diff --git a/src/package/read.test.ts b/src/package/read.test.ts
+index 8c37b162..3c30888b 100644
+--- a/src/package/read.test.ts
++++ b/src/package/read.test.ts
+@@ -205,7 +205,21 @@ describe('reading a song package', () => {
+ 
+   it('plays several EQs in chain order, each its own, and the master section last', async () => {
+     write('tracks/track-1/track.yaml', 'name: track-1\n');
+-    write('tracks/track-1/inserts/eq.yaml', 'effect: eq\nposition: 1\n');
++    write(
++      'tracks/track-1/inserts/eq.yaml',
++      'effect: eq\nposition: 1\nbanks:\n  a:\n' +
++        [
++          '    - { type: highpass, enabled: false, frequency: 30, bandwidth: 1.9 }',
++          '    - { type: lowshelf, frequency: 90, gain_db: 2 }',
++          '    - { type: bell, enabled: false, frequency: 220 }',
++          '    - { type: bell, enabled: false, frequency: 500 }',
++          '    - { type: bell, enabled: false, frequency: 1200 }',
++          '    - { type: bell, enabled: false, frequency: 3200 }',
++          '    - { type: highshelf, enabled: false, frequency: 8000 }',
++          '    - { type: lowpass, enabled: false, frequency: 18000, bandwidth: 1.9 }',
++        ].join('\n') +
++        '\n',
++    );
+     write(
+       'tracks/track-1/inserts/insert-extra.yaml',
+       'effect: eq\nposition: 0.5\ncontrol: own\nmode: fyra\nbank: b\nbanks:\n  b:\n' +
+@@ -222,12 +236,22 @@ describe('reading a song package', () => {
+         '\n',
+     );
+     write('tracks/track-1/eq.yaml', 'effect: eq\nbanks: { a: [] }\n'); // retired, ignored
+-    write('tracks/master/inserts/insert-m.yaml', 'effect: eq\nposition: 0\ncontrol: own\n');
++    write('tracks/master/inserts/insert-m.yaml', 'effect: eq\nposition: 0\ncontrol: own\nbanks:\n  a:\n' +
++      [
++        '    - { type: highpass, frequency: 40, bandwidth: 1.9 }',
++        '    - { type: lowshelf, enabled: false, frequency: 90 }',
++        '    - { type: bell, enabled: false, frequency: 220 }',
++        '    - { type: bell, enabled: false, frequency: 500 }',
++        '    - { type: bell, enabled: false, frequency: 1200 }',
++        '    - { type: bell, enabled: false, frequency: 3200 }',
++        '    - { type: highshelf, enabled: false, frequency: 8000 }',
++        '    - { type: lowpass, enabled: false, frequency: 18000, bandwidth: 1.9 }',
++      ].join('\n') + '\n');
+     write('tracks/master/inserts/mastering.yaml', 'effect: mastering\nposition: 1\nbands_on: true\nceiling_db: -0.5\n');
+     lane('master', 'track-1');
+     expect((await check(root)).ok).toBe(true);
+     const eqs = track('track-1').inserts;
+-    expect(eqs.map((i) => ('bands' in i ? i.bands.length : 0))).toEqual([2, 6]);
++    expect(eqs.map((i) => ('bands' in i ? i.bands.length : 0))).toEqual([2, 1]);
+     expect(eqs[0]).toEqual({
+       effect: 'eq',
+       normalize: true,
+@@ -236,8 +260,28 @@ describe('reading a song package', () => {
+         { type: 'bell', frequency: 500, gain_db: -3, bandwidth: 2 },
+       ],
+     });
+-    expect(track('master').inserts.map((i) => ('effect' in i ? i.effect : i.plugin))).toEqual(['eq', 'eq', 'limit']);
+-    expect(track('master').inserts[2]).toMatchObject({ ceiling_db: -0.5 });
++    // The master section's own EQ is at its defaults and plays nothing;
++    // the extra EQ before it plays its high-pass.
++    expect(track('master').inserts.map((i) => ('effect' in i ? i.effect : i.plugin))).toEqual(['eq', 'limit']);
++    expect(track('master').inserts[1]).toMatchObject({ ceiling_db: -0.5 });
++  });
++
++  it("plays the app's gain, a fader off the lane, and the master's output fader as Field's gain", async () => {
++    write('tracks/track-1/inserts/gain.yaml', 'effect: gain\nposition: 1\npower: true\ngain_db: 4\n');
++    write('tracks/track-1/inserts/fader-2.yaml', 'effect: fader\nposition: 2\npower: true\ngain_db: -3\n');
++    write('tracks/track-1/inserts/off.yaml', 'effect: gain\nposition: 3\npower: false\ngain_db: 9\n');
++    write('tracks/master/track.yaml', 'name: master\noutput_gain_db: -6\n');
++    write('tracks/master/inserts/mastering.yaml', 'effect: mastering\nposition: 1\nbands_on: true\nceiling_db: -1\n');
++    lane('master', 'track-1');
++    expect(await messages()).toEqual([]);
++    expect(track('track-1').inserts).toEqual([
++      { effect: 'gain', gain_db: 4 },
++      { effect: 'gain', gain_db: -3 },
++    ]);
++    expect(track('master').inserts).toEqual([
++      { effect: 'gain', gain_db: -6 },
++      expect.objectContaining({ effect: 'limit', ceiling_db: -1 }),
++    ]);
+   });
+ 
+   it("fails a channel with two EQs of its own, and warns of effects it doesn't play", async () => {
+diff --git a/src/package/read.ts b/src/package/read.ts
+index 1264ec52..14bed9ed 100644
+--- a/src/package/read.ts
++++ b/src/package/read.ts
+@@ -650,11 +650,16 @@ function channelInserts(at: (rel: string) => string, folder: string, onMaster: b
+     }
+     if ((effect === 'fader' || effect === 'pan') && data['control'] === 'lane') continue;
+     if (data['power'] === false) continue;
++    // The app's gain and a fader that isn't the lane's both set a level in
++    // the chain, which Field's gain plays.
++    if (effect === 'gain' || effect === 'fader') {
++      const gain = Math.min(effect === 'gain' ? 12 : 6, Math.max(-96, num(data['gain_db']) ?? 0));
++      if (gain !== 0) inserts.push({ effect: 'gain', gain_db: gain });
++      continue;
++    }
+     if (effect === 'mastering') continue; // the master's, read there
+     const neutral =
+-      (effect === 'gain' || effect === 'fader') && (num(data['gain_db']) ?? 0) === 0
+-        ? true
+-        : effect === 'pan' && (num(data['pan']) ?? 0) === 0 && (num(data['width']) ?? 1) === 1 && (num(data['stereoize']) ?? 0) === 0;
++      effect === 'pan' && (num(data['pan']) ?? 0) === 0 && (num(data['width']) ?? 1) === 1 && (num(data['stereoize']) ?? 0) === 0;
+     if (!neutral) warn(file, `is a ${effect}, ${NOT_YET}`);
+   }
+   return inserts;
+@@ -691,11 +696,17 @@ function masterInserts(
+   if (power && map(dynamics['compressor'])['comp'] === true) {
+     warn(file, `has the bus compressor in, ${NOT_YET} — it plays through the Fyra Mastering Audio Unit once Field hosts it`);
+   }
+-  if (outputGain !== 0) warn(`${folder}/track.yaml`, `sets the output fader to ${outputGain} dB, ${NOT_YET}`);
++  // The output fader plays after the dynamics and before the limiter.
++  const fader = Math.min(3, Math.max(-6, outputGain));
+   const limiter = section ?? firstOf('limit');
+   const ceiling = Math.min(0, Math.max(-6, num(limiter?.['ceiling_db']) ?? (limiter === undefined ? 0 : -1)));
+   // The master's other inserts play before its section, which is last.
+-  return [...inserts, ...(eq !== undefined ? [eq] : []), { effect: 'limit', ceiling_db: ceiling }];
++  return [
++    ...inserts,
++    ...(eq !== undefined ? [eq] : []),
++    ...(fader !== 0 ? [{ effect: 'gain', gain_db: fader }] : []),
++    { effect: 'limit', ceiling_db: ceiling },
++  ];
+ }
+ 
+ function neutralBands(bands: unknown): boolean {
+diff --git a/src/package/write.test.ts b/src/package/write.test.ts
+index e74da753..a2f6da06 100644
+--- a/src/package/write.test.ts
++++ b/src/package/write.test.ts
+@@ -226,6 +226,17 @@ describe('field song convert', () => {
+     expect(tracks().get('hi')!.inputs[0]).toMatchObject({ at: 192000, duration: 192000 });
+   });
+ 
++  it("writes a gain above the app's +12 dB as gains that add to it, which read back as the level", async () => {
++    await source('riff', 1000, () => 0.25);
++    createTrack(root, 'creek', 'keys');
++    trackFile('creek', 'keys', ['inserts:', '  - effect: gain', '    gain_db: 24', '  - effect: limit', 'inputs:', '  - audio: riff']);
++    trackFile('creek', 'master', ['inputs:', '  - track: keys']);
++    convertSong(root, 'creek');
++    expect(readFileSync(join(root, 'songs/creek.field/tracks/keys/inserts/insert-1-2.yaml'), 'utf8')).toBe('effect: gain\nposition: 1.5\ngain_db: 12\n');
++    const chain = tracks().get('keys')!.inserts.map((i) => ('effect' in i ? [i.effect, 'gain_db' in i ? i.gain_db : undefined] : []));
++    expect(chain).toEqual([['gain', 12], ['gain', 12], ['limit', undefined]]);
++  });
++
+   describe.skipIf(binary === undefined)('rendered', () => {
+     it("renders the converted song's output as the song did, but for the app's 5 ms fades at each take's edges", async () => {
+       await legacySong(false);
+diff --git a/src/package/write.ts b/src/package/write.ts
+index 900a48a9..5efeb804 100644
+--- a/src/package/write.ts
++++ b/src/package/write.ts
+@@ -78,6 +78,9 @@ function eqRecord(insert: Extract<Insert, { effect: 'eq' }>, position: number, e
+   };
+ }
+ 
++// The most a gain insert in the app sets.
++const APP_GAIN_MAX = 12;
++
+ // Any other insert keeps Field's own keys, beside its place in the chain.
+ // Field's reverb is Freeverb, which the app's `reverb` isn't, so it takes
+ // its own name.
+@@ -163,6 +166,18 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+         const extra = isOutput || eqs++ > 0;
+         if (extra) version = Math.max(version, EQ_INSERTS_VERSION);
+         files.set(`${folder}/inserts/${i === 0 && !extra ? 'eq' : id}.yaml`, yamlText(eqRecord(insert, i + 1, extra)));
++      } else if (!isHostedInsert(insert) && insert.effect === 'gain' && insert.gain_db > APP_GAIN_MAX) {
++        // The app's gain stops at +12 dB, so a higher level is a chain of
++        // gains whose levels add to it, each at a place of its own between
++        // this insert's and the next, so both programs play the same level.
++        const steps = Math.ceil(insert.gain_db / APP_GAIN_MAX);
++        for (let k = 0; k < steps; k++) {
++          const level = k < steps - 1 ? APP_GAIN_MAX : insert.gain_db - APP_GAIN_MAX * (steps - 1);
++          files.set(
++            `${folder}/inserts/${id}${k === 0 ? '' : `-${k + 1}`}.yaml`,
++            yamlText({ effect: 'gain', position: i + 1 + k / steps, gain_db: level }),
++          );
++        }
+       } else {
+         files.set(`${folder}/inserts/${id}.yaml`, yamlText(insertRecord(insert, i + 1)));
+       }
+diff --git a/src/schema/effects.ts b/src/schema/effects.ts
+index eae4c4c7..79fbdc5c 100644
+--- a/src/schema/effects.ts
++++ b/src/schema/effects.ts
+@@ -28,6 +28,13 @@ export const limitParams = {
+   release_ms: z.number().min(1).max(2000).default(100),
+ };
+ 
++// gain: a level in the chain, so an effect after it hears the signal at
++// that level, as the Field app's gain and fader inserts and its master's
++// output fader play.
++export const gainParams = {
++  gain_db: z.number().min(-96).max(24).default(0),
++};
++
+ // reverb: Freeverb, deterministic; decay is T60 in seconds and the output
+ // grows by the tail (effects.md §2).
+ export const reverbParams = {
+@@ -86,6 +93,7 @@ export const hallParams = {
+ export const effectInsertSchema = z.discriminatedUnion('effect', [
+   z.strictObject({ effect: z.literal('eq'), ...eqParams }),
+   z.strictObject({ effect: z.literal('limit'), ...limitParams }),
++  z.strictObject({ effect: z.literal('gain'), ...gainParams }),
+   z.strictObject({ effect: z.literal('reverb'), ...reverbParams }),
+   z.strictObject({ effect: z.literal('plate'), ...plateParams }),
+   z.strictObject({ effect: z.literal('hall'), ...hallParams }),
+@@ -172,6 +180,7 @@ export const insertOrder: KeyOrder = {
+     'params',
+     'bands',
+     'normalize',
++    'gain_db',
+     'ceiling_db',
+     'lookahead_ms',
+     'release_ms',
