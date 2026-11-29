@@ -98,9 +98,9 @@ async function scaffold(root: string): Promise<void> {
     ].join('\n'),
   );
   writeFileSync(
-    join(root, 'songs/opener/tracks/main.yaml'),
+    join(root, 'songs/opener/tracks/master.yaml'),
     [
-      'name: main',
+      'name: master',
       'inserts:',
       '  - effect: limit',
       '    ceiling_db: -1',
@@ -162,8 +162,8 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
 
   it('renders a non-looping session byte-identically to the offline stem', async () => {
     await scaffold(root);
-    const offline = await buildLabels(root, ['//songs/opener/track:main']);
-    const artifact = offline.find((o) => o.label.endsWith('track:main'))!.outputPath!;
+    const offline = await buildLabels(root, ['//songs/opener/track:master']);
+    const artifact = offline.find((o) => o.label.endsWith('track:master'))!.outputPath!;
 
     const { session } = await compileSession(root, 'opener');
     const sessionPath = join(root, 'session.json');
@@ -198,7 +198,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
       expect(playing.live).toBe(true);
       expect(playing.sample).toBeGreaterThan(0);
 
-      await client.ramp('main', 0, -9, 10);
+      await client.ramp('master', 0, -9, 10);
       await client.locate(0);
       await client.stop();
       const stopped = await client.status();
@@ -218,14 +218,14 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     await scaffold(root);
     const { session: before } = await compileSession(root, 'opener');
 
-    const mainPath = join(root, 'songs/opener/tracks/main.yaml');
+    const mainPath = join(root, 'songs/opener/tracks/master.yaml');
     const mainYaml = readFileSync(mainPath, 'utf8');
     writeFileSync(mainPath, mainYaml.replace('gain_db: -6', 'gain_db: -12'));
     const { session: gained } = await compileSession(root, 'opener');
     const rampEdit = diffSessions(before, gained);
     expect(rampEdit).toEqual({
       kind: 'ramps',
-      ramps: [{ track: 'main', input: 2, gain_db: -12 }],
+      ramps: [{ track: 'master', input: 2, gain_db: -12 }],
     });
 
     writeFileSync(mainPath, mainYaml.replace('at: 30000', 'at: 36000'));
@@ -269,7 +269,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
       // retires. The edit is real (a moved placement, minjudd's
       // finding): a copy of the playing session would pass these
       // assertions even if loadSession ignored its argument.
-      const mainPath = join(root, 'songs/opener/tracks/main.yaml');
+      const mainPath = join(root, 'songs/opener/tracks/master.yaml');
       writeFileSync(
         mainPath,
         readFileSync(mainPath, 'utf8').replace('at: 30000', 'at: 36000'),
@@ -345,9 +345,9 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     await importAsset(root, 'opener', tone, 'tone');
     rmSync(tone);
     writeFileSync(
-      join(root, 'songs/opener/tracks/main.yaml'),
+      join(root, 'songs/opener/tracks/master.yaml'),
       [
-        'name: main',
+        'name: master',
         'inserts:',
         '  - effect: limit',
         '  - effect: plate',
@@ -364,7 +364,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     );
 
     const { session } = await compileSession(root, 'opener');
-    expect(session.tracks.find((t) => t.name === 'main')!.chain[1]).toMatchObject({
+    expect(session.tracks.find((t) => t.name === 'master')!.chain[1]).toMatchObject({
       effect: 'plate',
       modulation: 0.3,
     });
@@ -381,8 +381,8 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     const livePath = join(root, 'live.wav');
     await execFileAsync(binary!, ['--render-live', sessionPath, livePath], { cwd: root });
 
-    const offline = await buildLabels(root, ['//songs/opener/track:main']);
-    const artifact = offline.find((o) => o.label.endsWith('track:main'))!.outputPath!;
+    const offline = await buildLabels(root, ['//songs/opener/track:master']);
+    const artifact = offline.find((o) => o.label.endsWith('track:master'))!.outputPath!;
     expect(wavData(livePath).equals(wavData(artifact))).toBe(true);
   });
 
@@ -400,9 +400,9 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     await importAsset(root, 'opener', tone, 'tone');
     rmSync(tone);
     writeFileSync(
-      join(root, 'songs/opener/tracks/main.yaml'),
+      join(root, 'songs/opener/tracks/master.yaml'),
       [
-        'name: main',
+        'name: master',
         'inserts:',
         '  - effect: hall',
         '    decay: 1.5',
@@ -421,7 +421,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     );
 
     const { session } = await compileSession(root, 'opener');
-    const chain = session.tracks.find((t) => t.name === 'main')!.chain;
+    const chain = session.tracks.find((t) => t.name === 'master')!.chain;
     expect(chain[0]).toMatchObject({ effect: 'hall', modulation: 0.3 });
     // The longest band governs the extent (decision 5): decay_low 1.3
     // rings 1.95 s, so the natural length is content + predelay +
@@ -435,8 +435,8 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     const livePath = join(root, 'live.wav');
     await execFileAsync(binary!, ['--render-live', sessionPath, livePath], { cwd: root });
 
-    const offline = await buildLabels(root, ['//songs/opener/track:main']);
-    const artifact = offline.find((o) => o.label.endsWith('track:main'))!.outputPath!;
+    const offline = await buildLabels(root, ['//songs/opener/track:master']);
+    const artifact = offline.find((o) => o.label.endsWith('track:master'))!.outputPath!;
     expect(wavData(livePath).equals(wavData(artifact))).toBe(true);
   });
 
@@ -460,8 +460,8 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
       ['name: low', 'rate: 44100', 'inputs:', '  - audio: tone44', '    anchor: absolute', '    at: 0', ''].join('\n'),
     );
     writeFileSync(
-      join(root, 'songs/opener/tracks/main.yaml'),
-      ['name: main', 'inputs:', '  - track: low', '    anchor: absolute', '    at: 0', ''].join('\n'),
+      join(root, 'songs/opener/tracks/master.yaml'),
+      ['name: master', 'inputs:', '  - track: low', '    anchor: absolute', '    at: 0', ''].join('\n'),
     );
 
     // Cold: the conversion is uncached, so the child evaluates live at
@@ -479,8 +479,8 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     // The decision-1 golden: the engine's materialized edge conversion
     // is the same kernel on the same samples the offline convert node
     // runs, so the bytes cannot differ.
-    const offline = await buildLabels(root, ['//songs/opener/track:main']);
-    const artifact = offline.find((o) => o.label.endsWith('track:main'))!.outputPath!;
+    const offline = await buildLabels(root, ['//songs/opener/track:master']);
+    const artifact = offline.find((o) => o.label.endsWith('track:master'))!.outputPath!;
     expect(wavData(livePath).equals(wavData(artifact))).toBe(true);
 
     // Warm: the conversion is cached now, so it freezes to a file
@@ -488,7 +488,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     // come out — the clean case's first proof, not a re-confirmation.
     const warm = await compileSession(root, 'opener');
     expect(warm.dirty).toEqual([]);
-    expect(warm.session.tracks.map((t) => t.name)).toEqual(['main']);
+    expect(warm.session.tracks.map((t) => t.name)).toEqual(['master']);
     expect(diffSessions(cold.session, warm.session)).toEqual({ kind: 'swap' });
     const warmPath = join(root, 'warm-session.json');
     writeFileSync(warmPath, JSON.stringify(warm.session));
@@ -516,8 +516,8 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     await importAsset(root, 'opener', tone, 'tone');
     rmSync(tone);
     writeFileSync(
-      join(root, 'songs/opener/tracks/main.yaml'),
-      ['name: main', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
+      join(root, 'songs/opener/tracks/master.yaml'),
+      ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
     );
 
     const { session } = await compileSession(root, 'opener');
@@ -568,8 +568,8 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     await importAsset(root, 'opener', tone, 'tone');
     rmSync(tone);
     writeFileSync(
-      join(root, 'songs/opener/tracks/main.yaml'),
-      ['name: main', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
+      join(root, 'songs/opener/tracks/master.yaml'),
+      ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
     );
 
     const { session } = await compileSession(root, 'opener');
@@ -628,7 +628,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
 
     // One build later the same compile serves wash as its cached stem —
     // one file window at unity, no chain — and reports nothing dirty.
-    await buildLabels(root, ['//songs/opener/track:main']);
+    await buildLabels(root, ['//songs/opener/track:master']);
     const warm = await compileSession(root, 'opener');
     expect(warm.dirty).toEqual([]);
     const wash = warm.session.tracks.find((t) => t.name === 'wash')!;
@@ -645,8 +645,8 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     // The decision-4 golden: the frozen session renders byte-identically
     // to the offline artifact — the swap between cached and live is
     // inaudible because there is no difference to hear.
-    const offline = await buildLabels(root, ['//songs/opener/track:main']);
-    const artifact = offline.find((o) => o.label.endsWith('track:main'))!.outputPath!;
+    const offline = await buildLabels(root, ['//songs/opener/track:master']);
+    const artifact = offline.find((o) => o.label.endsWith('track:master'))!.outputPath!;
     const sessionPath = join(root, 'frozen-session.json');
     writeFileSync(sessionPath, JSON.stringify(warm.session));
     const livePath = join(root, 'frozen-live.wav');

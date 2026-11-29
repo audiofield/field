@@ -16,7 +16,7 @@ later feature.
 
 A project is an album-shaped workspace: one or more songs plus shared
 material reused across them. Songs are packages; shared material is a
-library; build labels address both (`//songs/opener/track:main`,
+library; build labels address both (`//songs/opener/track:master`,
 `//shared/asset:rain`).
 
 ```text
@@ -101,7 +101,7 @@ directory with that extension as one item, so you can AirDrop a session
 to a Mac and copy it into a project's `songs/` as it is. Field reads
 `songs/creek.field/` as the song `creek`: its `song.yaml` says
 `name: creek`, and its labels and selectors spell the slug alone, as in
-`field play creek/track:main`. A project can't hold `songs/creek/` and
+`field play creek/track:master`. A project can't hold `songs/creek/` and
 `songs/creek.field/` at once, because both would be the song `creek`.
 Commands that write into a song, such as `field track create` and
 `field import`, write into whichever of the two directories holds it.
@@ -169,8 +169,9 @@ Field reads the package into the song its own layout would hold, so
 `field check`, `field build`, `field play`, and `field arrangement` work
 on it as on any song:
 
-- **The output** is the track `main`, whatever the package calls its
-  folder, and a track is named by its folder, such as
+- **The output** is the track `master`, which a package keeps in
+  `tracks/master/`, or in `tracks/main/` before version 16. Every other
+  track is named by its folder, such as
   `track-20261121-191403-5c595342` or `group-1`. A parent's lanes become
   its `track:` inputs, in the order the app shows them.
 - **A track plays its parts.** Where parts overlap, the part raised last
@@ -213,7 +214,7 @@ alone. Edit a package in the app, and play it in Field.
 
 The track is the structural primitive: structure, local time, and the
 mixer are one tree of track files, and the song itself is the track
-named `main`. The track file, its entry kinds, placement, nesting,
+named `master`. The track file, its entry kinds, placement, nesting,
 levels, local time and rate, and sends are described in
 [tracks.md](tracks.md).
 

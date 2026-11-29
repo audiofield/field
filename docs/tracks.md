@@ -3,7 +3,7 @@
 The track is Field's one structural primitive. Every definition is a
 track: an instrument is a leaf track carrying its program, an effect is
 an insert on a track, a submix is a track placing other tracks, and the
-song itself is the track named `main`. Structure, local time, and the
+song itself is the track named `master`. Structure, local time, and the
 mixer are all the same tree.
 
 This page describes the track file and the tree it builds. For how
@@ -153,8 +153,8 @@ creek is the working example: the song is three passes of a four-bar
 phrase, and the structure says so directly —
 
 ```yaml
-# songs/creek/tracks/main.yaml (abridged)
-name: main
+# songs/creek/tracks/master.yaml (abridged)
+name: master
 inputs:
   - track: phrase
     at: [1]
@@ -208,7 +208,7 @@ Field app on iOS writes `pan_law: equal_power` on a lane that pans that
 way.
 
 ```yaml
-# songs/creek/tracks/main.yaml
+# songs/creek/tracks/master.yaml
 inputs:
   - track: lead-vocal
     pan: -0.3
@@ -223,7 +223,7 @@ source balances, so `explain` reports it as a balance.
 ```console
 $ field explain creek/track:lead-vocal
 ...
-reaches: track:main 0.0 dB, pan -0.3 equal power
+reaches: track:master 0.0 dB, pan -0.3 equal power
 ```
 
 ## Inserts are content
@@ -306,11 +306,14 @@ generators").
 
 ## The output track
 
-The track named `main` is the song's output. It carries the song's
+The track named `master` is the song's output, `tracks/master.yaml`,
+named as music and the Field app on iOS name it. The name `main`, which
+the output had before, is reserved, so `field check` fails a track
+called `main` and says to rename it `master`. It carries the song's
 declared `length` and `loop` and renders exactly that long, with `loop:`
 folding the overhang back onto the start. A bare song reference resolves
 to it: `field play creek` evaluates the song live in the engine rooted
-at `main` (realtime.md decision 8), and `field play creek/track:main`
+at `master` (realtime.md decision 8), and `field play creek/track:master`
 plays the built artifact of the same tree. Either spelling plays on
 any device: when the output cannot switch to the song's rate, live
 delivery converts through the project's own resampler
@@ -424,7 +427,7 @@ with everything else it plays.
 The receive's action key re-keys on exactly what §19 names — sender
 content, gain, tap and arrivals — and on nothing else. A send-level
 tweak re-renders the receiver and whatever consumes it, never the
-sender: in creek, a reverb-send tweak rebuilds `space` and `main` while
+sender: in creek, a reverb-send tweak rebuilds `space` and `master` while
 every other stem stays a cache hit. `field explain` shows a cable from
 either end, because the edge's gain is part of a level answer neither
 track file holds in full.

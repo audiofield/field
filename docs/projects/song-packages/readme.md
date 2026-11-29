@@ -8,7 +8,7 @@ priority: now
 **Status:** Layer 1 of §6, the reader for songs of one segment and the
 refusal to write, is built. Every session on the author's devices, ten
 at versions 16 and 17, passes `field check` and builds, and three tracks
-match the app's frame counts exactly (§9).
+match the app's frame counts exactly (§8).
 
 **Goal:** a session the Field app on iPhone or iPad saves opens in Field
 as it is: `field check` passes, and `field build` and `field play` play
@@ -66,7 +66,7 @@ is Field's own layout. Field then does three things with a package:
 | --- | --- |
 | `song.yaml`: `name`, `title`, `rate`, `version` | `song.yaml`'s `name`, `title`, and `rate`. The identity keys (`id`, `created_at`, `position`, `has_custom_name`, `forked_from`) are the app's and play no part |
 | `time/<id>.yaml`: sources, additions, and removals | The song's `time:`: each stretch the additions make becomes a tempo and meter event at its start (§2.3) |
-| `tracks/master/` | The output track, `main` |
+| `tracks/master/` | The output track, `master` |
 | `tracks/<id>/track.yaml` | A track named by its id. `type: group`, or any `inputs/` file, makes it a group. `title`, `color`, and `lanes` are the app's display and play no part |
 | `tracks/<parent>/inputs/<child>.yaml` | A `track: <child>` input on the parent, in `position` order, with `gain_db`, `pan`, `pan_law`, and `mute` |
 | `tracks/<id>/input.yaml` | Nothing: it is the app's recording gain, which plays no part in a mix |
@@ -180,6 +180,28 @@ engine's one way of placing audio, and makes `field arrangement` show
 what plays. The cost is that Field's fades at a seam are linear where the
 app's are equal power, a difference of a few milliseconds at each seam.
 
+### 3.4 Both programs balance along Field's cosine (DECIDED, 2026-11-29, Justin)
+
+The app's balance lowered the far side linearly, to half at a pan of
+0.5, and Field's lowers it along a cosine, to about 0.71 at the same
+pan, so a panned track sounded different in each. Both use the cosine:
+it moves the image gently across the small pans most tracks sit at, and
+Field's renders, tests, and examples rely on it. The app has since
+moved to the cosine too. Rejected: Field taking the
+app's linear law, which would re-render every panned stem for a law
+chosen only because the mixer the app uses plays it natively.
+
+### 3.5 The output is `master` (DECIDED, 2026-11-29, Justin)
+
+The song's output is the track `master`, as the app names it and as
+music does, and `main` is reserved so no track takes the old name.
+Field is in alpha with no songs to keep, so nothing reads `main` as
+`master`. Rejected: keeping `main` until Field writes packages, so the
+app's reader of Field's own layout, which reads `tracks/main.yaml`,
+would keep finding the output. Field's own layout reaches the app
+through `field song package` instead (§2.6), and the app's reader of
+that layout can learn `tracks/master.yaml`.
+
 ## 4 Acceptance criteria
 
 - A session the app saved at version 16, with several tracks, a group,
@@ -218,15 +240,11 @@ the engine changes for the first layer except a gain stage.
 
 ## 7 Open questions
 
-- **The balance pan law.** The app's balance lowers the far side
-  linearly, to half at a pan of 0.5, and Field's lowers it along a
-  cosine, to about 0.71 at the same pan. Until one changes, a panned
-  track sounds different in each.
 - **Channel effects with no Audio Unit.** The app's filter, compressor,
   delay, and reverb aren't Audio Units. Field can wait for units, or
   build effects of its own that play the same.
 
-## 9 Layer 1, as built
+## 8 Layer 1, as built
 
 - **Tested against real sessions.** Ten sessions the app saved, copied
   from iCloud into a scratch project, pass `field check` with warnings

@@ -3,6 +3,7 @@ import { extname, join } from 'node:path';
 import { resolveRecordTarget } from '../commands/record.js';
 import { findProjectRoot, loadProject, type LoadedSong } from '../model/project.js';
 import { instrumentPath } from '../sc/voice/host.js';
+import { SONG_OUTPUT_NAME } from '../labels.js';
 
 // A bare instrument name resolves on the project's instruments shelf, as a
 // supercollider: entry's source does; a path resolves from the project
@@ -138,7 +139,7 @@ function effectsAbove(song: LoadedSong, name: string): string[] {
     const onPath = new Set(path).add(trackName);
     for (const entry of track.inputs) if (entry.track !== undefined) visit(entry.track, effects, onPath);
   };
-  visit('main', [], new Set());
+  visit(SONG_OUTPUT_NAME, [], new Set());
   return [...found];
 }
 

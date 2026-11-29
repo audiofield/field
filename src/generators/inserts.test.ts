@@ -83,9 +83,9 @@ describe('track inserts', () => {
     // parent and leaves this stem alone — which is the pre-fader property
     // surviving the retirement of the thing that used to carry it.
     writeFileSync(
-      join(root, 'songs/creek/tracks/main.yaml'),
+      join(root, 'songs/creek/tracks/master.yaml'),
       [
-        'name: main',
+        'name: master',
         'inputs:',
         '  - track: drums',
         '    at: 0',
@@ -124,9 +124,9 @@ describe("the output track's chain (what the master chain became)", () => {
     // stage (nested-tracks.md §1.13) and the reason no separate field
     // survived the retirement.
     writeFileSync(
-      join(root, 'songs/creek/tracks/main.yaml'),
+      join(root, 'songs/creek/tracks/master.yaml'),
       [
-        'name: main',
+        'name: master',
         'inserts:',
         '  - effect: limit',
         '    ceiling_db: -3',
@@ -137,8 +137,8 @@ describe("the output track's chain (what the master chain became)", () => {
         '',
       ].join('\n'),
     );
-    const outcomes = await buildLabels(root, ['//songs/creek/track:main']);
-    const out = outcomes.find((o) => o.label.endsWith('track:main'))!;
+    const outcomes = await buildLabels(root, ['//songs/creek/track:master']);
+    const out = outcomes.find((o) => o.label.endsWith('track:master'))!;
     const ceiling = Math.pow(10, -3 / 20);
     for (const channel of readWav(out.outputPath!).channels) {
       for (const v of channel) expect(Math.abs(v)).toBeLessThanOrEqual(ceiling + 1e-6);
@@ -151,22 +151,22 @@ describe("the output track's chain (what the master chain became)", () => {
       runs.push(node.label.name);
       writeFileSync(outputPath, 'out');
     };
-    const path = join(root, 'songs/creek/tracks/main.yaml');
+    const path = join(root, 'songs/creek/tracks/master.yaml');
     writeFileSync(
       path,
-      ['name: main', 'inputs:', '  - track: drums', '    at: 0', ''].join('\n'),
+      ['name: master', 'inputs:', '  - track: drums', '    at: 0', ''].join('\n'),
     );
-    await buildLabels(root, ['//songs/creek/track:main'], runner);
-    expect(runs).toEqual(['drums', 'main']);
+    await buildLabels(root, ['//songs/creek/track:master'], runner);
+    expect(runs).toEqual(['drums', 'master']);
 
     writeFileSync(
       path,
       readFileSync(path, 'utf8').replace(
-        'name: main\n',
-        'name: main\ninserts:\n  - effect: limit\n    ceiling_db: -1\n',
+        'name: master\n',
+        'name: master\ninserts:\n  - effect: limit\n    ceiling_db: -1\n',
       ),
     );
-    await buildLabels(root, ['//songs/creek/track:main'], runner);
-    expect(runs).toEqual(['drums', 'main', 'main']);
+    await buildLabels(root, ['//songs/creek/track:master'], runner);
+    expect(runs).toEqual(['drums', 'master', 'master']);
   });
 });

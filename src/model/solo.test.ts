@@ -30,7 +30,7 @@ const song = (): LoadedSong =>
     name: 'creek',
     dir: 'songs/creek',
     tracks: [
-      track('main', [entry({ track: 'bed' }), entry({ audio: 'vox' })]),
+      track('master', [entry({ track: 'bed' }), entry({ audio: 'vox' })]),
       track('bed', [entry({ track: 'drums' }), entry({ track: 'keys' })]),
       track('drums', [entry({ audio: 'kit' })]),
       track('keys', [entry({ audio: 'piano' })]),
@@ -48,7 +48,7 @@ describe('solo', () => {
     applySolo(s, 'drums');
     const by = new Map(s.tracks.map((t) => [t.data.name, t.data.inputs]));
     // main carries only the path to the solo: the vocal drops.
-    expect(by.get('main')!.map((e) => e.track)).toEqual(['bed']);
+    expect(by.get('master')!.map((e) => e.track)).toEqual(['bed']);
     // bed keeps drums, drops keys.
     expect(by.get('bed')!.map((e) => e.track)).toEqual(['drums']);
     // the soloed subtree is untouched.
@@ -64,7 +64,7 @@ describe('solo', () => {
     const s = song();
     applySolo(s, 'bed');
     const by = new Map(s.tracks.map((t) => [t.data.name, t.data.inputs]));
-    expect(by.get('main')!.map((e) => e.track)).toEqual(['bed']);
+    expect(by.get('master')!.map((e) => e.track)).toEqual(['bed']);
     expect(by.get('bed')!).toHaveLength(2); // drums AND keys: both are the solo
   });
 
@@ -77,7 +77,7 @@ describe('solo', () => {
     // therefore keeps nothing either — the solo is inaudible, which is
     // the honest rendering of soloing a muted placement.
     expect(view.keptInputs.get('bed') ?? new Set()).toEqual(new Set());
-    expect(view.keptInputs.get('main') ?? new Set()).toEqual(new Set());
+    expect(view.keptInputs.get('master') ?? new Set()).toEqual(new Set());
   });
 
   it('refuses a track that does not exist', () => {

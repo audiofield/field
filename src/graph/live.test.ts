@@ -74,7 +74,7 @@ describe.skipIf(!binary)('compileSession under a solo', () => {
         join(root, 'songs/opener/tracks/bed.yaml'),
         ['name: bed', 'inputs:', '  - track: kick', '  - track: hats', ...(muteHats ? ['    mute: true'] : []), ''].join('\n'),
       );
-    writeFileSync(join(root, 'songs/opener/tracks/main.yaml'), ['name: main', 'inputs:', '  - track: bed', ''].join('\n'));
+    writeFileSync(join(root, 'songs/opener/tracks/master.yaml'), ['name: master', 'inputs:', '  - track: bed', ''].join('\n'));
 
     // The kick-only bed is built and cached while hats is muted...
     bed(true);

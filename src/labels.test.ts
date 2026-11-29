@@ -24,7 +24,7 @@ describe('labels', () => {
     // A bare song name is its output *track* (nested-tracks.md §7 chunk 2).
     // Explicit `mix:` still parses — the grammar is unchanged; what moved
     // is only which label the shorthand expands to.
-    expect(parseLabel('songs')).toEqual({ pkg: 'songs/songs/track', name: 'main' });
+    expect(parseLabel('songs')).toEqual({ pkg: 'songs/songs/track', name: 'master' });
     expect(parsePattern('creek/...')).toEqual({ kind: 'tree', pkg: 'songs/creek' });
     expect(parsePattern('creek/track:all')).toEqual({
       kind: 'package-all',
@@ -34,7 +34,7 @@ describe('labels', () => {
   });
 
   it('a bare song name means its output track', () => {
-    expect(parseLabel('creek')).toEqual({ pkg: 'songs/creek/track', name: 'main' });
+    expect(parseLabel('creek')).toEqual({ pkg: 'songs/creek/track', name: 'master' });
     expect(() => parseLabel('Creek')).toThrow('invalid package');
   });
 

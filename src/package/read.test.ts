@@ -106,7 +106,7 @@ describe('reading a song package', () => {
       tempo: [{ at: 0, bpm: 90 }],
       meter: [{ at: 0, numerator: 3, denominator: 4 }],
     });
-    const main = track('main');
+    const main = track('master');
     expect(main.inputs.map((e) => [e.track, e.gain_db, e.pan, e.pan_law, e.mute])).toEqual([
       ['bass', 0, 0, 'balance', true],
       ['keys', -3.5, 0.25, 'equal_power', false],
@@ -121,7 +121,7 @@ describe('reading a song package', () => {
     write('tracks/bass/inserts/eq.yaml', 'effect: eq\nposition: 1\npower: false\nbank: a\n');
     write('tracks/empty/eq.yaml', 'effect: eq\n'); // a retired eq.yaml alone holds nothing
     lane('master', 'kick');
-    expect(track('main').inputs.map((e) => e.track)).toEqual(['kick', 'bass']);
+    expect(track('master').inputs.map((e) => e.track)).toEqual(['kick', 'bass']);
     expect(song().tracks.map((t) => t.data.name)).not.toContain('empty');
   });
 
@@ -223,8 +223,8 @@ describe('reading a song package', () => {
         { type: 'bell', frequency: 500, gain_db: -3, bandwidth: 2 },
       ],
     });
-    expect(track('main').inserts.map((i) => ('effect' in i ? i.effect : i.plugin))).toEqual(['eq', 'eq', 'limit']);
-    expect(track('main').inserts[2]).toMatchObject({ ceiling_db: -0.5 });
+    expect(track('master').inserts.map((i) => ('effect' in i ? i.effect : i.plugin))).toEqual(['eq', 'eq', 'limit']);
+    expect(track('master').inserts[2]).toMatchObject({ ceiling_db: -0.5 });
   });
 
   it("fails a channel with two EQs of its own, and warns of effects it doesn't play", async () => {
@@ -242,12 +242,12 @@ describe('reading a song package', () => {
   it('reads tracks/main/ as the output before version 16, and refuses it at 16', async () => {
     write('song.yaml', 'name: creek\nversion: 15\nrate: 48000\n');
     write('app.yaml', 'version: 15\n');
-    write('tracks/main/track.yaml', 'name: main\n');
+    write('tracks/main/track.yaml', 'name: master\n');
     write('tracks/kick/track.yaml', 'name: kick\n');
-    lane('main', 'kick');
+    lane('master', 'kick');
     rmSync(join(pkg, 'tracks/master'), { recursive: true });
     expect((await check(root)).ok).toBe(true);
-    expect(track('main').inputs.map((e) => e.track)).toEqual(['kick']);
+    expect(track('master').inputs.map((e) => e.track)).toEqual(['kick']);
 
     write('song.yaml', 'name: creek\nversion: 16\nrate: 48000\n');
     write('app.yaml', 'version: 16\n');

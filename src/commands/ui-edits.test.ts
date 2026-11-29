@@ -38,7 +38,7 @@ const full = (over: Record<string, unknown>) =>
 
 describe('placement edits', () => {
   it('writes a set value and deletes a default, leaving the file minimal', () => {
-    const raw = track(['name: main', 'inputs:', '  - track: bass']);
+    const raw = track(['name: master', 'inputs:', '  - track: bass']);
     const on = applyEdit(raw, 0, { mute: true });
     if (!on.ok) throw new Error(on.message);
     expect(on.text).toContain('mute: true');
@@ -48,7 +48,7 @@ describe('placement edits', () => {
   });
 
   it('keeps the comment on a line it edits', () => {
-    const raw = track(['name: main', 'inputs:', '  - track: bass', '    gain_db: -2 # trimmed for the vocal']);
+    const raw = track(['name: master', 'inputs:', '  - track: bass', '    gain_db: -2 # trimmed for the vocal']);
     const result = applyEdit(raw, 0, { gain_db: -3 });
     if (!result.ok) throw new Error(result.message);
     expect(result.text).toContain('gain_db: -3 # trimmed for the vocal');
@@ -89,13 +89,13 @@ describe('placement moves', () => {
 
 describe('placement splits', () => {
   it('cuts a windowed musical clip into two that add back up', () => {
-    const raw = track(['name: main', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`]);
+    const raw = track(['name: master', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`]);
     const parsed = full({ audio: 'riff', duration: barTicks * 2 });
     const result = applySplit(raw, 0, parsed, barSamples, tempo, meter);
     if (!result.ok) throw new Error(result.message);
     expect(result.text).toBe(
       track([
-        'name: main',
+        'name: master',
         'inputs:',
         '  - audio: riff',
         `    duration: ${barTicks}`,
@@ -111,7 +111,7 @@ describe('placement splits', () => {
     // At 120 bpm and 48 kHz a tick is 25 samples. A cut at sample 30010
     // starts the second half on tick 1200 = sample 30000, so the read
     // must advance by 30000 too, not by the 30010 the playhead said.
-    const raw = track(['name: main', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`]);
+    const raw = track(['name: master', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`]);
     const parsed = full({ audio: 'riff', duration: barTicks * 2 });
     const result = applySplit(raw, 0, parsed, 30010, tempo, meter);
     if (!result.ok) throw new Error(result.message);
@@ -126,7 +126,7 @@ describe('placement splits', () => {
 
   it('keeps the at spelling and comments, and leaves an open window open', () => {
     const raw = track([
-      'name: main',
+      'name: master',
       'inputs:',
       '  - audio: riff',
       '    at: [2] # the pickup',
@@ -148,7 +148,7 @@ describe('placement splits', () => {
 
   it('splits an absolute clip in samples, and hands the fades to their halves', () => {
     const raw = track([
-      'name: main', 'inputs:', '  - audio: hit', '    anchor: absolute', '    at: 1000',
+      'name: master', 'inputs:', '  - audio: hit', '    anchor: absolute', '    at: 1000',
       '    duration: 5000', '    fade_in: 10', '    fade_out: 20', '    id: whack',
     ]);
     const parsed = full({
@@ -162,7 +162,7 @@ describe('placement splits', () => {
     // the cut left off.
     expect(result.text).toBe(
       track([
-        'name: main',
+        'name: master',
         'inputs:',
         '  - id: whack',
         '    audio: hit',
@@ -184,7 +184,7 @@ describe('placement splits', () => {
     // bloom's lead-vocal authors exactly this: a beats span with a
     // sentence explaining why. A split must not cost the sentence.
     const raw = track([
-      'name: main',
+      'name: master',
       'inputs:',
       '  - audio: take',
       '    duration: [0, 8] # eight beats — room for any take, not just this one',
@@ -195,7 +195,7 @@ describe('placement splits', () => {
     if (!result.ok) throw new Error(result.message);
     expect(result.text).toBe(
       track([
-        'name: main',
+        'name: master',
         'inputs:',
         '  - audio: take',
         '    duration: [0, 3] # eight beats — room for any take, not just this one',
@@ -208,7 +208,7 @@ describe('placement splits', () => {
   });
 
   it('refuses a cut past the clip end', () => {
-    const raw = track(['name: main', 'inputs:', '  - audio: riff', `    duration: ${barTicks}`]);
+    const raw = track(['name: master', 'inputs:', '  - audio: riff', `    duration: ${barTicks}`]);
     const parsed = full({ audio: 'riff', duration: barTicks });
     const result = applySplit(raw, 0, parsed, barSamples * 2, tempo, meter);
     expect(result.ok).toBe(false);
@@ -217,12 +217,12 @@ describe('placement splits', () => {
 
 describe('placement stretches', () => {
   it('trims the end to the length the drag drew, and touches nothing else', () => {
-    const raw = track(['name: main', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`]);
+    const raw = track(['name: master', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`]);
     const parsed = full({ audio: 'riff', duration: barTicks * 2 });
     const result = applyStretch(raw, 0, parsed, 'end', barSamples, tempo, meter);
     if (!result.ok) throw new Error(result.message);
     expect(result.text).toBe(
-      track(['name: main', 'inputs:', '  - audio: riff', `    duration: ${barTicks}`]),
+      track(['name: master', 'inputs:', '  - audio: riff', `    duration: ${barTicks}`]),
     );
     // And back out again: the end edge is one key, so the round trip is
     // the author's bytes.
@@ -232,22 +232,22 @@ describe('placement stretches', () => {
   });
 
   it('gives an open window the length the drag drew', () => {
-    const raw = track(['name: main', 'inputs:', '  - audio: riff']);
+    const raw = track(['name: master', 'inputs:', '  - audio: riff']);
     const result = applyStretch(raw, 0, full({ audio: 'riff' }), 'end', barSamples * 2, tempo, meter);
     if (!result.ok) throw new Error(result.message);
     expect(result.text).toBe(
-      track(['name: main', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`]),
+      track(['name: master', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`]),
     );
   });
 
   it('spells a new duration the way the entry spells its at', () => {
     // An open window has no duration node to copy, so a musical `at`
     // decides: the author who typed `at: [5]` gets bars back, not ticks.
-    const raw = track(['name: main', 'inputs:', '  - audio: riff', '    at: [5]']);
+    const raw = track(['name: master', 'inputs:', '  - audio: riff', '    at: [5]']);
     const parsed = full({ audio: 'riff', at: barTicks * 4 });
     const result = applyStretch(raw, 0, parsed, 'end', barSamples * 2, tempo, meter);
     if (!result.ok) throw new Error(result.message);
-    expect(result.text).toBe(track(['name: main', 'inputs:', '  - audio: riff', '    at: [5]', '    duration: [2]']));
+    expect(result.text).toBe(track(['name: master', 'inputs:', '  - audio: riff', '    at: [5]', '    duration: [2]']));
   });
 
   it('refuses a trim that would leave the fades longer than the clip', () => {
@@ -255,7 +255,7 @@ describe('placement stretches', () => {
     // would refuse the file (fades 96000 samples, window 12000), so the
     // drag is refused instead of written.
     const raw = track([
-      'name: main', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`,
+      'name: master', 'inputs:', '  - audio: riff', `    duration: ${barTicks * 2}`,
       '    fade_in: 48000', '    fade_out: 48000',
     ]);
     const parsed = full({ audio: 'riff', duration: barTicks * 2, fade_in: 48000, fade_out: 48000 });
@@ -276,7 +276,7 @@ describe('placement stretches', () => {
 
   it('trims the front through at, duration and source_offset together', () => {
     const raw = track([
-      'name: main',
+      'name: master',
       'inputs:',
       '  - audio: riff',
       '    at: [2] # the pickup',
@@ -290,7 +290,7 @@ describe('placement stretches', () => {
     // of the window is exactly what sounded there before.
     expect(result.text).toBe(
       track([
-        'name: main',
+        'name: master',
         'inputs:',
         '  - audio: riff',
         '    at: [3] # the pickup',
@@ -307,12 +307,12 @@ describe('placement stretches', () => {
   });
 
   it('leaves an open window open when the front is trimmed', () => {
-    const raw = track(['name: main', 'inputs:', '  - audio: riff']);
+    const raw = track(['name: master', 'inputs:', '  - audio: riff']);
     const result = applyStretch(raw, 0, full({ audio: 'riff' }), 'start', barSamples, tempo, meter);
     if (!result.ok) throw new Error(result.message);
     expect(result.text).toBe(
       track([
-        'name: main',
+        'name: master',
         'inputs:',
         '  - audio: riff',
         `    at: ${barTicks}`,
@@ -323,7 +323,7 @@ describe('placement stretches', () => {
 
   it('stretches an absolute clip in samples', () => {
     const raw = track([
-      'name: main', 'inputs:', '  - audio: hit', '    anchor: absolute', '    duration: 48000',
+      'name: master', 'inputs:', '  - audio: hit', '    anchor: absolute', '    duration: 48000',
     ]);
     const parsed = full({ audio: 'hit', anchor: 'absolute', duration: 48000 });
     const result = applyStretch(raw, 0, parsed, 'end', 24000, tempo, meter);
@@ -333,7 +333,7 @@ describe('placement stretches', () => {
 
   it('refuses a window with nothing left of it', () => {
     const parsed = full({ audio: 'riff', duration: barTicks });
-    const raw = track(['name: main', 'inputs:', '  - audio: riff', `    duration: ${barTicks}`]);
+    const raw = track(['name: master', 'inputs:', '  - audio: riff', `    duration: ${barTicks}`]);
     const flat = applyStretch(raw, 0, parsed, 'end', 0, tempo, meter);
     expect(flat).toEqual({ ok: false, message: 'a clip cannot end where it starts' });
     const eaten = applyStretch(raw, 0, parsed, 'start', barSamples, tempo, meter);
@@ -343,7 +343,7 @@ describe('placement stretches', () => {
   it('refuses a front trim dragged before the track starts, in words', () => {
     // The tempo map has no ticks before sample 0, so this must be refused
     // before the conversion rather than thrown from it.
-    const raw = track(['name: main', 'inputs:', '  - audio: riff', '    at: [2]']);
+    const raw = track(['name: master', 'inputs:', '  - audio: riff', '    at: [2]']);
     const parsed = full({ audio: 'riff', at: barTicks });
     expect(applyStretch(raw, 0, parsed, 'start', -barSamples * 2, tempo, meter)).toEqual({
       ok: false,
@@ -352,7 +352,7 @@ describe('placement stretches', () => {
   });
 
   it('refuses a front trim that reaches before the source begins', () => {
-    const raw = track(['name: main', 'inputs:', '  - audio: riff', '    at: [2]']);
+    const raw = track(['name: master', 'inputs:', '  - audio: riff', '    at: [2]']);
     const parsed = full({ audio: 'riff', at: barTicks });
     const result = applyStretch(raw, 0, parsed, 'start', -barSamples, tempo, meter);
     expect(result).toEqual({ ok: false, message: 'the source has nothing before its first sample' });

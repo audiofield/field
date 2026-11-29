@@ -630,8 +630,8 @@ describe.skipIf(!binary)('MIDI takes through the daemon', () => {
         await importAsset(root, 'creek', tone, 'tone');
         rmSync(tone);
         writeFileSync(
-          join(root, 'songs/creek/tracks/main.yaml'),
-          ['name: main', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
+          join(root, 'songs/creek/tracks/master.yaml'),
+          ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
         );
         createTrack(root, 'creek', 'keys');
         writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'name: keys\ninstrument: pad\ninputs:\n  - record:\n');

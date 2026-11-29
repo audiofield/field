@@ -39,7 +39,7 @@ the same files.
 - **Track** — the one structural primitive. Every definition is a
   track: an instrument is a leaf track carrying its program, an effect
   is an insert on a track, a submix is a track placing other tracks,
-  and the song itself is the track named `main`. Structure, local time,
+  and the song itself is the track named `master`. Structure, local time,
   and the mixer are the same tree. See [tracks.md](tracks.md).
 - **Asset** — an immutable audio or MIDI file, referenced by content
   hash. Field never edits audio in place; all placement and editing is
@@ -52,7 +52,7 @@ the same files.
   file tree.
 - **Label** — the address of something buildable: a track's stem, a gen
   node, the song's output track. For example,
-  `field build //songs/opener/track:main`. See
+  `field build //songs/opener/track:master`. See
   [build-graph.md](build-graph.md).
 - **Take** — one performance of something. Recorded takes and renders of
   nondeterministic nodes use the same machinery: numbered, auditioned,
@@ -96,7 +96,7 @@ this sequence takes creek from request to delivered file:
 ```bash
 field generate creek/still-water-keys --seed 90210 --variants 2
 field generate creek/lead-take --seed 4823 --variants 3
-field build creek/track:main
+field build creek/track:master
 field play creek
 field export creek --rate 44100 --bit-depth 16
 ```

@@ -49,7 +49,7 @@ function scaffold(root: string): void {
   createSong(root, 'monitor');
   createTrack(root, 'monitor', 'voice');
   writeFileSync(join(root, 'songs/monitor/tracks/voice.yaml'), 'name: voice\ninputs: []\n');
-  writeFileSync(join(root, 'songs/monitor/tracks/main.yaml'), 'name: main\ninputs:\n  - track: voice\n');
+  writeFileSync(join(root, 'songs/monitor/tracks/master.yaml'), 'name: master\ninputs:\n  - track: voice\n');
   writeFileSync(
     join(root, 'songs/monitor/song.yaml'),
     'name: monitor\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: 0\n      numerator: 4\n      denominator: 4\nlength: [1]\n',

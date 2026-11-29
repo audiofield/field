@@ -63,9 +63,9 @@ describe('field keys targets', () => {
   });
 
   it('names the effects above the track too, top-down from main', () => {
-    writeTrack('main', ['inserts:', '  - effect: limit', '    ceiling_db: -1', 'inputs:', '  - track: band']);
+    writeTrack('master', ['inserts:', '  - effect: limit', '    ceiling_db: -1', 'inputs:', '  - track: band']);
     expect(resolveKeysTargets(['creek/track:keys'], root)).toEqual([
-      { program: program('juno'), track: 'creek/keys', unheardEffects: ['main', 'keys-bus'] },
+      { program: program('juno'), track: 'creek/keys', unheardEffects: ['master', 'keys-bus'] },
     ]);
   });
 

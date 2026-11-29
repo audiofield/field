@@ -44,7 +44,7 @@ describe.skipIf(!binary || process.platform === 'win32')('routing armed tracks t
       createSong(root, song);
       createTrack(root, song, 'bass');
       writeFileSync(join(root, `songs/${song}/tracks/bass.yaml`), 'name: bass\ninstrument: pad\ninputs:\n  - record:\n');
-      writeFileSync(join(root, `songs/${song}/tracks/main.yaml`), 'name: main\ninputs:\n  - track: bass\n');
+      writeFileSync(join(root, `songs/${song}/tracks/master.yaml`), 'name: master\ninputs:\n  - track: bass\n');
     }
     // A song at a rate the null device does not run at, so the daemon
     // converts its delivery.
@@ -157,8 +157,8 @@ describe.skipIf(!binary || process.platform === 'win32')('routing armed tracks t
     // withholds its lookahead again; the delay after it must hold that
     // many zeros again, or the next idle block reads past its end.
     writeFileSync(
-      join(root, 'songs/creek/tracks/main.yaml'),
-      'name: main\ninserts:\n  - effect: limit\n    ceiling_db: -1\ninputs:\n  - track: bass\n',
+      join(root, 'songs/creek/tracks/master.yaml'),
+      'name: master\ninserts:\n  - effect: limit\n    ceiling_db: -1\ninputs:\n  - track: bass\n',
     );
     const routed = (await routeVoices([{ program: pad(), track: 'creek/bass' }], root, { kind: 'keys', env })) as Routing;
     const client = await AudiodClient.connect(root);

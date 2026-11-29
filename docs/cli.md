@@ -84,9 +84,9 @@ canonical, and the CLI accepts a songs-relative shorthand everywhere:
 
 | Form | Means |
 | --- | --- |
-| `//songs/creek/track:main` | a track's stem — the canonical spelling |
-| `creek/track:main` | the same label, songs-relative |
-| `creek` | the song's output track, `track:main` |
+| `//songs/creek/track:master` | a track's stem — the canonical spelling |
+| `creek/track:master` | the same label, songs-relative |
+| `creek` | the song's output track, `track:master` |
 | `//songs/creek/gen:lead-take` | a generated node's chosen variant |
 | `creek/gen:lead-take-2` | variant 2 specifically, for auditioning |
 | `//shared/asset:rain` | shared material, which has no shorthand |
@@ -172,7 +172,7 @@ $ field explain tall-grass/track:room
 type: stem v1
 input: //songs/tall-grass/track:drums (not built)
 parameters: {"clips":[{"input":0,"start":0,"read_offset":0,"gain_db":-10,"fade_in":0,"fade_out":0}],"inserts":[{"effect":"reverb","mix":1,"decay":1.2,"predelay_ms":10,"damping":0.7}]}
-reaches: track:main -6.0 dB
+reaches: track:master -6.0 dB
 cable: receive "drum-verb" ← track:drums, -10.0 dB (tap post), arrives at sample 0
 ```
 
@@ -203,7 +203,7 @@ built   //songs/tall-grass/gen:seven-eight-loop → .field/out/songs/tall-grass/
 built   //songs/tall-grass/track:seven-eight-loop → .field/out/songs/tall-grass/track/seven-eight-loop.wav
 built   //songs/tall-grass/track:drums → .field/out/songs/tall-grass/track/drums.wav
 built   //songs/tall-grass/track:room → .field/out/songs/tall-grass/track/room.wav
-built   //songs/tall-grass/track:main → .field/out/songs/tall-grass/track/main.wav
+built   //songs/tall-grass/track:master → .field/out/songs/tall-grass/track/master.wav
 ```
 
 Outputs live under their content hash and are materialized at
@@ -222,13 +222,13 @@ cached  //songs/tall-grass/gen:seven-eight-loop
 cached  //songs/tall-grass/track:seven-eight-loop
 cached  //songs/tall-grass/track:drums
 cached  //songs/tall-grass/track:room
-cached  //songs/tall-grass/track:main
+cached  //songs/tall-grass/track:master
 watching for changes (ctrl-c stops)
 · no audible change
-↻ //songs/tall-grass/track:main bc412911da7a
+↻ //songs/tall-grass/track:master bc412911da7a
 ```
 
-That session saw two edits to `songs/tall-grass/tracks/main.yaml`: a
+That session saw two edits to `songs/tall-grass/tracks/master.yaml`: a
 changed comment, then the room's `gain_db` moved from `-6` to `-4`.
 
 A project that fails `check` mid-edit — a half-saved file, the common
@@ -380,7 +380,7 @@ places the take on the track, and the new take is chosen.
 
 A track asks for a performance with a bare `record:` entry. `field
 track create tall-grass vocal` makes the track and places it in the
-song's `main`; add the entry, and `field check` warns that it has no
+song's `master`; add the entry, and `field check` warns that it has no
 takes until you record one:
 
 ```yaml
@@ -413,7 +413,7 @@ and stops.
 and a live song as the bed. Under `--loop`, the last pass is chosen.
 
 With `--monitoring host`, you hear each audio track's input through
-that track's inserts, the buses above it, and `main`, from the moment
+that track's inserts, the buses above it, and `master`, from the moment
 it arms, count-in included, until the take ends. The take itself is the
 dry input; the effects are only what you hear:
 
@@ -422,9 +422,9 @@ field record tall-grass/track:vocal --monitoring host --at 2 --count-in 1
 ```
 
 Host monitoring needs the song as a live bed at the device's rate, with
-each track it hears reaching `main`: it refuses a file bed, another
+each track it hears reaching `master`: it refuses a file bed, another
 song, a device the daemon converts the song for, and a track that a
-solo, a muted placement, or the arrangement keeps from `main`. Use
+solo, a muted placement, or the arrangement keeps from `master`. Use
 headphones, or a microphone the speakers cannot reach.
 With the default, `apollo-direct`, Field plays nothing of the input,
 and you monitor in your interface's mixer.
@@ -468,11 +468,11 @@ name and a version rather than a hash.
 
 ```console
 $ field export tall-grass --to /tmp/mixes
-exported //songs/tall-grass/track:main → /tmp/mixes/tall-grass-track-main-v1.wav
+exported //songs/tall-grass/track:master → /tmp/mixes/tall-grass-track-main-v1.wav
 $ field export tall-grass --to /tmp/mixes
-current  //songs/tall-grass/track:main → /tmp/mixes/tall-grass-track-main-v1.wav
+current  //songs/tall-grass/track:master → /tmp/mixes/tall-grass-track-main-v1.wav
 $ field export tall-grass --rate 44100 --bit-depth 16 --to /tmp/mixes
-exported //songs/tall-grass/track:main → /tmp/mixes/tall-grass-track-main.44100-16-v1.wav
+exported //songs/tall-grass/track:master → /tmp/mixes/tall-grass-track-main.44100-16-v1.wav
 ```
 
 The file is named for the label, without the `songs` prefix. A delivery

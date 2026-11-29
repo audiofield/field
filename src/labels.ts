@@ -12,7 +12,7 @@
 // and a list hold many, which is the distinction the singular package
 // draws attention to.
 // Canonical form is absolute; the CLI additionally accepts songs-relative
-// shorthand (`creek/track:main` = `//songs/creek/track:main`) because
+// shorthand (`creek/track:master` = `//songs/creek/track:master`) because
 // nearly everything addressable lives under songs/, and a bare song name
 // (`creek`) means its output track — `main` is a convention, not a
 // requirement, so a song with no track by that name gets a clean
@@ -135,10 +135,14 @@ export function parseLabel(text: string): Label {
 // spelled: a bare song name resolves through it, and it is how a track
 // claims the song's declared length.
 //
-// The kind is the track's. `creek` means `//songs/creek/track:main` — one
+// The kind is the track's. `creek` means `//songs/creek/track:master` — one
 // spelling, no fallback to the mix, which is why this and bloom's
 // migration are one flag day rather than two halves that each work alone.
-export const SONG_OUTPUT_NAME = 'main';
+export const SONG_OUTPUT_NAME = 'master';
+// The output's name before it was `master`, the word music uses for it
+// and the one the Field app writes. It stays reserved, so a track of
+// that name can't be mistaken for the song's output.
+export const RETIRED_OUTPUT_NAME = 'main';
 
 export function parsePattern(text: string): LabelPattern {
   if (!text.startsWith('//')) {

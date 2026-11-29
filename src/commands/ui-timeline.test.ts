@@ -40,8 +40,8 @@ describe('timeline lanes', () => {
 
   it('names a placement by its index in inputs:, past a receive ahead of it', () => {
     writeFileSync(
-      join(root, 'songs/creek/tracks/main.yaml'),
-      ['name: main', 'inputs:', '  - receive: verb', '  - audio: riff', '  - audio: pad', ''].join('\n'),
+      join(root, 'songs/creek/tracks/master.yaml'),
+      ['name: master', 'inputs:', '  - receive: verb', '  - audio: riff', '  - audio: pad', ''].join('\n'),
     );
     expect(lanesOf().map((l) => [l.name, l.entry])).toEqual([
       ['riff', 1],
@@ -55,7 +55,7 @@ describe('timeline lanes', () => {
       join(root, 'songs/creek/tracks/keys.yaml'),
       ['name: keys', 'inputs:', '  - receive: verb', '  - audio: pad', ''].join('\n'),
     );
-    writeFileSync(join(root, 'songs/creek/tracks/main.yaml'), ['name: main', 'inputs:', '  - track: keys', ''].join('\n'));
+    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), ['name: master', 'inputs:', '  - track: keys', ''].join('\n'));
     const [keys] = lanesOf();
     expect(keys?.children?.map((l) => [l.name, l.entry])).toEqual([['pad', 1]]);
   });
@@ -69,8 +69,8 @@ describe('timeline lanes', () => {
     createTrack(root, 'creek', 'harmony');
     writeFileSync(join(root, 'songs/creek/tracks/harmony.yaml'), ['name: harmony', 'inputs:', '  - record:', ''].join('\n'));
     writeFileSync(
-      join(root, 'songs/creek/tracks/main.yaml'),
-      ['name: main', 'inputs:', '  - track: vocal', '  - track: harmony', ''].join('\n'),
+      join(root, 'songs/creek/tracks/master.yaml'),
+      ['name: master', 'inputs:', '  - track: vocal', '  - track: harmony', ''].join('\n'),
     );
     const [vocal, harmony] = lanesOf();
     expect(vocal?.children?.map((l) => l.name)).toEqual(['vocal-lead', 'vocal-dub']);
@@ -83,8 +83,8 @@ describe('timeline lanes', () => {
     createTrack(root, 'creek', 'plain');
     writeFileSync(join(root, 'songs/creek/tracks/plain.yaml'), ['name: plain', 'inputs: []', ''].join('\n'));
     writeFileSync(
-      join(root, 'songs/creek/tracks/main.yaml'),
-      ['name: main', 'inputs:', '  - track: hi', '  - track: plain', '  - audio: riff', ''].join('\n'),
+      join(root, 'songs/creek/tracks/master.yaml'),
+      ['name: master', 'inputs:', '  - track: hi', '  - track: plain', '  - audio: riff', ''].join('\n'),
     );
     expect(lanesOf().map((l) => [l.name, l.trackRate])).toEqual([
       ['hi', 96000],
@@ -100,7 +100,7 @@ describe('timeline lanes', () => {
       join(root, 'songs/creek/tracks/synth.yaml'),
       ['name: synth', 'inputs:', ...sc('low'), ...sc('high'), ''].join('\n'),
     );
-    writeFileSync(join(root, 'songs/creek/tracks/main.yaml'), ['name: main', 'inputs:', '  - track: synth', ''].join('\n'));
+    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), ['name: master', 'inputs:', '  - track: synth', ''].join('\n'));
     const [synth] = lanesOf();
     expect(synth?.children?.map((l) => l.name)).toEqual(['synth-low', 'synth-high']);
   });
@@ -109,8 +109,8 @@ describe('timeline lanes', () => {
     // riff is 4800 frames; the song here is 96000 samples long. An open
     // window plays the source from its read offset to its end.
     writeFileSync(
-      join(root, 'songs/creek/tracks/main.yaml'),
-      ['name: main', 'inputs:', '  - audio: riff', '  - audio: pad', '    source_offset: 1200', ''].join('\n'),
+      join(root, 'songs/creek/tracks/master.yaml'),
+      ['name: master', 'inputs:', '  - audio: riff', '  - audio: pad', '    source_offset: 1200', ''].join('\n'),
     );
     expect(lanesOf().map((l) => [l.name, l.duration])).toEqual([
       ['riff', 4800],
@@ -125,8 +125,8 @@ describe('timeline lanes', () => {
     createTrack(root, 'creek', 'keys');
     writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), ['name: keys', 'inputs:', '  - audio: pad', ''].join('\n'));
     writeFileSync(
-      join(root, 'songs/creek/tracks/main.yaml'),
-      ['name: main', 'inputs:', '  - track: keys', '    source_offset: 4800', '    slip: 1200', ''].join('\n'),
+      join(root, 'songs/creek/tracks/master.yaml'),
+      ['name: master', 'inputs:', '  - track: keys', '    source_offset: 4800', '    slip: 1200', ''].join('\n'),
     );
     const [keys] = lanesOf();
     expect(keys?.start).toBe(0);

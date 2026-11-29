@@ -135,7 +135,7 @@ describe.skipIf(process.platform === 'win32')('a seq: input at session compile',
   it('keeps a track above it as long too', async () => {
     createTrack(root, 'creek', 'band');
     writeFileSync(join(root, 'songs/creek/tracks/band.yaml'), 'name: band\ninputs:\n  - track: keys\n    at: [3]\n');
-    writeFileSync(join(root, 'songs/creek/tracks/main.yaml'), 'name: main\ninputs:\n  - track: band\n');
+    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: band\n');
     const { session: live } = await compileSession(root, 'creek', { inputs: [{ track: 'keys', input: 'seq:creek/keys' }] });
     const { session: rendered } = await compileSession(root, 'creek');
     expect(live.length_samples).toBe(rendered.length_samples);

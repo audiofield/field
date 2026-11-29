@@ -26,12 +26,12 @@ that is the point of the example rather than a limitation of it.
   seeded SuperCollider programs, a lead vocal generated from text by a
   local model (placements reference **tracks**, not files), the vocal
   clipped into the arrangement, a shared reverb (`space`) fed by cables
-  from two depths of the tree, and a `main` track that sums it all with
+  from two depths of the tree, and a `master` track that sums it all with
   a fader on every placement
 - `songs/tall-grass/` — 7/8 at 132 BPM, a SuperCollider percussion loop
   placed with `slip` to drag the groove late against the grid, and a
   drum room fed by a send — the smallest possible cable: one sender,
-  one fully wet return, placed in `main` like any other track
+  one fully wet return, placed in `master` like any other track
 - `shared/` — three shelves shared across songs: `instruments/` (the
   SuperCollider programs), `samples/`, and `plugins/`. The sample shelf is
   empty here, because nothing recorded is committed; `field import` is what
@@ -223,7 +223,7 @@ daemon only ever hears sample positions. Without the daemon binary,
 
 ## Mixing
 
-A song's output is the track named `main`, which is what the bare song name
+A song's output is the track named `master`, which is what the bare song name
 resolves to; every audio track is a stem target, and a track sums the tracks
 it places, applying each placement's `gain_db` and `pan`. There is nothing
 special about the mix but its name — an alternate cut is just another track:
@@ -238,7 +238,7 @@ field query 'deps(creek)'                     # sc recipes → stems → output
 
 The dependency cut is where the incrementality lives. Stems render
 **pre-fader**, so changing `pan: -0.2` on the pad's placement in
-`tracks/main.yaml` — a one-line diff — re-runs only the cheap sum; the stems
+`tracks/master.yaml` — a one-line diff — re-runs only the cheap sum; the stems
 stay cached. Moving a clip re-renders that one
 track's stem and the sum, and no other track. Even the tempo map is precise
 about blame: stems are keyed on clip placement *in samples*, so a tempo edit
@@ -267,7 +267,7 @@ places in creek, one of each:
 - **A track insert**: the pad carries a `reverb` insert, so the wash is
   baked into its stem — and rings past the last clip (the stem simply
   grows by the tail).
-- **The master chain**: creek's `main` track ends in a `limit` at −1 dB —
+- **The master chain**: creek's `master` track ends in a `limit` at −1 dB —
   the same `inserts` list as the pad's, on the track that is the song —
   which retired the hand-tuned master gain that used to keep peaks legal.
   The ceiling is now a guarantee, not a measurement.

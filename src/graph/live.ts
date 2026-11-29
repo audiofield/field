@@ -40,7 +40,7 @@
 import { join } from 'node:path';
 import { wavFrameCount } from '../audio/wav.js';
 import { SESSION_VERSION, insertGrowth, insertLatency, type Session, type SessionInsert, type SessionTrack } from '../audiod/session.js';
-import { formatLabel } from '../labels.js';
+import { formatLabel, SONG_OUTPUT_NAME } from '../labels.js';
 import { formatDiagnostic, loadProject, projectPath } from '../model/project.js';
 import { leaveOutNotes } from '../model/live-notes.js';
 import { applySolo } from '../model/solo.js';
@@ -201,7 +201,7 @@ export async function compileSession(
       deps: node.deps.map((d) => formatLabel(d)),
     });
   }
-  if (!shapes.has('main')) throw new Error(`song "${songName}" has no track named "main"`);
+  if (!shapes.has(SONG_OUTPUT_NAME)) throw new Error(`song "${songName}" has no track named "${SONG_OUTPUT_NAME}"`);
 
   // Live inputs (live-supercollider.md §2): each input's track and
   // every track above it on the way to main stay live — never frozen
@@ -249,7 +249,7 @@ export async function compileSession(
         queue.push(reader.name);
       }
     }
-    if (!reach.has('main')) throw new Error(`"${track}" is not under main, so input "${input}" would not be heard`);
+    if (!reach.has(SONG_OUTPUT_NAME)) throw new Error(`"${track}" is not under ${SONG_OUTPUT_NAME}, so input "${input}" would not be heard`);
     for (const name of reach) liveBound.add(name);
   }
 
@@ -308,7 +308,7 @@ export async function compileSession(
   const frozen = new Set<string>();
   const candidates = new Set<string>();
   for (const name of shapes.keys()) {
-    if (name === 'main' || preTapped.has(name) || liveBound.has(name)) continue;
+    if (name === SONG_OUTPUT_NAME || preTapped.has(name) || liveBound.has(name)) continue;
     candidates.add(name);
     // Hosted chains freeze by the same rule as built-ins now
     // (plugin-hosting.md chunk 2 lifted chunk 1's unconditional
@@ -340,7 +340,7 @@ export async function compileSession(
       if (conv) visit(conv.name);
     }
   };
-  visit('main');
+  visit(SONG_OUTPUT_NAME);
   // Dirty speaks convert labels for cross-rate children (cross-rate-
   // live.md decision 5): the background freeze builds the conversion,
   // which builds the child's stem beneath it, and the next compile
@@ -538,9 +538,9 @@ export async function compileSession(
     });
   };
 
-  compile('main', []);
+  compile(SONG_OUTPUT_NAME, []);
 
-  const output = shapes.get('main')!;
+  const output = shapes.get(SONG_OUTPUT_NAME)!;
   // The session is always bounded: the declared extent when the song
   // has one, the output's natural length — content end plus chain
   // growth, exactly where the artifact ends — when it does not
@@ -550,7 +550,7 @@ export async function compileSession(
   // (clip-looping.md: "one seamless pass of the infinite
   // performance") — and player repetition is `field play --loop`,
   // which wraps at the same extent the length picks.
-  const extent = output.spec.length_samples ?? postLength.get('main')!;
+  const extent = output.spec.length_samples ?? postLength.get(SONG_OUTPUT_NAME)!;
   const session: Session = {
     version: SESSION_VERSION,
     song: songName,
@@ -558,7 +558,7 @@ export async function compileSession(
     rate: output.rate,
     ...(extent > 0 ? { length_samples: extent } : {}),
     ...(options.loop === true ? { loop: true } : {}),
-    output: 'main',
+    output: SONG_OUTPUT_NAME,
     tracks: [...compiled.values()],
   };
   return { session, dirty };

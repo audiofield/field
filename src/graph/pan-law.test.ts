@@ -87,16 +87,16 @@ describe('pan_law', () => {
     await source('mono', 1);
     createTrack(root, 'creek', 'voice');
     placing('voice', '  - audio: mono\n');
-    placing('main', '  - track: voice\n    pan: 0.25\n    pan_law: equal_power\n');
-    expect(await clips('//songs/creek/track:main')).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
+    placing('master', '  - track: voice\n    pan: 0.25\n    pan_law: equal_power\n');
+    expect(await clips('//songs/creek/track:master')).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
   });
 
   it('plans the balance for a track that pans a mono file inside itself', async () => {
     await source('mono', 1);
     createTrack(root, 'creek', 'voice');
     placing('voice', '  - audio: mono\n    pan: -0.5\n');
-    placing('main', '  - track: voice\n    pan: 0.25\n    pan_law: equal_power\n');
-    expect(await clips('//songs/creek/track:main')).toEqual([expect.not.objectContaining({ pan_law: 'equal_power' })]);
+    placing('master', '  - track: voice\n    pan: 0.25\n    pan_law: equal_power\n');
+    expect(await clips('//songs/creek/track:master')).toEqual([expect.not.objectContaining({ pan_law: 'equal_power' })]);
   });
 
   it('reads a track as mono when only a muted placement in it is stereo', async () => {
@@ -104,8 +104,8 @@ describe('pan_law', () => {
     await source('wide', 2);
     createTrack(root, 'creek', 'voice');
     placing('voice', '  - audio: mono\n  - audio: wide\n    mute: true\n');
-    placing('main', '  - track: voice\n    pan: 1\n    pan_law: equal_power\n');
-    expect(await clips('//songs/creek/track:main')).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
+    placing('master', '  - track: voice\n    pan: 1\n    pan_law: equal_power\n');
+    expect(await clips('//songs/creek/track:master')).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
   });
 
   it('reads a track as mono when the only cable into it is silent', async () => {
@@ -115,9 +115,9 @@ describe('pan_law', () => {
     createTrack(root, 'creek', 'room');
     writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'name: keys\nsends:\n  verb: {}\ninputs:\n  - audio: wide\n');
     placing('room', '  - audio: mono\n  - receive: verb\n');
-    placing('main', '  - track: keys\n    mute: true\n  - track: room\n    pan: 1\n    pan_law: equal_power\n');
+    placing('master', '  - track: keys\n    mute: true\n  - track: room\n    pan: 1\n    pan_law: equal_power\n');
     expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
-    expect(await clips('//songs/creek/track:main')).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
+    expect(await clips('//songs/creek/track:master')).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
   });
 
   it('explains a mono track placed under two laws as two routes, naming the equal-power one', async () => {
@@ -128,7 +128,7 @@ describe('pan_law', () => {
     placing('voice', '  - audio: mono\n');
     placing('pad', '  - audio: wide\n');
     placing(
-      'main',
+      'master',
       '  - track: voice\n    pan: 1\n  - track: voice\n    pan: 1\n    pan_law: equal_power\n' +
         '  - track: pad\n    pan: 1\n  - track: pad\n    pan: 1\n    pan_law: equal_power\n',
     );
@@ -139,8 +139,8 @@ describe('pan_law', () => {
       [1, ['equal_power']],
     ]);
     expect(voice.map(formatReach)).toEqual([
-      'track:main 0.0 dB, pan 1',
-      'track:main 0.0 dB, pan 1 equal power',
+      'track:master 0.0 dB, pan 1',
+      'track:master 0.0 dB, pan 1 equal power',
     ]);
     // A stereo track balances whatever its placement says, so both of
     // pad's placements are one route.
@@ -155,8 +155,8 @@ describe('pan_law', () => {
       join(root, 'songs/creek/tracks/voice.yaml'),
       'name: voice\ninserts:\n  - effect: reverb\ninputs:\n  - audio: mono\n',
     );
-    placing('main', '  - track: voice\n    pan: 0.25\n    pan_law: equal_power\n');
-    expect(await clips('//songs/creek/track:main')).toEqual([expect.not.objectContaining({ pan_law: 'equal_power' })]);
+    placing('master', '  - track: voice\n    pan: 0.25\n    pan_law: equal_power\n');
+    expect(await clips('//songs/creek/track:master')).toEqual([expect.not.objectContaining({ pan_law: 'equal_power' })]);
   });
 
   it('refuses a law that is neither balance nor equal_power', async () => {

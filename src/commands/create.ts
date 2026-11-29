@@ -20,7 +20,7 @@ export function createSong(root: string, name: string): string {
   writeFileSync(join(dir, 'audio', '.gitkeep'), '');
 
   // Every song has an output from birth, and it is a track now: the bare
-  // song name resolves to //songs/<name>/track:main (labels.ts
+  // song name resolves to //songs/<name>/track:master (labels.ts
   // SONG_OUTPUT_NAME), so the thing that label points at has to be what
   // the tool creates. Scaffolding a mix here instead would leave every new
   // song unreachable by its own name.

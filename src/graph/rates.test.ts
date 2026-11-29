@@ -59,7 +59,7 @@ describe('rate: on tracks (decision 3)', () => {
   it('refuses rate: on the song output track', () => {
     // The output is the song, and the song's rate is song.yaml's (or
     // project.yaml's) — a field with one correct value should not exist.
-    writeTrack('main', ['rate: 44100']);
+    writeTrack('master', ['rate: 44100']);
     expect(loadProject(root).diagnostics.map((d) => d.message).join('\n')).toContain(
       'rate: in song.yaml (or sample_rate in project.yaml) is that choice',
     );
