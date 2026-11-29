@@ -16,7 +16,7 @@
    "<code>field-audiod</code> is the daemon that owns the audio device and the transport. The coming <code>field seq</code> command has to play a part's notes on time, to a SuperCollider voice or a hardware synth, and to send MIDI clock to gear that runs its own patterns. Node timers cannot keep that deadline, so the sequencer plan has the engine send the MIDI from its audio callback, as it already does for the click.",
    "This layer is that engine half. The new <code>midi_out</code> op opens a named output and gives it a schedule, which is a list of MIDI messages, each with the sample it belongs to on the bed's timeline. The bed is whatever the transport plays, either a live session or a file. In each audio block, the callback picks the messages due soon and queues them with no allocation and no lock. A realtime sender thread then delivers each message at its time.",
    "The daemon adds note cleanup and MIDI clock transport messages when playback stops or jumps. The <code>field seq</code> command and the projection of the tempo map into a schedule stay with chunk 5, so only tests call <code>midi_out</code> at this head.",
-   "This review finds the two transport defects from the last round fixed. A locate now counts as a jump at any distance, because the player counts locates and each block carries the count, and a short loop no longer reads as a jump on every block, because the comparison counts whole laps. One documentation finding stays open: a line in the plan's section 10 is not wrapped like the paragraph around it. The <b>Review at 0525465</b> card records this review's checks."
+   "This review finds a schedule-replacement defect: replacing a playing schedule can skip new events inside its first lead window. All 12 findings from earlier heads are addressed. Another current-head review has an open finding about Markdown line wrapping; that remains open too. The <b>Review at 0525465</b> card records the checks."
   ],
   "cards": [
    {
@@ -27,7 +27,7 @@
    {
     "id": "review",
     "title": "Review at 0525465",
-    "html": "<p>The review covers all 19 changed files and requests one change, to the plan's line wrapping. All 12 earlier finding threads are resolved and fixed at this head.</p><ul class=\"tight\"><li><b>Short forward locates:</b> <code>Player::seek</code> increments <code>bedLocates</code> under <code>liveLock</code>, for a live session and now for a file bed too. Each block carries the count, and <code>play</code> treats a new count as a jump before it applies the slack.</li><li><b>Short loops:</b> <code>distance</code> adds as many whole laps as bring the advance nearest the last one, so a loop one block long or shorter continues, and the window that reaches back starts where the last window ended.</li><li><b>Validation:</b> on macOS, the native build, the TypeScript build and typecheck, the MIDI self-test with its new <code>checkShortLocate</code> and <code>checkShortLoops</code> cases, and project validation pass. The three focused test files pass 28 tests with one expected no-source skip.</li><li><b>Open finding:</b> <code>docs/projects/sequencer/readme.md</code> line 906 runs to 119 characters in a paragraph wrapped near 72, and the opening paragraph of <code>docs/audio-engine.md</code> has a 96-character line from the same kind of edit.</li></ul><p class=\"note\">The <code>linux</code> and <code>windows</code> CI jobs were still running when this review ran. Physical MIDI hardware was not exercised, and this review did not rerun the full suite.</p>"
+    "html": "<p>The review covers all 19 changed files and requests changes for one reproduced schedule-replacement defect. A second open finding from another current-head review asks for the changed Markdown paragraphs to match the surrounding wrap width.</p><ul class=\"tight\"><li><b>Replacement window:</b> the old schedule's lookahead progress survives an event replacement, so the new schedule can omit notes it has never sent. Both a separate fake-clock probe and the unchanged daemon reproduce this.</li><li><b>Earlier findings:</b> all 12 earlier findings verify fixed. The native self-test now covers explicit locates inside conversion slack, one-block loops with and without a lead, and loops shorter than a block.</li><li><b>Validation:</b> pinned dependency installation and its TypeScript build, the native daemon build, TypeScript checks, the MIDI self-test, and project validation pass. The three focused MIDI files pass 28 tests with one expected no-source skip.</li></ul><p class=\"note\">Physical MIDI hardware, Linux, Windows, and the full suite were not exercised in this review.</p>"
    }
   ]
  },
@@ -44,15 +44,18 @@
    "files": [
     {
      "path": "src/audiod/protocol.ts",
-     "note": "Adds the request and response schemas for <code>midi_out</code>, and <code>outputs</code> in <code>status</code>."
+     "note": "Adds the request and response schemas for <code>midi_out</code>, and <code>outputs</code> in <code>status</code>.",
+     "checks": []
     },
     {
      "path": "src/audiod/client.ts",
-     "note": "Adds the client's <code>midiOut</code> and <code>closeMidiOut</code> calls."
+     "note": "Adds the client's <code>midiOut</code> and <code>closeMidiOut</code> calls.",
+     "checks": []
     },
     {
      "path": "native/audiod/src/midi_out.h",
-     "note": "Describes the three threads that share an output, and the block facts the callback receives from the player."
+     "note": "Describes the three threads that share an output, and the block facts the callback receives from the player.",
+     "checks": []
     }
    ]
   },
@@ -64,7 +67,7 @@
     "<code>MidiOutputs</code> is the core of this layer, and three threads share each output:",
     "<ol><li><b>The message thread</b> opens, replaces, and closes outputs. It passes a new schedule to the callback by pointer and frees the old one later.</li><li><b>The audio callback</b> runs <code>play</code> each block. <code>take</code> finds the events in the lookahead window, continuing at the loop's start past its end, and <code>push</code> queues each one with its time.</li><li><b>The sender thread</b> runs <code>service</code>. It sends a source's messages when they fall due, and it hands a destination's messages to CoreMIDI at once, stamped with their times, on macOS.</li></ol>",
     "The sender also records which notes each output holds, which sustain pedals are down, and which pitch bends are off center. When the transport stops or jumps, it sends the note-offs, lifts the pedals, and centers the bends. A queued <code>Entry::cut</code> means the bed stopped or jumped, so the sender does all of that and drops what was queued for after it. An <code>Entry::wrap</code> does the same at the loop's end and drops nothing.",
-    "Each window starts where the last one ended. So <code>from</code>, the window's start relative to the block, goes negative when the bed stepped past the last window's end, and what lies behind the position leaves at the block's start. A window holds a wrap at its end and not one at its start, so a wrap where two windows meet is pushed once. A wrapped position does not say how many whole laps a block crossed, so <code>distance</code> counts as many as bring the advance nearest the last block's."
+    "Each window starts where the last one ended. So <code>from</code>, the window's start relative to the block, goes negative when the bed stepped past the last window's end, and what lies behind the position leaves at the block's start. A window holds a wrap at its end and not one at its start, so a wrap where two windows meet is pushed once."
    ],
    "checks": [
     {
@@ -79,53 +82,46 @@
      "checks": [
       {
        "kind": "verify",
-       "line": 435,
        "text": "The callback reads both schedules before it stores <code>outgoing</code> in <code>spent</code>, and it does not touch <code>outgoing</code> after that, so the thread that frees it cannot race these reads. This was checked by reading, and the race was never reproduced."
       },
       {
        "kind": "verify",
-       "line": 437,
        "text": "The native self-test passes its replaced-clock cases: changed pulses reposition the clock, the same pulses preserve it, and removing the clock sends Stop."
       },
       {
        "kind": "verify",
-       "line": 482,
        "text": "The focused daemon test passes for a 44.1 kHz session on the 48 kHz null device with lead 0. The callback reaches back behind the current position to send events between successive rendering steps."
       },
       {
        "kind": "verify",
-       "line": 552,
-       "text": "The native self-test passes loop-boundary cleanup for loops two blocks long, one block long, and shorter than a block, with lead 0 and lead 192."
+       "text": "The native self-test passes loop-boundary cleanup for two-block, one-block, and shorter-than-block loops, including lead 0 and lead 192 cases."
       },
       {
        "kind": "verify",
-       "line": 738,
        "text": "The native self-test passes the pedal release cases for stop, locate, close, wrap, and a flush that cancels a pending pedal release."
       },
       {
        "kind": "verify",
-       "line": 746,
        "text": "The native self-test passes pitch-bend centering on stop, close, wrap, and a flush. The same endHeldNotes helper also serves a locate and a replaced schedule."
       },
       {
        "kind": "context",
-       "line": 914,
+       "line": 898,
        "text": "The earlier review reports: A real refusal printed this text, and asking again under a new name printed it again. After <code>field transport quit</code>, the next daemon published a source. A refusal comes from the operating system: a small C program with no Field code saw <code>MIDIClientCreate</code> return <code>-304</code> in 8 of 200 fresh processes with no other MIDI client alive, and 40 more calls in one process did not clear it."
       },
       {
        "kind": "context",
-       "line": 940,
+       "line": 923,
        "text": "The earlier review reports: A refused daemon adds the refusal note here, at once and 60 seconds later. A healthy daemon on a machine with no ports does not, because <code>midiClientRefusalNote</code> now finds out by asking for another client. Both ran on the real daemon, and the healthy daemon went on to publish a source."
       },
       {
-       "kind": "verify",
-       "line": 479,
-       "text": "A locate within the slack now ends the notes and moves the clock. The native self-test's <code>checkShortLocate</code> passes both cases, the bed's own step and the same step after a locate, and the daemon test for a converted session that locates 600 samples ahead passes."
+       "kind": "flag",
+       "line": 482,
+       "text": "Replacing a playing schedule keeps the previous schedule's lookahead progress. With lead 192 and blocks at 0 then 512, a new note at sample 600 is omitted, although a fresh output at the same position sends it. A separate fake-clock probe and the unchanged daemon both reproduce this. Start event selection at the current position for the replacement's first block without repeating unchanged clock pulses."
       },
       {
        "kind": "verify",
-       "line": 58,
-       "text": "<code>distance</code> counts whole laps, so a loop one block long or shorter continues. The native self-test's <code>checkShortLoops</code> passes for a 512-sample loop at lead 0 and lead 192 and a 300-sample loop, and the clock moves once a lap. A hand walk of a long loop and of a backward jump inside one still gives an ordinary advance and a jump."
+       "text": "The self-test passes explicit-locate detection inside conversion slack and loop continuity across one or more complete laps. The focused daemon test also passes a 600-sample locate during converted delivery."
       }
      ]
     }
@@ -136,8 +132,8 @@
    "title": "Connect output to playback",
    "kicker": "Transport position and callback timing feed selection",
    "intro": [
-    "Each block, <code>processBlock</code> tells the outputs where the bed is: its position, how far it advances, and the loop in force. <code>MidiOutputs::play</code> compares each position with the last one plus its advance. A different position counts as a jump, as a locate does, and <code>slack</code> says how far the position may stray first.",
-    "A session the device plays at its own rate advances exactly, so its <code>slack</code> is 0. A file at the device's rate gets 3, because JUCE's resampler reads 3 extra samples on its first block after a flush. Converted delivery and a resampled file do not advance exactly, so they get a block plus 1024 samples. A locate is a jump however near it lands: <code>Player::seek</code> counts locates under <code>liveLock</code>, each block carries the count, and a new count cuts the notes and moves the clock before the slack is considered.",
+    "Each block, <code>processBlock</code> tells the outputs where the bed is: its position, how far it advances, the loop in force, and the count of explicit locates. A changed locate count forces cleanup and clock repositioning even when the new position lies inside the conversion tolerance. Ordinary playback compares the position with the last one plus its advance, counting whole laps for short loops.",
+    "A session the device plays at its own rate advances exactly, so its <code>slack</code> is 0. A file at the device's rate gets 3, because JUCE's resampler reads 3 extra samples on its first block after a flush. Converted delivery and a resampled file do not advance exactly, so they get a block plus 1024 samples.",
     "A voice's audio returns through a ring input, whose reader holds back a block plus 256 frames. <code>readerMargin</code> exposes that margin, so an output with a <code>lead_input</code> can lead by it too. Arming for a MIDI take also leaves out the daemon's own sources, so a take records what you play and not the part playing beside it."
    ],
    "checks": [],
@@ -162,15 +158,18 @@
     },
     {
      "path": "native/audiod/src/player.h",
-     "note": "Declares the output ops and the block facts. The sender is declared after the outputs, so the sender stops first."
+     "note": "Declares the output ops and the block facts. The sender is declared after the outputs, so the sender stops first.",
+     "checks": []
     },
     {
      "path": "native/audiod/src/live.h",
-     "note": "Adds <code>readerMargin</code> to the input interface, with a default of 0."
+     "note": "Adds <code>readerMargin</code> to the input interface, with a default of 0.",
+     "checks": []
     },
     {
      "path": "native/audiod/src/ring_input.h",
-     "note": "Reports a ring reader's margin, a block plus one writer burst."
+     "note": "Reports a ring reader's margin, a block plus one writer burst.",
+     "checks": []
     }
    ]
   },
@@ -186,11 +185,13 @@
    "files": [
     {
      "path": "native/audiod/src/server.cpp",
-     "note": "Dispatches <code>midi_out</code> and <code>midi_out_close</code>, and closes a connection's outputs in the sweep. Both ops run under the message lock, so they do not race the heartbeat."
+     "note": "Dispatches <code>midi_out</code> and <code>midi_out_close</code>, and closes a connection's outputs in the sweep. Both ops run under the message lock, so they do not race the heartbeat.",
+     "checks": []
     },
     {
      "path": "native/audiod/src/main.cpp",
-     "note": "Adds the <code>--midi-out-selftest</code> and <code>--destination</code> flags, the heartbeat's reclaim of old schedules, and the close at exit."
+     "note": "Adds the <code>--midi-out-selftest</code> and <code>--destination</code> flags, the heartbeat's reclaim of old schedules, and the close at exit.",
+     "checks": []
     },
     {
      "path": "native/audiod/src/keys.cpp",
@@ -198,23 +199,24 @@
      "checks": [
       {
        "kind": "context",
-       "line": 291,
+       "line": 290,
        "text": "The earlier review reports: This call leaves no client behind. After 400 more missing-destination errors on one healthy daemon, none carried the note, open files stayed at 14, memory grew 208 kB, and the slowest request took 0.5 ms. The daemon then published a source, and a monitor heard its notes."
       },
       {
-       "kind": "context",
-       "line": 286,
-       "text": "The comment now says to call this only after JUCE has its client, because Apple warns that disposing a process's last client can stop later <code>MIDIClientCreate</code> calls from working. Each of the three callers lists or creates a port first."
+       "kind": "verify",
+       "text": "The refusal probe is called only after JUCE lists or creates a port. Reading its three callers verifies that a healthy process already has JUCE's client when the probe is disposed, and the new comment preserves that lifetime requirement."
       }
      ]
     },
     {
      "path": "native/audiod/src/keys.h",
-     "note": "Declares those shared helpers."
+     "note": "Declares those shared helpers.",
+     "checks": []
     },
     {
      "path": "native/audiod/CMakeLists.txt",
-     "note": "Adds <code>midi_out.cpp</code> to the build."
+     "note": "Adds <code>midi_out.cpp</code> to the build.",
+     "checks": []
     }
    ]
   },
@@ -229,7 +231,7 @@
    "checks": [
     {
      "kind": "verify",
-     "text": "On macOS at this head, pnpm install --frozen-lockfile, pnpm build:native, pnpm typecheck, pnpm build, --midi-out-selftest, and project check pass. The focused run of midi-out.test.ts, helper-native.test.ts, and record-midi-daemon.test.ts passes 28 tests with one expected no-source skip."
+     "text": "On macOS at this head, pnpm install --frozen-lockfile and its TypeScript build, a CMake build of the native daemon using pinned JUCE 8.0.4, pnpm typecheck, --midi-out-selftest, and project check pass. The focused run of midi-out.test.ts, helper-native.test.ts, and record-midi-daemon.test.ts passes 28 tests with one expected no-source skip."
     },
     {
      "kind": "context",
@@ -243,12 +245,10 @@
      "checks": [
       {
        "kind": "verify",
-       "line": 178,
        "text": "replaceDaemon reads the old pid, waits until process.kill(pid, 0) reports that it has exited, and then reconnects. The focused timing test exercises that path and passes."
       },
       {
        "kind": "verify",
-       "line": 26,
        "text": "The channel is process.pid modulo 15, and the take pitches follow the quotient modulo 4, so runs share both every 60 pids. The focused tests pass; overlapping copies of this file were not run."
       },
       {
@@ -258,21 +258,18 @@
       {
        "kind": "context",
        "text": "This file does not cover a wrap on a block boundary, the sustain pedal, the pitch bend, or a replaced clock. <code>--midi-out-selftest</code> covers those against a fake clock, and this file runs that self-test."
-      },
-      {
-       "kind": "verify",
-       "line": 319,
-       "text": "A converted 44.1 kHz session locates 600 samples ahead while a long note sounds, and the note-off arrives within 2 seconds rather than at the schedule's 8-second note-off. The test passes at this head."
       }
      ]
     },
     {
      "path": "src/keys/helper-native.test.ts",
-     "note": "Expects <code>host_ms</code> on each monitor line."
+     "note": "Expects <code>host_ms</code> on each monitor line.",
+     "checks": []
     },
     {
      "path": "docs/architecture.md",
-     "note": "Says that the daemon sends MIDI on the clock the audio callback keeps."
+     "note": "Says that the daemon sends MIDI on the clock the audio callback keeps.",
+     "checks": []
     },
     {
      "path": "docs/audio-engine.md",
@@ -281,7 +278,8 @@
     },
     {
      "path": "docs/keys.md",
-     "note": "Documents <code>host_ms</code> and the monitor's <code>--destination</code> mode."
+     "note": "Documents <code>host_ms</code> and the monitor's <code>--destination</code> mode.",
+     "checks": []
     },
     {
      "path": "docs/projects/sequencer/readme.md",
@@ -294,7 +292,7 @@
       {
        "kind": "flag",
        "line": 906,
-       "text": "This line runs to 119 characters in a paragraph wrapped near 72, and <code>AGENTS.md</code> asks every Markdown edit to match the wrapping around it. The opening paragraph of <code>docs/audio-engine.md</code> has a 96-character line from the same kind of edit. Rewrap both."
+       "text": "The sentence about explicit locates joins the next sentence on a 119-character line, while nearby prose wraps near 72. Another current-head review asks to rewrap this paragraph and the opening paragraph of docs/audio-engine.md to match their surroundings, as AGENTS.md requires."
       }
      ]
     }
