@@ -1,0 +1,192 @@
+{
+ "version": 1,
+ "name": "One song package format",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 255,
+  "title": "Write a song as a song package: field song convert, and read back the keys Field keeps beside the app's",
+  "head": "785d2e24651a8412e89e8032b2c695b0314fc339",
+  "headRef": "one-format",
+  "base": "244ea11b6ff1537c2a0857d0f36b22c87ea0db3e",
+  "baseRef": "master-rename",
+  "basePr": 254
+ },
+ "overview": {
+  "summary": [
+   "Field stores an editable song as track files and an audio ledger. The app opens a different layout: a <code>.field</code> folder with a file for each track, connection, insert, and piece of arranged audio. This change adds <code>field song convert</code> to write that layout from a supported existing song.",
+   "The writer preserves Field-only playback keys beside the app’s keys, and the reader now reads them back. Conversion refuses generators, recorded or written parts, cables, local time maps, and unsupported audio placements before writing. Later layers add package editing and the remaining source kinds.",
+   "The four original conversion findings and the recovery-message suggestion remain verified fixed at <code>785d2e2</code>. The fade ownership fix handles distinct sources, but one finding remains: adjacent runs of the same aligned source merge without retaining a change of owning part, so an unselected lower part can still fade the selected tail."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Package terms",
+    "html": "<ul class=\"tight\"><li><b>Lane:</b> a parent track’s connection to a child track.</li><li><b>Comp:</b> an arrangement of imported audio.</li><li><b>Part:</b> a window that places a comp on a track.</li><li><b>Flick:</b> the package’s time unit, independent of sample rate.</li></ul>"
+   },
+   {
+    "id": "validation",
+    "title": "What was verified",
+    "html": "<ul class=\"tight\"><li>Build, typecheck, project-plan validation, and the diff whitespace check passed.</li><li>All 338 focused tests passed without skips, using the matching 30acd42 native snapshot.</li><li>The distinct-source fade probe is fixed: the selected sample stays 0.75.</li><li>The coalescing probe still fails: the selected tail falls from 0.25 to about 0.125 when only the lower part’s fade changes.</li><li>Original refusal, timing, and killed-process conversion probes remain fixed.</li><li>The full suite, hardware audio, Linux, and Windows were not exercised.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "readback",
+   "title": "Read Field’s playback keys from packages",
+   "kicker": "Keep the existing model behind both file layouts",
+   "intro": [
+    "The package reader turns files into the same song model that rendering and live playback already consume. It now keeps a lane’s window and loop, explicit part fades, the song’s extent, and Field’s insert kinds, so those values survive a conversion.",
+    "The app’s EQ files describe fixed banks of bands. The reader accepts Field’s explicit <code>normalize: false</code> key so a converted EQ retains its loudness behavior.",
+    "The lowering step resolves overlapping parts into windows of audio. Each window now carries its owning track part through nested comps, and the reader checks that identity before applying an explicit part fade. Coalescing adjacent windows must preserve that identity too."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/arrangement.ts",
+     "note": "Carries the owning outer part through lowered pieces and exposes that identity on each resolved audio window.",
+     "checks": [
+      {
+       "kind": "context",
+       "text": "sameTake still combines adjacent pieces by audio, offset, level, and mute; it does not compare the newly carried part identity."
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.ts",
+     "note": "Reads the writer’s extra lane, part, song, and insert keys back into the existing model.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The package/read and conversion tests pass with real native rendering, including window, fade, insert-order, and output-extent behavior."
+      },
+      {
+       "kind": "flag",
+       "line": 538,
+       "text": "The ownership guard cannot recover identity lost by run coalescing. A lower part plays a source for one second; a newer part plays the same aligned source over the last half. Their merged window keeps the lower owner, so its 4,800-frame fade-out reduces the selected tail from 0.25 to about 0.125. Preserve ownership boundaries when adjacent runs merge."
+      }
+     ]
+    },
+    {
+     "path": "src/package/eq.ts",
+     "note": "Exports the app’s channel-band defaults and preserves the explicit EQ compensation switch.",
+     "checks": []
+    },
+    {
+     "path": "src/package/read.test.ts",
+     "note": "Adds a regression where a higher part covers the lower part’s fade-in boundary.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All 20 package reader tests pass, and the distinct-source native render now keeps the selected part free of the lower fade."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "writer",
+   "title": "Translate a loaded song into package files",
+   "kicker": "Encode supported material and refuse the rest",
+   "intro": [
+    "<code>packageFiles</code> creates the package’s text files before the command changes the filesystem. Each track becomes a folder, each child connection becomes a lane, and each audio placement becomes an import, a comp, and a part. Unplaced imports remain pinned in the audio ledger.",
+    "The writer chooses package version 16 or 17, preserves inserts and markers, and collects named refusals for source kinds, direct output audio, and overlapping audio that this layer cannot represent. Musical positions use the track’s sample rate; file lengths and offsets convert from the source rate."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "note": "Serializes the loaded song and checks that every supported placement has a package representation.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 183,
+       "text": "Direct output audio is refused before writes. The original temporary-song probe keeps its source file and produces no package."
+      },
+      {
+       "kind": "verify",
+       "line": 205,
+       "text": "Native renders retain 48,000 frames for a one-second 44.1 kHz import, 192,000 output frames for a 96 kHz musical placement, and 108,000 frames for a negative source read offset."
+      }
+     ]
+    },
+    {
+     "path": "src/package/write.test.ts",
+     "note": "Adds round-trip, refusal, recovery-copy, malformed-source, mixed-rate, and native render regressions.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All nine conversion tests and all 338 focused tests pass with matching native inputs; original refusal, rate, and interruption probes remain fixed."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "command",
+   "title": "Expose the song conversion command",
+   "kicker": "Stage package files and switch the song directory",
+   "intro": [
+    "<code>field song convert &lt;name&gt;</code> rejects song-loading errors, generates the package files, and stages copies of the audio and artwork under the project cache. Existing packages and target directories are rejected.",
+    "Publication moves the original song into a backup, moves the complete package into place, and removes the backup last. An interruption leaves the original, backup, or published package holding the audio. The backup check precedes song lookup so a retry explains how to restore the missing song."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/convert.ts",
+     "note": "Rejects song-loading errors, stages audio copies, and retains the original until package publication succeeds.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 18,
+       "text": "A retry after SIGKILL at the backup rename reports the recovery path while the audio remains safe in the backup and staging copies. Restoring the original permits conversion to finish."
+      },
+      {
+       "kind": "verify",
+       "line": 29,
+       "text": "A malformed source track is rejected before any file changes; its original text remains intact."
+      },
+      {
+       "kind": "verify",
+       "line": 57,
+       "text": "SIGKILL after copying, after backing up the source, and after publishing the package leaves recoverable audio. Retrying cannot delete its only copy."
+      }
+     ]
+    },
+    {
+     "path": "src/cli.ts",
+     "note": "Adds the song convert subcommand and reports its package directory and version.",
+     "checks": []
+    }
+   ]
+  },
+  {
+   "id": "rollout",
+   "title": "Record the move to one song format",
+   "kicker": "Document the command and stage later writers",
+   "intro": [
+    "The living documentation describes what conversion accepts and what package editing still refuses. The plan records the decision to move every song to the package layout and separates the remaining writer layers.",
+    "The plan stays in progress. Its questions about musical positions, unknown effects, and generated material are explicitly deferred until the corresponding writer layer; the reverb naming choice is implemented as <code>freeverb</code>."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "docs/cli.md",
+     "note": "Lists the song conversion command among the public CLI verbs.",
+     "checks": []
+    },
+    {
+     "path": "docs/project-model.md",
+     "note": "Describes the supported conversion surface, preserved Field keys, and package write refusals.",
+     "checks": []
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Section 9 records the single-format decision, deferred questions, and the writer rollout.",
+     "checks": []
+    }
+   ]
+  }
+ ]
+}
