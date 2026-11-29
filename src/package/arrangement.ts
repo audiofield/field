@@ -138,10 +138,6 @@ function repetitions(p: Placement, duration: number, low: Lowering): { start: nu
   return reps;
 }
 
-// A part's window cut to the song's stretch of its source, [0, songEnd)
-// in song frames, before any slip: a start cut advances where the window
-// reads its comp, or a looped part's phase, and a part the stretch doesn't
-// play is gone.
 // A stretch of song time a part's source plays in: source frame x plays
 // at song frame x + shift, for song frames [lo, hi).
 export interface SongSpan {
@@ -150,7 +146,9 @@ export interface SongSpan {
   hi: number;
 }
 
-// A part as one span plays it: moved by the span's shift and cut to it.
+// A part as one span plays it: moved by the span's shift and cut to it
+// before any slip. A start cut advances where the window reads its comp,
+// or a looped part's phase, and a part the span doesn't play is gone.
 function inSpan(p: Placement, span: SongSpan, low: Lowering): Placement | undefined {
   const at = p.at + span.shift;
   const duration = windowLength(p, low);
