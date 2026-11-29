@@ -14,6 +14,7 @@ import { createSong, createTrack } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { loadProject } from '../model/project.js';
+import { TempoMap } from '../time/tempo.js';
 import type { Track } from '../schema/index.js';
 import { stableSongId } from './write.js';
 
@@ -407,6 +408,47 @@ describe('field song convert', () => {
     const pkg = join(root, 'songs/creek.field');
     expect(readFileSync(join(pkg, `renders/${sha256}.wav`))).toEqual(readFileSync(join(pkg, 'audio/pad/1.wav')));
     expect(readFileSync(join(pkg, 'tracks/pad/parts/pad.yaml'), 'utf8').split('\n')[0]).toBe(`render: ${sha256}`);
+  });
+
+  it("writes tempo and meter changes as the app's segments, and reads them back as the same time and placements", async () => {
+    await source('riff', 48000, (i) => Math.sin(i / 20) * 0.5);
+    createTrack(root, 'creek', 'keys');
+    writeFileSync(
+      join(root, 'songs/creek/song.yaml'),
+      [
+        'name: creek',
+        'time:',
+        '  tempo:',
+        '    - at: 0',
+        '      bpm: 120',
+        '    - at: 7680',
+        '      bpm: 90',
+        '  meter:',
+        '    - at: 0',
+        '      numerator: 4',
+        '      denominator: 4',
+        '    - at: 15360',
+        '      numerator: 3',
+        '      denominator: 4',
+        '',
+      ].join('\n'),
+    );
+    trackFile('creek', 'keys', ['inputs:', '  - audio: riff', '    at: [4, 2]', '  - audio: riff', '    at: [6]']);
+    trackFile('creek', 'master', ['inputs:', '  - track: keys']);
+    expect((await check(root)).diagnostics).toEqual([]);
+    const time = loadProject(root).songs[0]!.time;
+    const at = (t: Map<string, Track>) => t.get('keys')!.inputs.map((e) => e.at);
+    const before = tracks();
+
+    convertSong(root, 'creek');
+    expect(readdirSync(join(root, 'songs/creek.field/time')).sort()).toEqual(['a-2.yaml', 'a-3.yaml', 'a.yaml']);
+    const song = loadProject(root).songs[0]!;
+    expect(song.time).toEqual(time);
+    // Each placement reads back at the sample it played at.
+    expect(at(tracks())).toEqual(
+      before.get('keys')!.inputs.map((e) => Math.round(new TempoMap(time!.tempo, 48000).ticksToSamples(e.at))),
+    );
+    expect((await check(root)).diagnostics).toEqual([]);
   });
 
   it("writes a cable as the app's send and one receive for each lane that plays the sender, and reads it back", async () => {

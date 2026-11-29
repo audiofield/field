@@ -11,8 +11,9 @@ refusal to write, is built. Every song now moves to the package layout
 `field track create`, `field import`, `field insert`, `field record`,
 `field generate`, and `field choose` write a package in place (step 3).
 Sends read and write as cables (§9.9), and generated parts carry their
-entries and bounce their renders to `renders/` (§9.7). The full time
-order of §6 step 2, loops, and `field ui` are next. Every session on the author's devices, ten
+entries and bounce their renders to `renders/` (§9.7). Songs of several
+segments read and write through the full time order (§9.10). Loops,
+time-stretched segments, and `field ui` are next. Every session on the author's devices, ten
 at versions 16 and 17, passes `field check` and builds, and three tracks
 match the app's frame counts exactly (§8).
 
@@ -488,3 +489,40 @@ insert id, and writes a cable back the same way:
 Rejected: reading a mid-chain send as a second track that renders the
 inserts before it, which would play the tap exactly but give one send a
 track of its own that neither program shows.
+
+### 9.10 The full time order (built, 2026-11-29)
+
+§6 step 2. `src/package/time.ts` orders a song's `time/` records as the
+Field app does: plain additions, removals, replacements with their
+chains, anchors that follow a replacement, missing anchors and anchor
+cycles playing at the end, and each `[start]` range reaching the
+furthest part or marker on its source. Its tests are the app's own time
+and segment cases, with the app's numbers. The reader uses it for any
+song of more than one record, and keeps the one-addition path every
+session written so far takes, so those still play as §8 measured them.
+
+- **Parts.** A part's source plays in each stretch that holds it. The
+  stretch moves the part to its place in the song and cuts it to the
+  stretch before its slip, as the app lowers a part. A part in doubled
+  bars plays twice, a part in a cut range plays nowhere, and a stretch
+  join is a seam with the app's seam fade.
+- **Time.** A stretch that changes the tempo or the meter starts a
+  `time:` event, in ticks through the stretches before it. A meter change
+  off a bar line moves to the next bar line, since field-cli changes
+  meter on a bar, and a downbeat off field-cli's bar line warns.
+- **Bars.** A bar-anchored part counts its bar through the song's own
+  tempo and meter, then sits on its source where that bar plays.
+- **Writing.** The writer writes each stretch between tempo and meter
+  events as a plain addition of `s1` at the start, `a`, `a-2`, and on,
+  so song and source positions stay the same, with a `downbeat` where a
+  stretch starts inside a bar. A tempo ramp is still refused.
+
+Not yet:
+
+- **A stretch at another speed** plays nothing, with a warning, because
+  field-cli has no time-stretcher. That includes a part whose own speed
+  cancels its segment's.
+- **A file still downloading** isn't distinguished from a missing anchor,
+  so a segment anchored to one plays at the end.
+- **A bar on a source played twice** counts through the song rather than
+  on its source.

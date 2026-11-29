@@ -142,14 +142,24 @@ function repetitions(p: Placement, duration: number, low: Lowering): { start: nu
 // in song frames, before any slip: a start cut advances where the window
 // reads its comp, or a looped part's phase, and a part the stretch doesn't
 // play is gone.
-function inStretch(p: Placement, songEnd: number, low: Lowering): Placement | undefined {
+// A stretch of song time a part's source plays in: source frame x plays
+// at song frame x + shift, for song frames [lo, hi).
+export interface SongSpan {
+  shift: number;
+  lo: number;
+  hi: number;
+}
+
+// A part as one span plays it: moved by the span's shift and cut to it.
+function inSpan(p: Placement, span: SongSpan, low: Lowering): Placement | undefined {
+  const at = p.at + span.shift;
   const duration = windowLength(p, low);
-  if (duration === undefined) return p;
-  const lo = Math.max(0, p.at);
-  const hi = Math.min(songEnd, p.at + duration);
+  if (duration === undefined) return { ...p, at };
+  const lo = Math.max(span.lo, at);
+  const hi = Math.min(span.hi, at + duration);
   if (hi <= lo) return undefined;
-  const cut = lo - p.at;
-  if (cut === 0 && hi === p.at + duration) return p;
+  const cut = lo - at;
+  if (cut === 0 && hi === at + duration) return { ...p, at };
   return {
     ...p,
     at: lo,
@@ -288,15 +298,17 @@ export interface Window {
 // The track's root: its parts, lowest first, each placing its comp at
 // its own `at` in song frames, and the picks its parts' `over` ranges
 // make. `fadeFrames` is the app's default seam fade, 5 ms at the rate.
-// The song plays its source up to `songEnd`, and cuts each part's window
-// to that stretch before its slip moves it, as the app lowers a part: the
-// slip then moves the window's audio as it would any part's.
+// `spansOf` says where each part's source plays in the song: once from
+// its start in a song of one segment, and once for each stretch that plays
+// it in a song of several. Each part's window is cut to each span before
+// its slip moves it, as the app lowers a part: the slip then moves the
+// window's audio as it would any part's.
 export function playedWindows(
   parts: Placement[],
   rootPicks: Pick[],
   low: Lowering,
   fadeFrames: number,
-  songEnd = Infinity,
+  spansOf: (p: Placement) => SongSpan[] = () => [{ shift: 0, lo: 0, hi: Infinity }],
 ): Window[] {
   const root: CompNode = {
     kind: 'comp',
@@ -304,7 +316,7 @@ export function playedWindows(
     lo: 0,
     hi: Infinity,
     children: parts
-      .map((p) => inStretch(p, songEnd, low))
+      .flatMap((p) => spansOf(p).map((span) => inSpan(p, span, low)))
       .filter((p): p is Placement => p !== undefined)
       .flatMap((p) => expand(p, p.id, 0, { lo: 0, hi: Infinity }, 0, false, low, new Set())),
     picks: rootPicks,

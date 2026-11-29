@@ -4,8 +4,10 @@ import { parseDocument } from 'yaml';
 import { isSlug } from '../ids.js';
 import { SONG_OUTPUT_NAME } from '../labels.js';
 import { labelName } from '../schema/common.js';
-import { playedWindows, type Audio, type Comp, type Loop, type Pick, type Placement } from './arrangement.js';
+import { playedWindows, type Audio, type Comp, type Loop, type Pick, type Placement, type SongSpan } from './arrangement.js';
 import { cableName, SEND_GAIN } from './cable.js';
+import { parseTimeRecord, songOrder, songPieces, type SongOrder, type TimeRecord } from './time.js';
+import { PPQ } from '../constants.js';
 import { CHANNEL_BANDS, eqInsert, MASTER_BANDS } from './eq.js';
 import { MeterMap, TempoMap, type MeterEvent } from '../time/tempo.js';
 import { convertFrames, FLICKS_PER_SECOND, framesOf } from './flicks.js';
@@ -156,12 +158,6 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   let sourceEnd = Infinity;
   if (additions.length > 0) {
     const plays = additions.filter((a) => a.data['type'] === undefined || a.data['type'] === 'addition');
-    if (plays.length !== additions.length || plays.length > 1 || plays[0]!.data['replaces'] !== undefined) {
-      error(
-        'time',
-        'holds more than one segment — this Field plays a song of one addition, and the full time order is still to come',
-      );
-    }
     const first = [...plays].sort((a, b) => idOrder(a.id, b.id))[0];
     if (first !== undefined) {
       const data = first.data;
@@ -179,10 +175,53 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       }
     }
   }
-  // A position on the source, in flicks, as a song position; outside the
-  // addition's range it plays nowhere.
-  const songFlicks = (onSource: string, position: number): number | undefined =>
-    onSource === source && position >= sourceStart && position < sourceEnd ? position - sourceStart : undefined;
+  // A song of more than one record, a double, a cut, or a change of tempo
+  // or meter, plays its sources through the full time order, as stretches
+  // of song time. A song of one plain addition plays its one stretch as it
+  // always has.
+  const order = additions.length > 1 || additions.some((a) => a.data['type'] === 'removal' || a.data['replaces'] !== undefined)
+    ? timeOrder(at, additions, warn)
+    : undefined;
+  const songTime = order !== undefined ? songTimeOf(order, warn) : { tempo: [{ at: 0, bpm: tempo }], meter: [{ at: 0, ...meter }] };
+
+  // A position on the source, in flicks, as the song positions it plays
+  // at: outside the addition's range it plays nowhere, and in doubled bars
+  // it plays twice.
+  const songFlicks = (onSource: string, position: number): number[] =>
+    order !== undefined
+      ? order.songPositions(onSource, BigInt(position)).map(Number)
+      : onSource === source && position >= sourceStart && position < sourceEnd
+        ? [position - sourceStart]
+        : [];
+  // A bar as a position on a source, through the song's own maps, where
+  // the stretch that plays it is on that source.
+  const songBars = order !== undefined ? { tempo: new TempoMap(songTime.tempo, FLICKS_PER_SECOND), meter: new MeterMap(songTime.meter) } : undefined;
+  const barOnSource = (position: number[], onSource: string): number | undefined => {
+    try {
+      const onSong = Math.round(songBars!.tempo.ticksToSamples(songBars!.meter.positionTicks(position[0]!, position[1] ?? 1, position[2] ?? 1)));
+      const there = order!.sourcePositionAt(BigInt(onSong));
+      return there !== undefined && there.source === onSource ? Number(there.position) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  // Where each source plays, as spans of song frames at a rate.
+  const spanCache = new Map<string, SongSpan[]>();
+  const spansOn = (onSource: string, rate: number): SongSpan[] => {
+    const key = `${onSource}\0${rate}`;
+    let spans = spanCache.get(key);
+    if (spans === undefined) {
+      spans = songPieces(order!, onSource, 0n, 1n << 60n, { rate })
+        .filter((piece) => isOne(order!.stretches[piece.stretch]!.speed))
+        .map((piece) => ({
+          shift: Number(piece.songStart - piece.sourceStart),
+          lo: Number(piece.songStart),
+          hi: Number(piece.songEnd),
+        }));
+      spanCache.set(key, spans);
+    }
+    return spans;
+  };
 
   // A position in bars, beats, and ticks, as flicks from the song's start,
   // through the song's one tempo and meter.
@@ -203,10 +242,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     // Field's own keys, which the app reads past.
     ...(songFile['length'] !== undefined ? { length: songFile['length'] } : {}),
     ...(songFile['loop'] !== undefined ? { loop: songFile['loop'] } : {}),
-    time: {
-      tempo: [{ at: 0, bpm: tempo }],
-      meter: [{ at: 0, ...meter }],
-    },
+    time: songTime,
   };
 
   // The output's folder, which moved at version 16.
@@ -398,10 +434,11 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     if (data === undefined || (data['type'] !== undefined && data['type'] !== 'marker')) continue;
     const start = map(data['start']);
     const position = int(start['position']);
-    const onSong = position !== undefined ? songFlicks(str(start['source']) ?? 's1', position) : undefined;
-    if (onSong === undefined) continue;
+    if (position === undefined) continue;
     const name = data['name'] === undefined ? undefined : String(data['name']).trim().slice(0, 60);
-    markers.push({ at: framesOf(onSong, songRate), ...(name ? { name } : {}) });
+    for (const onSong of songFlicks(str(start['source']) ?? 's1', position)) {
+      markers.push({ at: framesOf(onSong, songRate), ...(name ? { name } : {}) });
+    }
   }
   markers.sort((a, b) => (a['at'] as number) - (b['at'] as number));
 
@@ -505,7 +542,12 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       compPlacements.set(compId, { children: children.map((c) => c.p), picks });
     }
 
-    const songEndFrames = Number.isFinite(sourceEnd) ? framesOf(sourceEnd - sourceStart, rate) : Infinity;
+    const songEndFrames = order === undefined && Number.isFinite(sourceEnd) ? framesOf(sourceEnd - sourceStart, rate) : Infinity;
+    // Each part's source, which says where it plays in a song of several
+    // segments.
+    const sourceOf = new Map<string, string>();
+    const spansOf = (p: Placement): SongSpan[] =>
+      order !== undefined ? spansOn(sourceOf.get(p.id) ?? 's1', rate) : [{ shift: 0, lo: 0, hi: songEndFrames }];
     const parts: { raised: [number, string, string]; p: Placement; over: Pick[]; fades: [number, number] }[] = [];
     for (const id of yamlNames(at(`tracks/${trackId}/parts`))) {
       if (winners.get(id) !== `tracks/${trackId}/parts/${id}.yaml`) continue;
@@ -524,15 +566,20 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       // where the song begins, and nothing past `sourceEnd` plays. A part
       // anchored to its bar is placed by its bar, which counts from where
       // the addition starts its bars, and its `at` is only kept in step.
-      if ((str(data['source']) ?? 's1') !== source) continue;
+      const partSource = str(data['source']) ?? 's1';
+      if (order === undefined && partSource !== source) continue;
+      sourceOf.set(id, partSource);
       const bar = data['anchor'] === 'bar' ? barPosition(data['bar']) : undefined;
-      const atBar = bar !== undefined ? barFlicks(bar) : undefined;
+      // In a song of several segments a bar counts through the song's
+      // tempo and meter, and the part sits on its source where that bar
+      // plays.
+      const atBar = bar === undefined ? undefined : order === undefined ? barFlicks(bar) : barOnSource(bar, partSource);
       // A bar the song's meter doesn't have, say beat 4 after the meter
       // became 3/4, places nothing, and the part's `at` still does.
       if (bar !== undefined && atBar === undefined) {
         warn(file, `is anchored to bar ${bar.join('.')}, which the song's meter doesn't have, so it plays at its \`at\``);
       }
-      const onSong = atBar ?? (int(data['at']) ?? 0) - sourceStart;
+      const onSong = atBar ?? (int(data['at']) ?? 0) - (order === undefined ? sourceStart : 0);
       const raised = map(data['raised']);
       const stamp = Date.parse(String(raised['at']));
       parts.push({
@@ -557,11 +604,15 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
           // On the part's source, like its position: song frames are the
           // source less where the song's stretch of it starts, and nothing
           // past the stretch plays.
-          .map((o) => ({
-            from: Math.max(0, toFrames(int(o['from'])! - sourceStart)),
-            to: Math.min(songEndFrames, toFrames(int(o['to'])! - sourceStart)),
-            id,
-          }))
+          .flatMap((o) =>
+            order === undefined
+              ? [{ from: Math.max(0, toFrames(int(o['from'])! - sourceStart)), to: Math.min(songEndFrames, toFrames(int(o['to'])! - sourceStart)), id }]
+              : spansOn(partSource, rate).map((span) => ({
+                  from: Math.max(span.lo, toFrames(int(o['from'])!) + span.shift),
+                  to: Math.min(span.hi, toFrames(int(o['to'])!) + span.shift),
+                  id,
+                })),
+          )
           .filter((o) => o.from < o.to),
       });
     }
@@ -581,18 +632,25 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       parts.flatMap((p) => p.over),
       { comps: compPlacements, audio, missing, capped },
       Math.round(0.005 * rate),
-      songEndFrames,
+      spansOf,
     );
     for (const { p, fades } of parts) {
       if (fades[0] === 0 && fades[1] === 0) continue;
       const start = p.at + p.slip;
       const end = p.duration !== undefined ? start + p.duration : undefined;
+      // Where the part starts and ends in the song: once in a song of one
+      // segment, and each time a stretch plays its edge in several.
+      const spans = spansOf(p);
+      const starts = new Set(spans.filter((s) => start + s.shift >= s.lo && start + s.shift < s.hi).map((s) => start + s.shift));
+      const ends = new Set(
+        end === undefined ? [] : spans.filter((s) => end + s.shift > s.lo && end + s.shift <= s.hi).map((s) => end + s.shift),
+      );
       // Only the windows this part plays: another part raised over it may
       // play where it starts or ends, and its fades aren't that part's.
       for (const w of windows) {
         if (w.part !== p.id) continue;
-        if (w.at === start) w.fadeIn = Math.max(w.fadeIn, fades[0]);
-        if (end !== undefined && w.at + w.duration === end) w.fadeOut = Math.max(w.fadeOut, fades[1]);
+        if (starts.has(w.at)) w.fadeIn = Math.max(w.fadeIn, fades[0]);
+        if (ends.has(w.at + w.duration)) w.fadeOut = Math.max(w.fadeOut, fades[1]);
         if (w.fadeIn + w.fadeOut > w.duration) w.fadeOut = Math.max(0, w.duration - w.fadeIn);
       }
     }
@@ -620,6 +678,94 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         };
       });
   }
+}
+
+const isOne = (f: { numerator: bigint; denominator: bigint }) => f.numerator === f.denominator;
+
+// The song's time order from its records, with the extent each source
+// plays to when an addition's range names no end: the furthest end of a
+// part or a marker on it, as the app finds it.
+function timeOrder(at: (rel: string) => string, additions: { id: string; data: Yaml }[], warn: Report): SongOrder {
+  const records: TimeRecord[] = [];
+  for (const { id, data } of additions) {
+    const record = parseTimeRecord(id, data);
+    if (record === undefined) continue;
+    if ('error' in record) {
+      warn(`time/${id}.yaml`, `${record.error}, so the Field app opens the song read-only`);
+      continue;
+    }
+    records.push(record);
+  }
+  const extent = new Map<string, bigint>();
+  const reach = (onSource: string, end: number | undefined) => {
+    if (end === undefined) return;
+    const now = extent.get(onSource);
+    if (now === undefined || BigInt(end) > now) extent.set(onSource, BigInt(end));
+  };
+  for (const track of folders(at('tracks'))) {
+    for (const id of yamlNames(at(`tracks/${track}/parts`))) {
+      const part = readYaml(at(`tracks/${track}/parts/${id}.yaml`)) ?? {};
+      const start = int(part['at']) ?? 0;
+      reach(str(part['source']) ?? 's1', start + (int(part['duration']) ?? 0));
+    }
+  }
+  for (const id of yamlNames(at('markers'))) {
+    const start = map(readYaml(at(`markers/${id}.yaml`))?.['start']);
+    reach(str(start['source']) ?? 's1', int(start['position']));
+  }
+  const order = songOrder(records, (onSource) => extent.get(onSource));
+  for (const s of order.stretches) {
+    if (!isOne(s.speed)) warn(`time/${s.segment}.yaml`, 'plays at another speed, which this Field does not play yet — its parts play nothing there');
+  }
+  return order;
+}
+
+// The song's tempo and meter as events at each stretch's start, in ticks
+// through the tempo before it. A meter change off a bar line of the meter
+// before it moves to the next bar line, since a meter changes on a bar.
+function songTimeOf(order: SongOrder, warn: Report): { tempo: { at: number; bpm: number }[]; meter: MeterEvent[] } {
+  const tempo: { at: number; bpm: number }[] = [];
+  const meter: MeterEvent[] = [];
+  let ticks = 0;
+  let rounded = false;
+  const toTicks = (s: { tempo: { numerator: bigint; denominator: bigint } }, length: bigint): { ticks: number; exact: boolean } => {
+    const n = length * s.tempo.numerator * BigInt(PPQ);
+    const d = 60n * 705_600_000n * s.tempo.denominator;
+    const whole = (n * 2n + d) / (2n * d);
+    // A tick is hundreds of thousands of flicks, so a join written from
+    // ticks rounds by a flick at most; anything further is off the grid.
+    const back = (whole * d * 2n + s.tempo.numerator * BigInt(PPQ)) / (2n * s.tempo.numerator * BigInt(PPQ));
+    return { ticks: Number(whole), exact: back - length <= 1n && length - back <= 1n };
+  };
+  for (const s of order.stretches) {
+    const bpm = Number(s.tempo.numerator) / Number(s.tempo.denominator);
+    const last = tempo[tempo.length - 1];
+    if (last === undefined || last.bpm !== bpm) tempo.push({ at: ticks, bpm });
+    const m = meter[meter.length - 1];
+    if (m === undefined) meter.push({ at: 0, ...s.meter });
+    else if (m.numerator !== s.meter.numerator || m.denominator !== s.meter.denominator) {
+      const bar = (m.numerator * PPQ * 4) / m.denominator;
+      const onBar = Math.ceil((ticks - m.at) / bar) * bar + m.at;
+      if (onBar !== ticks) warn(`time/${s.segment}.yaml`, "changes the meter off a bar line, which this Field changes at the next bar");
+      meter.push({ at: onBar, ...s.meter });
+    }
+    // Bars begin at the stretch's downbeat; one that isn't on field-cli's
+    // bar line can't be shown.
+    const current = meter[meter.length - 1]!;
+    const barTicks = (current.numerator * PPQ * 4) / current.denominator;
+    if (s.downbeat !== s.sourceStart && s.entry === 0) {
+      const offset = toTicks(s, s.downbeat - s.sourceStart);
+      if (!offset.exact || (ticks + offset.ticks - current.at) % barTicks !== 0) {
+        warn(`time/${s.segment}.yaml`, 'starts its bars off the segment start, which this Field does not show yet');
+      }
+    }
+    // The stretch's length in ticks: its flicks at its tempo, as heard.
+    const length = toTicks(s, s.songLength);
+    if (!length.exact) rounded = true;
+    ticks += length.ticks;
+  }
+  if (rounded) warn('time', 'joins segments off a tick, which this Field rounds to the nearest');
+  return { tempo, meter };
 }
 
 // A part's `bar`: one to three positive whole numbers, bar, beat, and tick,

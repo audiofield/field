@@ -333,14 +333,69 @@ describe('reading a song package', () => {
     expect((await messages())[0]).toContain('songs/creek.field/tracks/main: error: is the output');
   });
 
-  it('refuses a song of several segments, and warns of a version newer than it reads', async () => {
-    write('time/b.yaml', 'source: s2\nrange: [0, 1411200000]\nat: { segment: a, position: 0 }\n');
-    expect((await messages())[0]).toContain('songs/creek.field/time: error: holds more than one segment');
-    rmSync(join(pkg, 'time/b.yaml'));
+  it('warns of a version newer than it reads', async () => {
     write('song.yaml', 'name: creek\nversion: 18\nrate: 48000\n');
     expect(await messages()).toEqual([
       'songs/creek.field/song.yaml: warning: is version 18, newer than the 17 this Field reads — it plays what it can',
     ]);
+  });
+
+  describe('a song of several segments', () => {
+    // A bar at 120 in 4/4: 2 s, 96000 frames.
+    const BAR = 96000;
+    const placed = () => audio('track-1').map((e) => [e.at, e.source_offset]);
+    beforeEach(() => {
+      take('take-1', 3 * BAR, (i) => i / (3 * BAR));
+      write('tracks/track-1/track.yaml', 'name: track-1\n');
+      write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(3 * BAR)}\n`);
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(3 * BAR)}\n`);
+      lane('master', 'track-1');
+      write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n');
+    });
+
+    it('plays doubled bars twice, and a marker in them at both passes', async () => {
+      write('time/b.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: { segment: a, position: ${f(BAR)} }\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`);
+      write('markers/m1.yaml', `start: { source: s1, position: ${f(BAR / 2)} }\nname: Hit\n`);
+      // Bar 1, then bar 1 again, which plays on into bars 2 and 3 with no
+      // seam, since the source carries on there.
+      expect(audio('track-1').map((e) => [e.at, e.source_offset, e.duration])).toEqual([
+        [0, 0, BAR],
+        [BAR, 0, 3 * BAR],
+      ]);
+      expect(song().markers?.data.markers).toEqual([
+        { at: BAR / 2, name: 'Hit' },
+        { at: BAR + BAR / 2, name: 'Hit' },
+      ]);
+      expect((await messages()).filter((m) => !m.includes('warning'))).toEqual([]);
+    });
+
+    it('closes up the bars a removal cuts', () => {
+      write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(BAR)}, ${f(2 * BAR)}]\n`);
+      expect(placed()).toEqual([
+        [0, 0],
+        [BAR, 2 * BAR],
+      ]);
+    });
+
+    it('changes the tempo where a replacement does, leaving the audio where it is', () => {
+      write('time/c.yaml', `replaces:\n  - segment: a\n    source: s1\n    range: [${f(BAR)}, ${f(2 * BAR)}]\ntempo: 60\nmeter: { numerator: 4, denominator: 4 }\n`);
+      // One bar at 120 is 3840 ticks.
+      expect(song().time?.tempo).toEqual([
+        { at: 0, bpm: 120 },
+        { at: 3840, bpm: 60 },
+        { at: 3840 + 1920, bpm: 120 },
+      ]);
+      // The audio stays put, so the part still plays as one window.
+      expect(audio('track-1').map((e) => [e.at, e.duration])).toEqual([[0, 3 * BAR]]);
+    });
+
+    it('warns of a stretch at another speed, and plays nothing there', async () => {
+      write('time/c.yaml', `replaces:\n  - segment: a\n    source: s1\n    range: [${f(BAR)}, ${f(2 * BAR)}]\ntempo: 156\nmeter: { numerator: 4, denominator: 4 }\nspeed: 1.3\n`);
+      expect(audio('track-1').every((e) => e.at < BAR || e.at >= BAR + Math.round(BAR / 1.3))).toBe(true);
+      expect(await messages()).toContain(
+        'songs/creek.field/time/c.yaml: warning: plays at another speed, which this Field does not play yet — its parts play nothing there',
+      );
+    });
   });
 
   it('reads each marker at its sample, leaving loops and skips to the app', () => {
