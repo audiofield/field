@@ -8,9 +8,11 @@ priority: now
 **Status:** Layer 1 of §6, the reader for songs of one segment and the
 refusal to write, is built. Every song now moves to the package layout
 (§9): the writer and `field song convert` are built (§9.4 step 1), and
-`field track create`, `field import`, `field insert`, and `field record`
-write a package in place (step 3). `field choose`, `field generate`, and
-`field ui` are next. Every session on the author's devices, ten
+`field track create`, `field import`, `field insert`, `field record`,
+`field generate`, and `field choose` write a package in place (step 3).
+Sends read and write as cables (§9.9), and generated parts carry their
+entries and bounce their renders to `renders/` (§9.7). The full time
+order of §6 step 2, loops, and `field ui` are next. Every session on the author's devices, ten
 at versions 16 and 17, passes `field check` and builds, and three tracks
 match the app's frame counts exactly (§8).
 
