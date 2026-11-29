@@ -27,7 +27,7 @@ export interface PackageFiles {
 // Keys whose maps and lists the app writes on one line.
 const FLOW = new Set(['meter', 'range', 'raised', 'loop', 'started']);
 
-function yamlText(value: Record<string, unknown>): string {
+export function yamlText(value: Record<string, unknown>): string {
   const doc = new Document(value);
   visit(doc, {
     Pair(_, pair) {

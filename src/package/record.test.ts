@@ -1,0 +1,107 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { writeWavFloat32 } from '../audio/wav.js';
+import type { Take } from '../audiod/protocol.js';
+import { check } from '../commands/check.js';
+import { landTake, recordNodeFor } from '../commands/land.js';
+import { init } from '../commands/init.js';
+import { loadProject } from '../model/project.js';
+
+// A take recorded into a song package lands as the app lands one: its
+// audio and record in audio/<take>/, a comp, and a part on top.
+
+let root: string;
+let pkg: string;
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'field-package-record-'));
+  init({ dir: root, name: 'album' });
+  pkg = join(root, 'songs', 'creek.field');
+  write('song.yaml', 'name: creek\nversion: 16\nrate: 48000\n');
+  write('app.yaml', 'version: 16\n');
+  write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 120\n');
+  write('tracks/master/track.yaml', 'name: master\n');
+  write('tracks/bass/track.yaml', 'name: bass\n');
+  write('tracks/master/inputs/bass.yaml', 'position: 1\nnumber: 1\n');
+});
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+function write(rel: string, text: string): void {
+  mkdirSync(dirname(join(pkg, rel)), { recursive: true });
+  writeFileSync(join(pkg, rel), text);
+}
+
+// The transaction the daemon leaves: a mono take whose samples count up.
+function transaction(id: string, startedAt: number, frames = 4800): Take {
+  const dir = join(root, '.field', 'recording', id);
+  mkdirSync(dir, { recursive: true });
+  writeWavFloat32(join(dir, 'take.wav'), 48000, [Float32Array.from({ length: frames }, (_, i) => (i + 1) / 100000)]);
+  const take: Take = {
+    id,
+    file: `.field/recording/${id}/take.wav`,
+    track: '//songs/creek/track:bass',
+    device: 'Apollo Twin X',
+    input: 1,
+    sample_rate: 48000,
+    timeline_rate: 48000,
+    channels: 1,
+    bit_depth: 32,
+    format: 'float',
+    input_latency: 100,
+    output_latency: 20,
+    started_wall: '2026-09-07T10:00:00.000-04:00',
+    started_at_samples: startedAt,
+    daemon: '0.12.0',
+    complete: true,
+    frames,
+    dropped: 0,
+    song: 'creek',
+  };
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(take));
+  writeFileSync(join(dir, 'journal.json'), JSON.stringify({ frames, dropped: 0 }));
+  return take;
+}
+
+const bass = () =>
+  loadProject(root).songs[0]!.tracks.find((t) => t.data.name === 'bass')!.data.inputs.filter((e) => e.audio !== undefined);
+
+describe('recording into a song package', () => {
+  it('arms any track, with no record entry to name', () => {
+    expect(recordNodeFor(loadProject(root), '//songs/creek/track:bass')).toMatchObject({ trackName: 'bass', node: 'bass' });
+  });
+
+  it('lands a take as audio of its own, placed where it was heard, on top of the track', async () => {
+    const landed = await landTake(root, transaction('take-20260907-100000', 48000));
+    // 48000 less the 120 samples of round-trip latency
+    expect(landed.placedAt).toBe(47880);
+    const record = readFileSync(join(pkg, 'audio/take-20260907-100000/audio.yaml'), 'utf8');
+    expect(record).toMatch(/^type: take\nrecording: punch\nfile: take-20260907-100000\.wav\ntrack: bass\nstarted: \{ source: s1, at: 703836000 \}\nlatency: 120\n/);
+    expect(existsSync(join(pkg, 'comps/take-20260907-100000.yaml'))).toBe(true);
+    expect(readFileSync(join(pkg, 'tracks/bass/parts/take-20260907-100000.yaml'), 'utf8')).toMatch(
+      /^source: s1\ncomp: take-20260907-100000\nat: 703836000\nduration: 70560000\nraised: \{ at: .*Z, device: field \}\n$/,
+    );
+    expect(existsSync(join(root, '.field/recording/take-20260907-100000'))).toBe(false);
+    expect(bass()).toEqual([expect.objectContaining({ audio: 'take-20260907-100000', at: 47880, duration: 4800 })]);
+    expect((await check(root)).ok).toBe(true);
+  });
+
+  it('plays the newer of two overlapping takes where they meet', async () => {
+    await landTake(root, transaction('take-20260907-100000', 1120));
+    await landTake(root, transaction('take-20260907-100100', 2120, 1000));
+    expect(bass().map((e) => [e.audio, e.at ?? 0])).toEqual([
+      ['take-20260907-100000', 1000],
+      ['take-20260907-100100', 2000],
+      ['take-20260907-100000', 2760],
+    ]);
+  });
+
+  it('starts a take heard before the song began at the song, reading on into its file', async () => {
+    await landTake(root, transaction('take-20260907-100000', 0));
+    expect(bass()).toEqual([expect.objectContaining({ at: 0, duration: 4680, source_offset: 120 })]);
+  });
+});

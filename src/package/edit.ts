@@ -5,7 +5,7 @@ import { SONG_OUTPUT_NAME } from '../labels.js';
 import type { WavHeader } from '../audio/wav.js';
 import type { Insert } from '../schema/index.js';
 import { packageVersion } from './read.js';
-import { importRecordText, insertRecordText } from './write.js';
+import { importRecordText, insertRecordText, yamlText } from './write.js';
 
 // The edits Field makes to a song package in place (song-packages.md
 // §9.4 step 3), each writing the few files it changes and nothing else,
@@ -135,4 +135,31 @@ export function addPackageInsert(songDir: string, track: string, insert: Insert,
   mkdirSync(dir, { recursive: true });
   writeFileSync(path, insertRecordText(insert, position));
   return path;
+}
+
+// A recorded take: its record in audio/<take>/audio.yaml, beside the file
+// the caller put there, then its comp, then its part, each before the
+// file that names it, as the app writes them. The part is raised above
+// every part on the track, a millisecond past the highest if the clock
+// trails it, so it plays on top where it sounds.
+export function writePackageTake(
+  songDir: string,
+  track: string,
+  take: { id: string; record: Record<string, unknown>; comp: Record<string, unknown>; part: Record<string, unknown> },
+  now: Date = new Date(),
+): void {
+  writeFileSync(join(songDir, 'audio', take.id, 'audio.yaml'), yamlText(take.record));
+  mkdirSync(join(songDir, 'comps'), { recursive: true });
+  writeFileSync(join(songDir, 'comps', `${take.id}.yaml`), yamlText(take.comp));
+  const parts = join(songDir, 'tracks', track, 'parts');
+  const highest = Math.max(
+    -Infinity,
+    ...(existsSync(parts) ? readdirSync(parts) : [])
+      .filter((f) => f.endsWith('.yaml') && !f.startsWith('.'))
+      .map((f) => Date.parse(String((readMap(join(parts, f))['raised'] as Record<string, unknown> | undefined)?.['at'])))
+      .filter((ms) => Number.isFinite(ms)),
+  );
+  const raised = new Date(Math.max(now.getTime(), highest + 1)).toISOString();
+  mkdirSync(parts, { recursive: true });
+  writeFileSync(join(parts, `${take.id}.yaml`), yamlText({ ...take.part, raised: { at: raised, device: 'field' } }));
 }
