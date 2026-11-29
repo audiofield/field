@@ -203,20 +203,7 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
 
       if (!written.has(asset.name)) {
         written.add(asset.name);
-        files.set(
-          `audio/${asset.name}/audio.yaml`,
-          yamlText({
-            type: 'import',
-            file: from,
-            track: track.name,
-            started: { source: 's1', at: 0 },
-            sha256: asset.sha256,
-            bytes: asset.bytes,
-            ...(asset.sample_rate !== undefined
-              ? { sample_rate: asset.sample_rate, bit_depth: asset.bit_depth, channels: asset.channels, frames: asset.frames }
-              : {}),
-          }),
-        );
+        files.set(`audio/${asset.name}/audio.yaml`, importRecord(asset, from, track.name));
       }
       const id = `${track.name}-${i + 1}`;
       const flicks = (samples: number) => flicksOf(samples, rate);
@@ -252,6 +239,18 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
     });
   }
 
+  // Audio the song holds that nothing places stays in its ledger, as the
+  // app keeps such an import, listed and playing nowhere.
+  for (const asset of assets.values()) {
+    if (written.has(asset.name)) continue;
+    const from = fileFrom(asset);
+    if (from === undefined) {
+      refuse(`${song.dir}/assets.yaml`, `pins ${asset.file}, outside audio/, where the package keeps audio`);
+      continue;
+    }
+    files.set(`audio/${asset.name}/audio.yaml`, importRecord(asset, from));
+  }
+
   if (song.parts.size > 0) refuse(`${song.dir}/notes`, "holds written parts, which Field doesn't write yet");
   (song.markers?.data.markers ?? []).forEach((marker, i) => {
     files.set(
@@ -264,6 +263,20 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
   files.set('song.yaml', files.get('song.yaml')!.replace(`version: ${VERSION}`, `version: ${version}`));
   files.set('app.yaml', yamlText({ version }));
   return { version, files };
+}
+
+function importRecord(asset: Asset, from: string, track?: string): string {
+  return yamlText({
+    type: 'import',
+    file: from,
+    ...(track !== undefined ? { track } : {}),
+    started: { source: 's1', at: 0 },
+    sha256: asset.sha256,
+    bytes: asset.bytes,
+    ...(asset.sample_rate !== undefined
+      ? { sample_rate: asset.sample_rate, bit_depth: asset.bit_depth, channels: asset.channels, frames: asset.frames }
+      : {}),
+  });
 }
 
 function entryKind(entry: InputEntry): string {

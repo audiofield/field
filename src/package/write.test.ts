@@ -147,6 +147,14 @@ describe('field song convert', () => {
     expect(riff).toMatchObject({ audio: 'riff', anchor: 'absolute', at: 96000, duration: 96000, source_offset: 800, gain_db: -3, fade_in: 480 });
   });
 
+  it('keeps audio that nothing places in the ledger', async () => {
+    await source('riff', 1000, () => 0.25);
+    convertSong(root, 'creek');
+    const song = loadProject(root).songs[0]!;
+    expect(song.assets?.data.assets.map((a) => [a.name, a.file])).toEqual([['riff', 'audio/riff/riff.wav']]);
+    expect((await check(root)).ok).toBe(true);
+  });
+
   it("refuses what a package can't hold yet, naming it, and leaves the song as it was", async () => {
     await source('riff', 1000, () => 0.25);
     createTrack(root, 'creek', 'keys');
