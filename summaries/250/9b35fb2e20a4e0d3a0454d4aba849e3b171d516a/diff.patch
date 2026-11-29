@@ -1,0 +1,679 @@
+diff --git a/docs/cli.md b/docs/cli.md
+index d06398ed..6f098b88 100644
+--- a/docs/cli.md
++++ b/docs/cli.md
+@@ -527,7 +527,9 @@ Watch mode never asks the remote.
+ | `field import <file> --song <name>` | copy audio in and record it in `assets.yaml` |
+ 
+ `field init` takes `--name <slug>` and `--sample-rate <hz>`; without
+-them it uses the directory name and the default rate. `--license <spdx>`
++them it uses the directory name and the default rate. Its `.gitignore`
++leaves out `.field/`, `.DS_Store`, and `.snapshots/`, the Field app's
++song captures. `--license <spdx>`
+ writes the project's license, an SPDX identifier such as `CC-BY-4.0`,
+ `CC0-1.0`, or `MIT`, into `field.yaml` as `license:`. Without it,
+ `field.yaml` carries no license. The license speaks for the work the
+diff --git a/docs/project-model.md b/docs/project-model.md
+index d18382f3..5780af8c 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -36,12 +36,15 @@ project/
+ │       │                 # imported, generated — a directory per item
+ │       │                 # (audio/<name>/), takes and their pins
+ │       │                 # beside the bytes (project-layout.md §4.11)
+-│       └── assets.yaml   # the song's ledger
++│       ├── assets.yaml   # the song's ledger
++│       ├── markers.yaml  # named positions, in samples (optional)
++│       └── artwork.jpg   # the song's image (optional)
++├── .snapshots/           # the Field app's song captures, gitignored
+ └── .field/               # unversioned: cache, recording transactions, sockets
+ ```
+ 
+ Designed but not yet built, arriving with the features that write them:
+-`field.lock` (the locked plugin and model environment), `markers.yaml`,
++`field.lock` (the locked plugin and model environment),
+ `automation/`, `monitoring/`, and `hardware/apollo.yaml`. Recorded takes
+ are deliberately not on that list — they add no directory (see "Takes"
+ below) — and neither is hosted plugins' state, whose blobs live under
+@@ -90,6 +93,47 @@ Where a file lives declares who may see it (project-layout.md §1.5): an
+ entry references its own song's names plus `//shared/asset:` pins, and
+ nothing else.
+ 
++### Sessions from the Field app
++
++The Field app on iPhone and iPad saves each song as a session package,
++a song directory named `songs/<slug>.field/`. iOS shows and sends a
++directory with that extension as one item, so you can AirDrop a session
++to a Mac and copy it into a project's `songs/` as it is. Field reads
++`songs/creek.field/` as the song `creek`: its `song.yaml` says
++`name: creek`, and its labels and selectors spell the slug alone, as in
++`field play creek/track:main`. A project can't hold `songs/creek/` and
++`songs/creek.field/` at once, because both would be the song `creek`.
++Commands that write into a song, such as `field track create` and
++`field import`, write into whichever of the two directories holds it.
++
++A session can carry files that Field doesn't read:
++
++- **`app.yaml`** holds the app's own state, such as its undo position.
++  `field check` ignores it.
++- **`.history/`** holds the app's undo history. `field check` skips it,
++  and a project can commit it or leave it out of Git.
++- **`.snapshots/`**, at the project's top level, holds the app's captures
++  of whole songs. `field init` adds it to `.gitignore`, because Git is
++  the history on a Mac.
++
++The app also writes two files that Field reads and checks:
++
++- **`markers.yaml`** lists the song's markers, each at a position in
++  samples at the song's rate, so a tempo change never moves one against
++  the audio:
++
++  ```yaml
++  # songs/creek/markers.yaml
++  markers:
++    - at: 0
++    - at: 1152000
++      name: Chorus
++  ```
++
++- **`artwork.jpg`** is the song's image, which iOS shows on the Lock
++  Screen and in CarPlay. No key names it. `field check` reports a file of
++  that name that isn't a JPEG and leaves its size and shape to the app.
++
+ ## Tracks
+ 
+ The track is the structural primitive: structure, local time, and the
+diff --git a/src/commands/clone.ts b/src/commands/clone.ts
+index 58db62bb..34910244 100644
+--- a/src/commands/clone.ts
++++ b/src/commands/clone.ts
+@@ -204,7 +204,7 @@ export async function warmCache(
+     const before = { fetched: reads.fetched, bytes: reads.fetchedBytes };
+     const report: WarmReport = { song: song.name, fetched: 0, bytes: 0 };
+     try {
+-      const main = resolveLabel(graph, parseLabel(`//${song.dir}/track:${SONG_OUTPUT_NAME}`));
++      const main = resolveLabel(graph, parseLabel(`//${song.pkg}/track:${SONG_OUTPUT_NAME}`));
+       await explain(project, graph, main, new Map(), reads);
+     } catch (err) {
+       // A song whose requests have no takes cannot key its nodes, so the
+diff --git a/src/commands/create.ts b/src/commands/create.ts
+index 1e48b117..9120563c 100644
+--- a/src/commands/create.ts
++++ b/src/commands/create.ts
+@@ -5,11 +5,12 @@ import { isSlug } from '../ids.js';
+ import { RESERVED_LABEL_NAME, SONG_OUTPUT_NAME } from '../labels.js';
+ import { songOrder, songSchema, trackOrder, trackSchema } from '../schema/index.js';
+ import { canonicalizeDocument, stringifyCanonical, stringifyDocument } from '../yaml/emit.js';
++import { songDirOf } from '../model/project.js';
+ 
+ export function createSong(root: string, name: string): string {
+   if (!isSlug(name)) throw new Error(`song name "${name}" must be a lowercase-slug`);
+   const dir = join(root, 'songs', name);
+-  if (existsSync(join(dir, 'song.yaml'))) {
++  if (existsSync(join(dir, 'song.yaml')) || existsSync(join(songDirOf(root, name), 'song.yaml'))) {
+     throw new Error(`song "${name}" already exists`);
+   }
+   mkdirSync(join(dir, 'tracks'), { recursive: true });
+@@ -61,7 +62,7 @@ export function createTrack(root: string, song: string, name: string): string {
+   if (name === RESERVED_LABEL_NAME) {
+     throw new Error(`"${RESERVED_LABEL_NAME}" is reserved by the label grammar`);
+   }
+-  const songDir = join(root, 'songs', song);
++  const songDir = songDirOf(root, song);
+   if (!existsSync(join(songDir, 'song.yaml'))) {
+     throw new Error(`song "${song}" does not exist (field song create ${song})`);
+   }
+diff --git a/src/commands/generate.ts b/src/commands/generate.ts
+index 82995b95..bdc5aff4 100644
+--- a/src/commands/generate.ts
++++ b/src/commands/generate.ts
+@@ -28,7 +28,7 @@ import { sha256File } from '../hash.js';
+ import { isSlug } from '../ids.js';
+ import { DEFAULT_SAMPLE_RATE } from '../constants.js';
+ import { RESERVED_LABEL_NAME } from '../labels.js';
+-import { loadProject, lookupAsset, type LoadedProject } from '../model/project.js';
++import { loadProject, lookupAsset, projectPath, songDirOf, type LoadedProject } from '../model/project.js';
+ import { generatorName } from '../generators/stem.js';
+ import { takenSongNames } from '../model/namespace.js';
+ import {
+@@ -375,7 +375,7 @@ export async function generateVariants(
+   if (!project.songs.some((s) => s.name === options.song)) {
+     throw new Error(`no such song "${options.song}"`);
+   }
+-  const songDir = join(root, 'songs', options.song);
++  const songDir = songDirOf(root, options.song);
+   const outputDir = join(songDir, 'audio', name);
+   // Where the request comes from: a generative entry minting this name
+   // if one exists (§18 step 3), the flags otherwise — the create path,
+@@ -551,7 +551,7 @@ export async function generateVariants(
+       for (let i = 0; i < response.paths.length; i++) {
+         const target = join(outputDir, `${i + 1}.wav`);
+         renameSync(response.paths[i]!, target);
+-        files.push(join('songs', request.song, 'audio', name, `${i + 1}.wav`));
++        files.push(projectPath(root, target));
+         hashes.push(await sha256File(target));
+       }
+ 
+@@ -634,7 +634,7 @@ export async function generateVariants(
+         recipePath:
+           entryFill !== undefined
+             ? entryFill.trackPath
+-            : join('songs', request.song, 'tracks', `${name}.yaml`),
++            : projectPath(root, join(songDir, 'tracks', `${name}.yaml`)),
+         files,
+         seeds: response.seeds,
+         model: response.model,
+@@ -684,7 +684,7 @@ export async function chooseVariant(
+   // Both names build paths; both must be slugs before any join.
+   if (!isSlug(name)) throw new Error(`name "${name}" must be a lowercase-slug`);
+   if (!isSlug(options.song)) throw new Error(`song "${options.song}" must be a lowercase-slug`);
+-  const songDir = join(root, 'songs', options.song);
++  const songDir = songDirOf(root, options.song);
+   if (!existsSync(join(songDir, 'song.yaml'))) {
+     throw new Error(`song "${options.song}" does not exist`);
+   }
+diff --git a/src/commands/import.ts b/src/commands/import.ts
+index 288c4bb7..3d01da6b 100644
+--- a/src/commands/import.ts
++++ b/src/commands/import.ts
+@@ -9,6 +9,7 @@ import { RESERVED_LABEL_NAME } from '../labels.js';
+ import { assetsFileOrder, assetsFileSchema, projectSchema, songSchema, type AssetsFile } from '../schema/index.js';
+ import { takenSongNames } from '../model/namespace.js';
+ import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
++import { songDirOf } from '../model/project.js';
+ 
+ export interface ImportOptions {
+   // A rate that differs from the project's is a conversion cost, not an
+@@ -105,7 +106,7 @@ export async function importAsset(
+   name?: string,
+   options: ImportOptions = {},
+ ): Promise<ImportResult> {
+-  const songDir = join(root, 'songs', song);
++  const songDir = songDirOf(root, song);
+   if (!existsSync(join(songDir, 'song.yaml'))) {
+     throw new Error(`song "${song}" does not exist`);
+   }
+diff --git a/src/commands/init.ts b/src/commands/init.ts
+index a1b47bda..0534f56c 100644
+--- a/src/commands/init.ts
++++ b/src/commands/init.ts
+@@ -31,7 +31,9 @@ const GITATTRIBUTES = [
+   '',
+ ].join('\n');
+ 
+-const IGNORE_ENTRIES = ['.field/', '.DS_Store'];
++// .snapshots/ holds the Field app's captures of whole songs. On a Mac,
++// the project's own history is its version control, so they stay out.
++const IGNORE_ENTRIES = ['.field/', '.DS_Store', '.snapshots/'];
+ 
+ export interface InitOptions {
+   dir: string;
+diff --git a/src/commands/land.ts b/src/commands/land.ts
+index 7f4a33d7..888a1fd4 100644
+--- a/src/commands/land.ts
++++ b/src/commands/land.ts
+@@ -43,7 +43,7 @@ export interface RecordNode {
+ export function recordNodeFor(project: LoadedProject, trackLabel: string): RecordNode {
+   const label = parseLabel(trackLabel);
+   const songDir = label.pkg.replace(/\/track$/, '');
+-  const song = project.songs.find((s) => s.dir === songDir);
++  const song = project.songs.find((s) => s.pkg === songDir);
+   const track = song?.tracks.find((t) => t.data.name === label.name);
+   if (song === undefined || track === undefined) {
+     throw new Error(`no such track ${trackLabel}`);
+diff --git a/src/commands/push.ts b/src/commands/push.ts
+index 003faeb0..db3f331b 100644
+--- a/src/commands/push.ts
++++ b/src/commands/push.ts
+@@ -151,7 +151,7 @@ export async function offerArtifacts(
+     const report: OfferReport = { song: song.name, offered: 0, uploaded: 0, bytes: 0 };
+     const memo = new Map<string, Explanation>();
+     try {
+-      const main = resolveLabel(graph, parseLabel(`//${song.dir}/track:${SONG_OUTPUT_NAME}`));
++      const main = resolveLabel(graph, parseLabel(`//${song.pkg}/track:${SONG_OUTPUT_NAME}`));
+       await explain(project, graph, main, memo);
+     } catch (err) {
+       // A song whose requests have no takes cannot key its nodes, and a
+diff --git a/src/commands/transport.ts b/src/commands/transport.ts
+index 709ebaf9..acf74470 100644
+--- a/src/commands/transport.ts
++++ b/src/commands/transport.ts
+@@ -26,7 +26,9 @@ export function musicalContext(
+   // response or the artifact's own header (playedRate).
+   sampleRate: number,
+ ): MusicalContext | undefined {
+-  const song = project.songs.find((s) => s.dir === songDir);
++  // A label's package or a path's directory: they differ for a session
++  // package, whose directory carries `.field`.
++  const song = project.songs.find((s) => s.pkg === songDir || s.dir === songDir);
+   if (!song?.time) return undefined;
+   return {
+     tempo: new TempoMap(song.time.tempo, sampleRate),
+diff --git a/src/commands/ui-timeline.ts b/src/commands/ui-timeline.ts
+index f176711b..5355c9fa 100644
+--- a/src/commands/ui-timeline.ts
++++ b/src/commands/ui-timeline.ts
+@@ -196,7 +196,7 @@ export function projectTimeline(
+     // the slice the window reads rather than the whole source.
+     const sourcePath =
+       placedName !== undefined
+-        ? join(root, '.field', 'out', song.dir, 'track', `${placedName}.wav`)
++        ? join(root, '.field', 'out', song.pkg, 'track', `${placedName}.wav`)
+         : entry.audio !== undefined
+           ? assetFile(entry.audio)
+           : undefined;
+diff --git a/src/graph/build.ts b/src/graph/build.ts
+index bbd3a8e7..e50c67e9 100644
+--- a/src/graph/build.ts
++++ b/src/graph/build.ts
+@@ -559,7 +559,7 @@ export async function explain(
+   // placement path would be confidently wrong for a node whose whole
+   // point is being a different signal (minjudd on #126).
+   const levels =
+-    node.spec.type === 'stem' && song && node.label.pkg === `${node.songDir}/track`
++    node.spec.type === 'stem' && song && node.label.pkg === `${song.pkg}/track`
+       ? {
+           track: node.label.name,
+           reaches: reaches(song, node.label.name),
+diff --git a/src/graph/graph.ts b/src/graph/graph.ts
+index aa421a42..e8f36ade 100644
+--- a/src/graph/graph.ts
++++ b/src/graph/graph.ts
+@@ -168,7 +168,7 @@ export function buildGraph(project: LoadedProject): Graph {
+   }
+ 
+   for (const song of project.songs) {
+-    const pkgBase = song.dir;
++    const pkgBase = song.pkg;
+     // The song's rate (multi-rate.md decision 3, amended 2026-08-10):
+     // what its output renders at and what every track without a `rate:`
+     // inherits.
+diff --git a/src/graph/live.ts b/src/graph/live.ts
+index 828dfa22..ac00b406 100644
+--- a/src/graph/live.ts
++++ b/src/graph/live.ts
+@@ -81,10 +81,10 @@ interface StemLike {
+ // the transport still has to play them out, so its content ends where they
+ // would have. A render is its notes' length and the release tail, which
+ // scsynth rounds up by less than a control block, and it never gets built.
+-function notesRenderEnds(graph: Graph, songDir: string, tracks: string[]): Map<string, number> {
++function notesRenderEnds(graph: Graph, pkg: string, tracks: string[]): Map<string, number> {
+   const ends = new Map<string, number>();
+   for (const track of tracks) {
+-    const node = graph.nodes.get(`//${songDir}/track:${track}`);
++    const node = graph.nodes.get(`//${pkg}/track:${track}`);
+     if (node === undefined || node.kind !== 'rule') continue;
+     const spec = node.spec as unknown as StemLike;
+     for (const clip of spec.clips) {
+@@ -181,7 +181,7 @@ export async function compileSession(
+   // An input named `seq:<song>/<track>` (audiod/live-inputs.ts) says the
+   // track's notes play live through it.
+   const liveNotes = (options.inputs ?? []).filter(({ input }) => input.startsWith('seq:')).map(({ track }) => track);
+-  const claimedEnds = liveNotes.length > 0 ? notesRenderEnds(buildGraph(project), song.dir, liveNotes) : new Map<string, number>();
++  const claimedEnds = liveNotes.length > 0 ? notesRenderEnds(buildGraph(project), song.pkg, liveNotes) : new Map<string, number>();
+   leaveOutNotes(song, new Set(liveNotes));
+   const graph: Graph = buildGraph(project);
+ 
+@@ -189,7 +189,7 @@ export async function compileSession(
+   const shapes = new Map<string, TrackShape>();
+   const stemNodes = new Map<string, GraphNode>();
+   for (const track of song.tracks) {
+-    const key = `//${song.dir}/track:${track.data.name}`;
++    const key = `//${song.pkg}/track:${track.data.name}`;
+     const node = graph.nodes.get(key);
+     if (node === undefined || node.kind !== 'rule') throw new Error(`no stem node for ${key}`);
+     stemNodes.set(track.data.name, node);
+@@ -347,7 +347,7 @@ export async function compileSession(
+   const dirty = [
+     ...[...liveReach]
+       .filter((n) => candidates.has(n) && !frozen.has(n))
+-      .map((n) => `//${song.dir}/track:${n}`),
++      .map((n) => `//${song.pkg}/track:${n}`),
+     ...new Set(
+       [...liveReach].flatMap((n) =>
+         shapes.get(n)!.deps.filter((d) => liveConvert.has(d)),
+@@ -366,7 +366,7 @@ export async function compileSession(
+   const toBuild = [
+     ...new Set([
+       ...[...liveReach].flatMap((n) => shapes.get(n)!.deps.filter((d) => !isLive(d))),
+-      ...[...frozenUsed].map((n) => `//${song.dir}/track:${n}`),
++      ...[...frozenUsed].map((n) => `//${song.pkg}/track:${n}`),
+     ]),
+   ];
+   const fileByLabel = new Map<string, { path: string; sha256: string }>();
+@@ -410,7 +410,7 @@ export async function compileSession(
+       // (a stem is final, timeline-aligned from sample 0). The engine
+       // needs nothing special — this is ordinary session vocabulary,
+       // which is what makes the freeze swap a plain session swap.
+-      const built = fileByLabel.get(`//${song.dir}/track:${name}`);
++      const built = fileByLabel.get(`//${song.pkg}/track:${name}`);
+       if (built === undefined) throw new Error(`unbuilt frozen stem for "${name}"`);
+       const frames = wavFrameCount(join(root, built.path));
+       preLength.set(name, frames);
+diff --git a/src/model/project.ts b/src/model/project.ts
+index 100fba78..3238568e 100644
+--- a/src/model/project.ts
++++ b/src/model/project.ts
+@@ -1,4 +1,4 @@
+-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
++import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
+ import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
+ import { parseDocument } from 'yaml';
+ import type { z } from 'zod';
+@@ -8,6 +8,7 @@ import { generatorFor } from '../generators/index.js';
+ import { entryRef, expandLoop, generatorName, mintsGenerator, partRenders, placedWindow } from '../generators/stem.js';
+ import { validateInstrument } from '../generators/voice-render.js';
+ import { isSlug } from '../ids.js';
++import { MARKERS_FILENAME, markersFileOrder, markersFileSchema, type MarkersFile } from '../schema/markers.js';
+ import { notesFileOrder, notesFileSchema, type NotesFile } from '../schema/notes.js';
+ import { notesLength, placementAnchor, resolveNotes, takeAnchor } from '../time/notes.js';
+ import { MeterMap, TempoMap } from '../time/tempo.js';
+@@ -85,6 +86,9 @@ export interface LoadedFile<T> {
+ export interface LoadedSong {
+   name: string;
+   dir: string; // project-relative
++  // The label package, songs/<name>: a session package's directory
++  // carries `.field`, which no label spells (songPackageName).
++  pkg: string;
+   song?: LoadedFile<Song> | undefined;
+   // song.yaml's `time:`, surfaced beside the file it rides in.
+   time?: SongTime | undefined;
+@@ -100,6 +104,8 @@ export interface LoadedSong {
+   // node name: audio/<name>/takes.yaml. Absent means nothing has been
+   // recorded yet, which builds as silence (§4).
+   recordTakes: Map<string, LoadedFile<RecordTakes>>;
++  // markers.yaml, when the song has one.
++  markers?: LoadedFile<MarkersFile> | undefined;
+   // The song's parts (sequencer.md §3.2): songs/<song>/notes/<name>.yaml,
+   // keyed by name, whether or not an entry places them.
+   parts: Map<string, LoadedFile<NotesFile>>;
+@@ -134,6 +140,25 @@ export function findProjectRoot(from: string): string | undefined {
+   }
+ }
+ 
++// A session package (`songs/<slug>.field/`): the extension makes iOS show
++// and send the directory as one item, and Field reads it as the song
++// <slug>, so every label, selector, and `name:` spells the slug alone.
++export const SESSION_EXTENSION = '.field';
++
++export function songNameOfDir(dirName: string): string {
++  return dirName.endsWith(SESSION_EXTENSION) ? dirName.slice(0, -SESSION_EXTENSION.length) : dirName;
++}
++
++// The directory that holds the song <name>, a session package's where one
++// exists, for commands that write into a song they were given by name.
++export function songDirOf(root: string, name: string): string {
++  const session = join(root, 'songs', `${name}${SESSION_EXTENSION}`);
++  return existsSync(session) ? session : join(root, 'songs', name);
++}
++
++// The song's image: a JPEG at a fixed name, which no key names.
++export const ARTWORK_FILENAME = 'artwork.jpg';
++
+ interface FileSpec<T> {
+   schema: z.ZodType<T>;
+   order: KeyOrder;
+@@ -349,9 +374,11 @@ function loadProjectFiles(root: string): LoadedProject {
+     : [];
+ 
+   for (const dir of songDirs) {
++    const name = songNameOfDir(basename(dir));
+     const song: LoadedSong = {
+-      name: basename(dir),
++      name,
+       dir: projectPath(project.root, dir),
++      pkg: `songs/${name}`,
+       tracks: [],
+       genTakes: new Map(),
+       recordTakes: new Map(),
+@@ -430,6 +457,11 @@ function loadProjectFiles(root: string): LoadedProject {
+       if (part) song.parts.set(basename(file, '.yaml'), part);
+     }
+ 
++    const markersYaml = join(dir, MARKERS_FILENAME);
++    if (existsSync(markersYaml)) {
++      song.markers = loadFile(project, markersYaml, { schema: markersFileSchema, order: markersFileOrder });
++    }
++
+     project.songs.push(song);
+   }
+ 
+@@ -446,6 +478,7 @@ export function allFiles(project: LoadedProject): LoadedFile<unknown>[] {
+     ...project.songs.flatMap((s): (LoadedFile<unknown> | undefined)[] => [
+       s.song,
+       s.assets,
++      s.markers,
+       ...s.genTakes.values(),
+       ...s.recordTakes.values(),
+       ...s.tracks,
+@@ -492,9 +525,19 @@ function validate(project: LoadedProject): void {
+     }
+   }
+ 
++  const dirsByName = new Map<string, string[]>();
++  for (const song of project.songs) dirsByName.set(song.name, [...(dirsByName.get(song.name) ?? []), song.dir]);
++  for (const [name, dirs] of dirsByName) {
++    if (dirs.length > 1) push(dirs[1]!, `${dirs.join(' and ')} are both the song "${name}" — keep one`);
++  }
++
+   for (const song of project.songs) {
+     if (song.song && song.song.data.name !== song.name) {
+-      push(song.song.path, `name "${song.song.data.name}" must match directory "${song.name}"`);
++      push(song.song.path, `name "${song.song.data.name}" must match directory "${basename(song.dir)}"`);
++    }
++    const artwork = join(root, song.dir, ARTWORK_FILENAME);
++    if (existsSync(artwork) && !isJpeg(artwork)) {
++      push(`${song.dir}/${ARTWORK_FILENAME}`, `is not a JPEG — the song's image must be one, or remove the file`);
+     }
+     if (song.song?.data.loop === true && song.song.data.length === undefined) {
+       push(song.song.path, 'loop needs a declared length — the loop point is the length');
+@@ -1610,3 +1653,17 @@ export async function verifyAssetHashes(project: LoadedProject): Promise<Diagnos
+   }
+   return diagnostics;
+ }
++
++// A JPEG starts with the SOI marker and a second marker byte. The check
++// reads only those, so a truncated or renamed file fails while the size,
++// shape, and metadata stay the writer's to enforce.
++function isJpeg(path: string): boolean {
++  if (!statSync(path).isFile()) return false;
++  const head = Buffer.alloc(3);
++  const fd = openSync(path, 'r');
++  try {
++    return readSync(fd, head, 0, 3, 0) === 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
++  } finally {
++    closeSync(fd);
++  }
++}
+diff --git a/src/model/session-package.test.ts b/src/model/session-package.test.ts
+new file mode 100644
+index 00000000..2f659b81
+--- /dev/null
++++ b/src/model/session-package.test.ts
+@@ -0,0 +1,146 @@
++import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { check } from '../commands/check.js';
++import { createSong, createTrack } from '../commands/create.js';
++import { importAsset } from '../commands/import.js';
++import { init } from '../commands/init.js';
++import { buildGraph } from '../graph/graph.js';
++import { loadProject } from './project.js';
++
++// The Field app saves a session as songs/<slug>.field/, a package iOS
++// shows as one item, beside app state Field doesn't read.
++
++let root: string;
++
++beforeEach(() => {
++  root = mkdtempSync(join(tmpdir(), 'field-session-'));
++  init({ dir: root, name: 'album' });
++});
++
++afterEach(() => {
++  rmSync(root, { recursive: true, force: true });
++});
++
++function sessionSong(name: string): string {
++  createSong(root, name);
++  const dir = join(root, 'songs', `${name}.field`);
++  renameSync(join(root, 'songs', name), dir);
++  return dir;
++}
++
++const JPEG_HEAD = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
++
++describe('session packages', () => {
++  it('reads songs/<slug>.field as the song <slug>, under labels that spell the slug', async () => {
++    sessionSong('creek');
++    const result = await check(root);
++    expect(result.diagnostics).toEqual([]);
++    expect(result.ok).toBe(true);
++
++    const project = loadProject(root);
++    expect(project.songs.map((s) => [s.name, s.dir, s.pkg])).toEqual([['creek', 'songs/creek.field', 'songs/creek']]);
++    expect(buildGraph(project).nodes.has('//songs/creek/track:main')).toBe(true);
++  });
++
++  it("ignores the app's own state: app.yaml and the undo history in .history/", async () => {
++    const dir = sessionSong('creek');
++    writeFileSync(join(dir, 'app.yaml'), 'version: 16\nhistory_step: 11656FE8\nanything: [the app keeps]\n');
++    mkdirSync(join(dir, '.history', 'device', 'files'), { recursive: true });
++    writeFileSync(join(dir, '.history', 'device', '000001.ndjson'), '{not yaml at all\n');
++    writeFileSync(join(dir, '.history', 'device', 'stray.yaml'), ': : not yaml');
++    expect((await check(root)).ok).toBe(true);
++  });
++
++  it('refuses a song held both as a directory and as a session package', async () => {
++    createSong(root, 'creek');
++    sessionSong('creek-copy');
++    renameSync(join(root, 'songs', 'creek-copy.field'), join(root, 'songs', 'creek.field'));
++    writeFileSync(join(root, 'songs', 'creek.field', 'song.yaml'), 'name: creek\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: 0\n      numerator: 4\n      denominator: 4\n');
++    const result = await check(root);
++    expect(result.ok).toBe(false);
++    expect(result.diagnostics.map((d) => d.message)).toContain(
++      'songs/creek and songs/creek.field are both the song "creek" — keep one',
++    );
++  });
++
++  it("names the package's directory when song.yaml's name doesn't match its slug", async () => {
++    const dir = sessionSong('creek');
++    renameSync(dir, join(root, 'songs', 'brook.field'));
++    const result = await check(root);
++    expect(result.diagnostics.map((d) => d.message)).toContain('name "creek" must match directory "brook.field"');
++  });
++
++  it('writes new tracks and imports into the package a song lives in', async () => {
++    const dir = sessionSong('creek');
++    createTrack(root, 'creek', 'bass');
++    expect(existsSync(join(dir, 'tracks', 'bass.yaml'))).toBe(true);
++    const source = join(root, '..', `field-session-src-${Date.now()}.wav`);
++    writeFileSync(source, 'not really audio');
++    try {
++      const result = await importAsset(root, 'creek', source, 'riff');
++      expect(existsSync(join(dir, result.file))).toBe(true);
++      expect(loadProject(root).songs[0]!.assets?.path).toBe('songs/creek.field/assets.yaml');
++    } finally {
++      rmSync(source, { force: true });
++    }
++    expect(existsSync(join(root, 'songs', 'creek'))).toBe(false);
++  });
++
++  it('refuses to create a song a session package already holds', () => {
++    sessionSong('creek');
++    expect(() => createSong(root, 'creek')).toThrow('already exists');
++  });
++
++  it(".snapshots/ goes in the project's .gitignore", () => {
++    expect(readFileSync(join(root, '.gitignore'), 'utf8').split('\n')).toContain('.snapshots/');
++  });
++});
++
++describe('markers.yaml', () => {
++  it('accepts named and unnamed markers in absolute samples', async () => {
++    createSong(root, 'creek');
++    writeFileSync(join(root, 'songs/creek/markers.yaml'), 'markers:\n  - at: 0\n  - at: 96000\n    name: Chorus\n');
++    const result = await check(root);
++    expect(result.diagnostics).toEqual([]);
++    expect(result.ok).toBe(true);
++    expect(loadProject(root).songs[0]!.markers?.data.markers).toEqual([{ at: 0 }, { at: 96000, name: 'Chorus' }]);
++  });
++
++  it('reports a marker that is not at a whole sample', async () => {
++    createSong(root, 'creek');
++    writeFileSync(join(root, 'songs/creek/markers.yaml'), 'markers:\n  - { at: 1.5 }\n');
++    const result = await check(root);
++    expect(result.ok).toBe(false);
++    expect(result.diagnostics[0]!.file).toBe('songs/creek/markers.yaml');
++  });
++});
++
++describe('artwork.jpg', () => {
++  it('passes with a JPEG and without the file', async () => {
++    createSong(root, 'creek');
++    expect((await check(root)).ok).toBe(true);
++    writeFileSync(join(root, 'songs/creek/artwork.jpg'), Buffer.concat([JPEG_HEAD, Buffer.alloc(64)]));
++    expect((await check(root)).ok).toBe(true);
++  });
++
++  it('fails, naming the file, when artwork.jpg is not a JPEG', async () => {
++    createSong(root, 'creek');
++    writeFileSync(join(root, 'songs/creek/artwork.jpg'), Buffer.from('\x89PNG\r\n\x1a\n'));
++    const result = await check(root);
++    expect(result.ok).toBe(false);
++    expect(result.diagnostics).toEqual([
++      { file: 'songs/creek/artwork.jpg', message: "is not a JPEG — the song's image must be one, or remove the file" },
++    ]);
++  });
++
++  it('fails on an empty artwork.jpg and on a directory of that name', async () => {
++    createSong(root, 'creek');
++    writeFileSync(join(root, 'songs/creek/artwork.jpg'), '');
++    expect((await check(root)).ok).toBe(false);
++    rmSync(join(root, 'songs/creek/artwork.jpg'));
++    mkdirSync(join(root, 'songs/creek/artwork.jpg'));
++    expect((await check(root)).ok).toBe(false);
++  });
++});
+diff --git a/src/schema/index.ts b/src/schema/index.ts
+index 9d31e332..556dfce8 100644
+--- a/src/schema/index.ts
++++ b/src/schema/index.ts
+@@ -13,3 +13,4 @@ export * from './effects.js';
+ export * from './generative.js';
+ export * from './record.js';
+ export * from './track.js';
++export * from './markers.js';
+diff --git a/src/schema/markers.ts b/src/schema/markers.ts
+new file mode 100644
+index 00000000..36c8e74a
+--- /dev/null
++++ b/src/schema/markers.ts
+@@ -0,0 +1,25 @@
++import { z } from 'zod';
++import type { KeyOrder } from '../yaml/emit.js';
++import { samples } from './common.js';
++
++// songs/<song>/markers.yaml: named positions in absolute samples at the
++// song's rate, so a tempo change never moves a marker against the audio.
++// Field draws nothing from them yet; the file is read so a song that
++// carries one checks, and a malformed one is reported against its path.
++export const markerSchema = z.strictObject({
++  at: samples,
++  name: z.string().min(1).optional(),
++});
++export type Marker = z.infer<typeof markerSchema>;
++
++export const markersFileSchema = z.strictObject({
++  markers: z.array(markerSchema),
++});
++export type MarkersFile = z.infer<typeof markersFileSchema>;
++
++export const markersFileOrder: KeyOrder = {
++  keys: ['markers'],
++  children: { markers: { items: { keys: ['at', 'name'] } } },
++};
++
++export const MARKERS_FILENAME = 'markers.yaml';
