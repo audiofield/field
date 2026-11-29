@@ -227,7 +227,21 @@ describe('reading a song package', () => {
 
   it('plays several EQs in chain order, each its own, and the master section last', async () => {
     write('tracks/track-1/track.yaml', 'name: track-1\n');
-    write('tracks/track-1/inserts/eq.yaml', 'effect: eq\nposition: 1\n');
+    write(
+      'tracks/track-1/inserts/eq.yaml',
+      'effect: eq\nposition: 1\nbanks:\n  a:\n' +
+        [
+          '    - { type: highpass, enabled: false, frequency: 30, bandwidth: 1.9 }',
+          '    - { type: lowshelf, frequency: 90, gain_db: 2 }',
+          '    - { type: bell, enabled: false, frequency: 220 }',
+          '    - { type: bell, enabled: false, frequency: 500 }',
+          '    - { type: bell, enabled: false, frequency: 1200 }',
+          '    - { type: bell, enabled: false, frequency: 3200 }',
+          '    - { type: highshelf, enabled: false, frequency: 8000 }',
+          '    - { type: lowpass, enabled: false, frequency: 18000, bandwidth: 1.9 }',
+        ].join('\n') +
+        '\n',
+    );
     write(
       'tracks/track-1/inserts/insert-extra.yaml',
       'effect: eq\nposition: 0.5\ncontrol: own\nmode: fyra\nbank: b\nbanks:\n  b:\n' +
@@ -244,12 +258,22 @@ describe('reading a song package', () => {
         '\n',
     );
     write('tracks/track-1/eq.yaml', 'effect: eq\nbanks: { a: [] }\n'); // retired, ignored
-    write('tracks/master/inserts/insert-m.yaml', 'effect: eq\nposition: 0\ncontrol: own\n');
+    write('tracks/master/inserts/insert-m.yaml', 'effect: eq\nposition: 0\ncontrol: own\nbanks:\n  a:\n' +
+      [
+        '    - { type: highpass, frequency: 40, bandwidth: 1.9 }',
+        '    - { type: lowshelf, enabled: false, frequency: 90 }',
+        '    - { type: bell, enabled: false, frequency: 220 }',
+        '    - { type: bell, enabled: false, frequency: 500 }',
+        '    - { type: bell, enabled: false, frequency: 1200 }',
+        '    - { type: bell, enabled: false, frequency: 3200 }',
+        '    - { type: highshelf, enabled: false, frequency: 8000 }',
+        '    - { type: lowpass, enabled: false, frequency: 18000, bandwidth: 1.9 }',
+      ].join('\n') + '\n');
     write('tracks/master/inserts/mastering.yaml', 'effect: mastering\nposition: 1\nbands_on: true\nceiling_db: -0.5\n');
     lane('master', 'track-1');
     expect((await check(root)).ok).toBe(true);
     const eqs = track('track-1').inserts;
-    expect(eqs.map((i) => ('bands' in i ? i.bands.length : 0))).toEqual([2, 6]);
+    expect(eqs.map((i) => ('bands' in i ? i.bands.length : 0))).toEqual([2, 1]);
     expect(eqs[0]).toEqual({
       effect: 'eq',
       normalize: true,
@@ -258,8 +282,28 @@ describe('reading a song package', () => {
         { type: 'bell', frequency: 500, gain_db: -3, bandwidth: 2 },
       ],
     });
-    expect(track('master').inserts.map((i) => ('effect' in i ? i.effect : i.plugin))).toEqual(['eq', 'eq', 'limit']);
-    expect(track('master').inserts[2]).toMatchObject({ ceiling_db: -0.5 });
+    // The master section's own EQ is at its defaults and plays nothing;
+    // the extra EQ before it plays its high-pass.
+    expect(track('master').inserts.map((i) => ('effect' in i ? i.effect : i.plugin))).toEqual(['eq', 'limit']);
+    expect(track('master').inserts[1]).toMatchObject({ ceiling_db: -0.5 });
+  });
+
+  it("plays the app's gain, a fader off the lane, and the master's output fader as Field's gain", async () => {
+    write('tracks/track-1/inserts/gain.yaml', 'effect: gain\nposition: 1\npower: true\ngain_db: 4\n');
+    write('tracks/track-1/inserts/fader-2.yaml', 'effect: fader\nposition: 2\npower: true\ngain_db: -3\n');
+    write('tracks/track-1/inserts/off.yaml', 'effect: gain\nposition: 3\npower: false\ngain_db: 9\n');
+    write('tracks/master/track.yaml', 'name: master\noutput_gain_db: -6\n');
+    write('tracks/master/inserts/mastering.yaml', 'effect: mastering\nposition: 1\nbands_on: true\nceiling_db: -1\n');
+    lane('master', 'track-1');
+    expect(await messages()).toEqual([]);
+    expect(track('track-1').inserts).toEqual([
+      { effect: 'gain', gain_db: 4 },
+      { effect: 'gain', gain_db: -3 },
+    ]);
+    expect(track('master').inserts).toEqual([
+      { effect: 'gain', gain_db: -6 },
+      expect.objectContaining({ effect: 'limit', ceiling_db: -1 }),
+    ]);
   });
 
   it("fails a channel with two EQs of its own, and warns of effects it doesn't play", async () => {

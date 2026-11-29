@@ -114,6 +114,10 @@ export const sessionInsertSchema = z.discriminatedUnion('effect', [
     horizon_db: z.number().positive(),
   }),
   z.strictObject({
+    effect: z.literal('gain'),
+    gain_db: z.number(),
+  }),
+  z.strictObject({
     effect: z.literal('reverb'),
     mix: z.number().min(0).max(1),
     decay: z.number().positive(),

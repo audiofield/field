@@ -28,6 +28,13 @@ export const limitParams = {
   release_ms: z.number().min(1).max(2000).default(100),
 };
 
+// gain: a level in the chain, so an effect after it hears the signal at
+// that level, as the Field app's gain and fader inserts and its master's
+// output fader play.
+export const gainParams = {
+  gain_db: z.number().min(-96).max(24).default(0),
+};
+
 // reverb: Freeverb, deterministic; decay is T60 in seconds and the output
 // grows by the tail (effects.md §2).
 export const reverbParams = {
@@ -86,6 +93,7 @@ export const hallParams = {
 export const effectInsertSchema = z.discriminatedUnion('effect', [
   z.strictObject({ effect: z.literal('eq'), ...eqParams }),
   z.strictObject({ effect: z.literal('limit'), ...limitParams }),
+  z.strictObject({ effect: z.literal('gain'), ...gainParams }),
   z.strictObject({ effect: z.literal('reverb'), ...reverbParams }),
   z.strictObject({ effect: z.literal('plate'), ...plateParams }),
   z.strictObject({ effect: z.literal('hall'), ...hallParams }),
@@ -172,6 +180,7 @@ export const insertOrder: KeyOrder = {
     'params',
     'bands',
     'normalize',
+    'gain_db',
     'ceiling_db',
     'lookahead_ms',
     'release_ms',

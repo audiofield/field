@@ -234,7 +234,8 @@ moving a fader never does. Chains compose by nesting — a track wrapped
 in an effect is a different track, cached per link.
 
 An entry is a built-in effect, discriminated on `effect:` — EQ,
-limiter, and the reverbs (`reverb`, the Freeverb classic; `plate`, the
+`gain`, a level in the chain from −96 to +24 dB that what follows it
+hears, limiter, and the reverbs (`reverb`, the Freeverb classic; `plate`, the
 Dattorro tank with a modulated tail; `hall`, the FDN whose lows and
 highs decay on their own clocks) — or a **hosted plugin**,
 discriminated on `plugin:` the way input entries are discriminated by

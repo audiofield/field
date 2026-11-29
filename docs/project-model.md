@@ -183,8 +183,11 @@ on it as on any song:
   selected bank's enabled bands. A channel holds one EQ of its own, and
   any other says `control: own`, so `field check` fails a channel with
   two of its own.
-- **The master section** plays its EQ, then a `limit` at its
-  `ceiling_db`.
+- **A level in the chain**, the app's `gain` or a `fader` that isn't
+  the lane's own, plays as a `gain` insert.
+- **The master section** plays its EQ, then its output fader as a
+  `gain`, then a `limit` at its `ceiling_db`. An EQ whose bands are all
+  bells or shelves at 0 dB plays nothing, so it isn't an insert.
 - **The song's ledger** is the pins in each `audio.yaml`, so
   `field check` verifies every file as it verifies `assets.yaml`.
 - **Markers** keep their positions, in samples at the song's rate.
@@ -192,11 +195,10 @@ on it as on any song:
 Some of what the app plays, Field doesn't play yet, and `field check`
 warns about each one, naming its file. The song still builds without it:
 
-- channel effects other than EQ, such as a send, a compressor, a delay,
-  or a reverb;
+- channel effects other than EQ, gain, and a fader, such as a send, a
+  compressor, a delay, or a reverb;
 - the master section's band dynamics and bus compressor, which play
   through the Fyra Mastering Audio Unit once Field hosts it;
-- the master's output fader;
 - a part that plays at another speed or backwards, or past its window
   with a head or a tail;
 - a group part that windows its mix;

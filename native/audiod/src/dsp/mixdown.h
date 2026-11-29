@@ -55,6 +55,10 @@ void balanceGains (double pan, double& left, double& right);
 // for θ = (pan + 1)·π/4, which is unity at centre and +3 dB hard over.
 void panGains (double pan, bool equalPower, double& left, double& right);
 
+// A `gain` insert: every sample scaled by the level's linear factor, in
+// double, so the offline render and the live stage give the same bytes.
+void applyGain (std::vector<std::vector<float>>& channels, double gainDb);
+
 // The declared length, applied last — after the master chain, so even a
 // tail the chain grew respects the bar line. With `loop`, the overhang
 // folds back onto the start (one pass of the infinite performance);

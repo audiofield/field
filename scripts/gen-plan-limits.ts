@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { eqBandSchema, eqParams, hallParams, limitParams, plateParams, reverbParams } from '../src/schema/effects.js';
+import { eqBandSchema, eqParams, gainParams, hallParams, limitParams, plateParams, reverbParams } from '../src/schema/effects.js';
 import { bitDepth, sampleRate } from '../src/schema/common.js';
 
 // Emits native/audiod/src/plan-limits.h from the zod schemas.
@@ -56,6 +56,7 @@ pair('eqBandwidth', band('bandwidth'));
 pair('limitCeilingDb', objectBounds(limitParams, 'ceiling_db'));
 pair('limitLookaheadMs', objectBounds(limitParams, 'lookahead_ms'));
 pair('limitReleaseMs', objectBounds(limitParams, 'release_ms'));
+pair('gainDb', objectBounds(gainParams, 'gain_db'));
 pair('reverbMix', objectBounds(reverbParams, 'mix'));
 pair('reverbDecay', objectBounds(reverbParams, 'decay'));
 pair('reverbPredelayMs', objectBounds(reverbParams, 'predelay_ms'));

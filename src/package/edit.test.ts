@@ -82,7 +82,9 @@ describe('editing a song package', () => {
     expect(read('tracks/bass/inserts/insert-b.yaml')).toBe('plugin: Crush\nau: aufx/crsh/Demo\nversion: "1.0"\nposition: 2\n');
     expect(read('tracks/bass/inserts/insert-a.yaml')).toBe('effect: limit\nposition: 3\n');
     const chain = loadProject(root).songs[0]!.tracks.find((t) => t.data.name === 'bass')!.data.inserts;
-    expect(chain.map((i) => ('plugin' in i ? i.plugin : i.effect))).toEqual(['eq', 'Crush', 'limit']);
+    // The EQ at its defaults plays nothing, so the chain Field plays is
+    // the other two, in position order.
+    expect(chain.map((i) => ('plugin' in i ? i.plugin : i.effect))).toEqual(['Crush', 'limit']);
   });
 
   it('appends after a disabled insert, so the new one plays last', () => {
