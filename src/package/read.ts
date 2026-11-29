@@ -220,14 +220,22 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       warn(`audio/${id}/audio.yaml`, `"${id}" is not a name Field can place`);
       continue;
     }
-    const frames = int(rec['frames']);
-    const rate = int(rec['sample_rate']);
-    const facts = [rate, int(rec['bit_depth']), int(rec['channels']), frames].every((v) => v !== undefined);
+    // A file's facts are trusted only when each is one a file can have, so
+    // a damaged record warns and plays nothing rather than stopping the
+    // whole song from loading.
+    const positive = (v: unknown) => (int(v) !== undefined && int(v)! > 0 ? int(v) : undefined);
+    const rate = positive(rec['sample_rate']);
+    if (rec['sample_rate'] !== undefined && (rate === undefined || rate > 768000)) {
+      warn(`audio/${id}/audio.yaml`, `has sample_rate ${String(rec['sample_rate'])}, which no file plays at — it plays nothing`);
+      continue;
+    }
+    const frames = int(rec['frames']) !== undefined && int(rec['frames'])! >= 0 ? int(rec['frames']) : undefined;
+    const facts = [rate, positive(rec['bit_depth']), positive(rec['channels']), frames].every((v) => v !== undefined);
     const isWav = /\.wav$/i.test(file);
     audioRecords.set(id, {
       file,
       rate: rate ?? songRate,
-      ...(int(rec['channels']) !== undefined ? { channels: int(rec['channels'])! } : {}),
+      ...(positive(rec['channels']) !== undefined ? { channels: positive(rec['channels'])! } : {}),
       ...(frames !== undefined ? { frames } : {}),
       isImport: type === 'import',
       isWav,
@@ -451,8 +459,11 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       const comp = str(data['comp']);
       if (comp === undefined || unplayable(data, file)) continue;
       if (num(data['head']) || num(data['tail'])) warn(file, 'plays a head or a tail past its window, which this Field does not play yet');
-      const onSong = songFlicks(str(data['source']) ?? 's1', int(data['at']) ?? 0);
-      if (onSong === undefined) continue;
+      // The part's window on the song: the addition plays its source from
+      // `sourceStart`, so a part that starts before it still plays from
+      // where the song begins, and nothing past `sourceEnd` plays.
+      if ((str(data['source']) ?? 's1') !== source) continue;
+      const onSong = (int(data['at']) ?? 0) - sourceStart;
       const raised = map(data['raised']);
       const stamp = Date.parse(String(raised['at']));
       parts.push({
@@ -484,12 +495,17 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     });
 
     const missing = new Set<string>();
+    const capped = new Set<string>();
     const windows = playedWindows(
       parts.map((p) => p.p),
       parts.flatMap((p) => p.over),
-      { comps: compPlacements, audio, missing },
+      { comps: compPlacements, audio, missing, capped },
       Math.round(0.005 * rate),
+      Number.isFinite(sourceEnd) ? framesOf(sourceEnd - sourceStart, rate) : Infinity,
     );
+    for (const id of capped) {
+      warn(`tracks/${trackId}`, `loops "${id}" more than 4096 times, past what the Field app plays — it plays the first 4096`);
+    }
     for (const id of missing) {
       if (audioRecords.has(id) && !pinned.has(id)) continue;
       warn(`tracks/${trackId}`, `places "${id}", which isn't in the song yet — it plays nothing there`);

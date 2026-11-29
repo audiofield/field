@@ -92,7 +92,14 @@ export interface Lowering {
   // A comp or audio the tree names that isn't there, which the app waits
   // for, playing nothing of the part that reaches it.
   missing: Set<string>;
+  // Placements whose loop repeats past what the app plays, which plays
+  // only their first repetitions here.
+  capped: Set<string>;
 }
+
+// The most repetitions one placement plays, as the app counts them; past
+// it the app takes the part for a broken one.
+export const MAX_REPETITIONS = 4096;
 
 // The end of a comp's content in its own frames: the furthest end of its
 // children's windows, before their slips.
@@ -115,10 +122,12 @@ function windowLength(p: Placement, low: Lowering, seen: Set<string> = new Set()
 
 // Every repetition of a placement: where it starts past `at`, and how many
 // frames of it play before its slot's gap.
-function repetitions(p: Placement, duration: number): { start: number; length: number; slot: number }[] {
+function repetitions(p: Placement, duration: number, low: Lowering): { start: number; length: number; slot: number }[] {
   if (p.loop === undefined) return [{ start: 0, length: duration, slot: duration }];
   const { every, phase } = p.loop;
-  const count = Math.min(4096, Math.ceil((duration + phase) / every));
+  const wanted = Math.ceil((duration + phase) / every);
+  if (wanted > MAX_REPETITIONS) low.capped.add(p.id);
+  const count = Math.min(MAX_REPETITIONS, wanted);
   const reps = [];
   for (let k = 0; k < count; k++) {
     const start = k * every - phase;
@@ -144,7 +153,7 @@ function expand(
   }
   const window: Span = { lo: shift + p.at, hi: shift + p.at + duration };
   const nodes: Node[] = [];
-  for (const rep of repetitions(p, duration)) {
+  for (const rep of repetitions(p, duration, low)) {
     const from = shift + p.at + rep.start;
     const sits = clip(clip({ lo: from, hi: from + rep.length }, visible), window);
     const seen = clip({ lo: sits.lo + p.slip, hi: sits.hi + p.slip }, { lo: 0, hi: Infinity });
@@ -251,14 +260,21 @@ export interface Window {
 
 // The track's root: its parts, lowest first, each placing its comp at
 // its own `at` in song frames, and the picks its parts' `over` ranges
-// make. `fadeFrames` is the app's default seam fade, 5 ms at the rate.
-export function playedWindows(parts: Placement[], rootPicks: Pick[], low: Lowering, fadeFrames: number): Window[] {
+// make. `fadeFrames` is the app's default seam fade, 5 ms at the rate,
+// and nothing plays at or past `songEnd`, where the song's material ends.
+export function playedWindows(
+  parts: Placement[],
+  rootPicks: Pick[],
+  low: Lowering,
+  fadeFrames: number,
+  songEnd = Infinity,
+): Window[] {
+  const song: Span = { lo: 0, hi: songEnd };
   const root: CompNode = {
     kind: 'comp',
     id: '',
-    lo: 0,
-    hi: Infinity,
-    children: parts.flatMap((p) => expand(p, 0, { lo: 0, hi: Infinity }, 0, false, low, new Set())),
+    ...song,
+    children: parts.flatMap((p) => expand(p, 0, song, 0, false, low, new Set())),
     picks: rootPicks,
   };
   const cuts = new Set<number>([0]);

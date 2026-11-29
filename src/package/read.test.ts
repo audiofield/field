@@ -271,6 +271,46 @@ describe('reading a song package', () => {
     expect(song().markers?.data.markers).toEqual([{ at: 0 }, { at: 96000, name: 'Chorus' }]);
   });
 
+  it("plays the stretch of its source the song's one addition holds, from the song's start to its end", () => {
+    write('time/a.yaml', `source: s1\nrange: [${f(1000)}, ${f(3000)}]\nat: start\ntempo: 120\n`);
+    take('take-1', 6000, () => 0.25);
+    write('tracks/track-1/track.yaml', 'name: track-1\n');
+    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(6000)}\n`);
+    // Placed at source frame 500, before the song begins at 1000, and
+    // running to 6500, past where it ends at 3000.
+    write('tracks/track-1/parts/p1.yaml', `comp: c1\nat: ${f(500)}\nduration: ${f(6000)}\n`);
+    lane('master', 'track-1');
+    expect(audio('track-1').map((e) => [e.at ?? 0, e.duration, e.source_offset])).toEqual([[0, 2000, 500]]);
+  });
+
+  it('warns of a loop past the 4096 repetitions the app plays, and plays those', async () => {
+    take('take-1', 100, () => 0.25);
+    write('tracks/track-1/track.yaml', 'name: track-1\n');
+    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(100)}\n`);
+    write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(500000)}\nloop: { every: ${f(100)} }\n`);
+    lane('master', 'track-1');
+    expect(await messages()).toEqual([
+      'songs/creek.field/tracks/track-1: warning: loops "p1" more than 4096 times, past what the Field app plays — it plays the first 4096',
+    ]);
+    const windows = audio('track-1');
+    expect(Math.max(...windows.map((e) => (e.at ?? 0) + e.duration!))).toBe(409600);
+  });
+
+  it('warns of audio at a sample rate no file has, and still loads the song', async () => {
+    take('take-1', 100, () => 0.25);
+    const record = join(pkg, 'audio/take-1/audio.yaml');
+    writeFileSync(record, readFileSync(record, 'utf8').replace('sample_rate: 48000', 'sample_rate: 0'));
+    write('tracks/track-1/track.yaml', 'name: track-1\n');
+    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(100)}\n`);
+    write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(100)}\n`);
+    lane('master', 'track-1');
+    const found = await messages();
+    expect(found[0]).toBe(
+      'songs/creek.field/audio/take-1/audio.yaml: warning: has sample_rate 0, which no file plays at — it plays nothing',
+    );
+    expect(audio('track-1')).toEqual([]);
+  });
+
   it('refuses to write into a package, naming it', async () => {
     write('tracks/track-1/track.yaml', 'name: track-1\n');
     const refusal = 'songs/creek.field is a song package from the Field app, which field track create can\'t write yet';
