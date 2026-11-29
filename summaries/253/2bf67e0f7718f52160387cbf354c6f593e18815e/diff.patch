@@ -1,0 +1,2368 @@
+diff --git a/AGENTS.md b/AGENTS.md
+index afa2227a..21ef2af4 100644
+--- a/AGENTS.md
++++ b/AGENTS.md
+@@ -50,7 +50,7 @@ takes no direct pushes, history stays linear, every review thread must be
+ resolved before a merge, and merges are squashed with the PR title and body
+ taken as the commit message.
+ 
+-<!-- projector:begin 14 -->
++<!-- projector:begin 33 -->
+ ## Projector conventions
+ 
+ Projector generates this section. To change it, change the template in
+@@ -65,9 +65,22 @@ to find and change projects instead of parsing plan files yourself, and run
+ Write new and substantially revised documentation in the Google developer
+ documentation style: second person, present tense, active voice, sentence-case
+ headings, exact identifiers in code font, and a command or example when it
+-communicates more directly than prose. Keep `docs/` describing the behavior on
+-the current branch, and update it in the change that alters that behavior. An
+-existing document keeps its register until you revise it substantially.
++communicates more directly than prose. Keep the living documentation in
++`docs/` describing the behavior on the current branch, and update it in the
++change that alters that behavior. An existing document keeps its register until
++you revise it substantially.
++
++A plan under `docs/projects` is not living documentation. Update the plan of
++the project you are building as its decisions settle, in the change that
++settles them. Run `project done` in the pull request that carries the last of
++the project's code, so the project is `completed` when that pull request
++merges. Never open a separate pull request just to mark a shipped project
++completed, and do not wait for a release: Projector does not track releases,
++and a project held open for one tends to stay open. A `completed` plan records
++what was decided and built, so leave it as it is, and when later work changes
++behavior it describes, update the living documentation instead. A completed
++plan still records a result: when its outcome deferred a check until after the
++merge, record the check's result in the outcome once it runs.
+ 
+ Write GitHub issues and review comments in the same style. Write a pull request
+ body as prose that explains why the change exists, because a squash merge makes
+@@ -92,37 +105,86 @@ the plugin, the rest of this section still applies.
+ Build each change you will open a pull request for with the `implement`
+ skill, `/projector:implement` in Claude Code or `$implement` in Codex,
+ whether it follows a plan under `docs/projects` or only a description,
+-however small. Its hand-over opens the pull request and starts a watch loop on
+-it, so review findings are fixed as they arrive rather than waiting for
+-someone to notice that nothing is fixing them.
+-
+-Open every pull request as a draft, each layer of a stack included. A review
+-loop marks a pull request ready when its head reviews clean, so a draft says
+-the work has not been signed off yet. Never mark your own draft ready, even
+-once the reason you drafted it is resolved, because only a clean review
+-clears it.
+-
+-Talk with the person in the conversation as usual. When Projector's `ask`
+-and `tell` tools are available, also post anything they must not miss to
+-the inbox, a decision with `ask` and news with `tell`, and say it in your
+-reply too. Always post it when it sits among a lot of other text, such as a
+-decision in the middle of a long report, where the person could skim past
+-it. Post news they need to act on, such as a failure that needs them, and
+-anything that comes up while they are away. Leave out what they already see
+-elsewhere, such as a pull request's state, which the panel lists. An item
+-stays above their prompt until they answer or dismiss it, so keep the inbox
+-for what matters, not as a log of everything you did.
+-
+-When the person picks one of a question's options, the answer reaches you
+-as a message that starts `ANSWER`. When they reply to a question you asked
+-instead, answer what they asked. Then withdraw the question with the
+-`withdraw` tool if the reply settles it, revise it with the `revise` tool
+-if the reply shows it was unclear or the choice has changed, or leave it
+-open while it still needs them. Each time the person writes to you, also
+-look over the other items you posted that are still open, and withdraw any
+-that no longer need them, such as news that has gone stale. When the person
+-says they dismissed an item by mistake, restore it with the `restore` tool or
+-`project inbox restore` rather than asking again. Name an item to the tools
+-by the number `ask` or `tell` returned. The panel never shows that number, so
+-in what you write to the person, name an item by what it asks or tells.
++however small. Its hand-over opens the pull request and subscribes the
++session to fix it, so review findings are fixed as they arrive rather than
++waiting for someone to notice that nothing is fixing them. Write each plan
++with the `spec` skill, whose hand-over opens the plan's pull request the
++same way.
++
++Projector's skills write their prose by its writing guide. Write the rest
++with the `write` skill, which reads the guide first: each comment, reply,
++and issue you post on GitHub, each commit message and pull request body you
++write outside `implement`, `spec`, or `fix-pr`, and each comment and
++docstring in code you change outside them. Use it whether or not the person
++asked for prose.
++
++Open every pull request as a draft, each layer of a stack included, and mark
++it ready with `project review ready` once your work on it is done. A draft
++says its author is still working, so marking it ready is what asks for its
++review. When the hand-over asks the person to test the change or to review
++a plan, keep it a draft until they answer that it looks good. Ready is not
++signed off: a clean review of the head labels the pull request `clean`, and
++only that is the sign-off.
++
++Talk with the person in the conversation as usual. When Projector's `ask`,
++`tell`, and `request` tools are available, also post anything they must not
++miss to the inbox, a decision with `ask`, news with `tell`, and work only
++they can do with `request`, and say it in your reply too. Always post it
++when it sits among a lot of other text, such as a decision in the middle of
++a long report, where the person could skim past it. Post news they need to
++act on, such as a failure that needs them, and anything that comes up while
++they are away. Leave out what they already see elsewhere, such as a pull
++request's state, which the panel lists. An item stays above their prompt
++until they answer or dismiss it, so keep the inbox for what matters, not as
++a log of everything you did.
++
++Post a request when the next step needs the person to do something you
++cannot do yourself, such as running a command you are not allowed to run,
++signing in to a service, or checking a change on a device you cannot reach,
++like their phone. Ask a question instead when you need their decision, and
++do the work yourself whenever you can. Write the request as what they should
++do, and put the steps in its detail as a numbered list, each step with what
++they should see, so their notes can name the step that failed. Post one
++request for the whole hand-off rather than a question and a notice for its
++parts, and keep working on anything it does not block. Give the request the
++options they choose from when they finish, each a short answer that fits the
++work, such as `Looks good` and `Some feedback` for a test; each marks it
++done, and they can always decline it instead. Give the request a start
++action only when you must prepare something before they can begin, such as
++installing a build on their phone, and leave it out otherwise. Do the slow
++part before you post the request, such as building the app, so the start
++action only installs and launches it and they are not left waiting once they
++press start. They press start when they are ready, and a message that starts
++`STARTED` arrives quoting the start action. Do the start action only then,
++do exactly what that message quotes and nothing more, and mark the request
++ready with the `ready` tool, or blocked with the `block` tool and what they
++should do first, such as unlocking the phone.
++
++When the person picks one of a question's options, the answer reaches you as
++a message that starts `ANSWER`. When they finish a request, its outcome
++reaches you as their prompt, quoting the request after its number in
++brackets, such as `[3] "Test the build"`, with the option they chose and any
++notes under it, or as a message that starts `DONE` and names the
++option. When they decline it, a message that starts `DECLINED` arrives. Read
++the option and the notes, and act on what they say before you go on, even
++when the request is done. A declined request is the person's no, so do not
++post it again unless they ask. When they reply to a question or a request
++instead, answer what they asked. Then withdraw the item with the `withdraw`
++tool if the reply settles it, revise it with the `revise` tool if the reply
++shows it was unclear or the choice or the work has changed, or leave it open
++while it still needs them. When a message that starts `DISCUSS` arrives, the
++person wrote to you about that item from outside the conversation. Answer
++it in the conversation, where they read your reply, then withdraw, revise,
++or leave the item open, as for a reply. A `DISCUSS` about a pull request or
++about the session needs no inbox action. When a message that starts
++`UNCLEAR` arrives, the person did not understand that item, so revise it
++with the `revise` tool to explain it more simply or to add the context they
++lack, keeping its number, rather than posting it again. Each time the person writes to you, also look
++over the other items you posted that are still open, and withdraw any that
++no longer need them, such as news that has gone stale. When the person says
++they dismissed or declined an item by mistake, restore it with the `restore`
++tool or `project inbox restore` rather than posting it again. Name an item
++to the tools by the number `ask`, `tell`, or `request` returned. The panel
++never shows that number, so in what you write to the person, name an item by
++what it asks, tells, or requests.
+ <!-- projector:end -->
+diff --git a/docs/project-model.md b/docs/project-model.md
+index 1208db1f..b606ee08 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -136,6 +136,79 @@ The app also writes two files that Field reads and checks:
+   Screen and in CarPlay. No key names it. `field check` reports a file of
+   that name that isn't a JPEG and leaves its size and shape to the app.
+ 
++### Song packages
++
++The app saves a session in a layout of its own, the song package, so
++that two devices editing one song offline write different files. Its
++`song.yaml` says `version: 16`, or 17 once a channel holds more than one
++EQ, and Field reads any song whose version is 5 or more as a package.
++A song whose `song.yaml` has no `version` is in Field's own layout.
++
++```text
++songs/creek.field/
++├── song.yaml             # name, title, rate, version, and the app's identity keys
++├── app.yaml              # the app's own state, which Field ignores
++├── time/a.yaml           # the song's one segment: its source, tempo, and meter
++├── markers/<id>.yaml     # a marker, loop, or skip each
++├── tracks/
++│   ├── master/           # the song's output (tracks/main/ before version 16)
++│   │   ├── track.yaml
++│   │   ├── inputs/<child>.yaml    # one lane each: level, pan, pan_law, mute
++│   │   └── inserts/mastering.yaml # the master section
++│   └── <track>/
++│       ├── track.yaml
++│       ├── inputs/<child>.yaml    # on a group
++│       ├── inserts/<id>.yaml      # one effect each, ordered by position
++│       └── parts/<id>.yaml        # where the track places a comp
++├── comps/<id>.yaml       # what a comp places: takes, imports, other parts
++├── audio/<id>/           # one take or import: audio.yaml and its file
++└── part-deletions/       # which copy of a moved or erased part plays
++```
++
++Field reads the package into the song its own layout would hold, so
++`field check`, `field build`, `field play`, and `field arrangement` work
++on it as on any song:
++
++- **The output** is the track `main`, whatever the package calls its
++  folder, and a track is named by its folder, such as
++  `track-20261121-191403-5c595342` or `group-1`. A parent's lanes become
++  its `track:` inputs, in the order the app shows them.
++- **A track plays its parts.** Where parts overlap, the part raised last
++  plays, and inside a comp the take listed last plays unless a pick names
++  another. Field resolves that into a row of `audio:` inputs, absolute in
++  samples at the track's rate, each with the 5 ms fade the app puts at a
++  seam. The app's fades are equal power, and Field's are linear.
++- **Each EQ** is an `eq` insert with loudness compensation on, from its
++  selected bank's enabled bands. A channel holds one EQ of its own, and
++  any other says `control: own`, so `field check` fails a channel with
++  two of its own.
++- **The master section** plays its EQ, then a `limit` at its
++  `ceiling_db`.
++- **The song's ledger** is the pins in each `audio.yaml`, so
++  `field check` verifies every file as it verifies `assets.yaml`.
++- **Markers** keep their positions, in samples at the song's rate.
++
++Some of what the app plays, Field doesn't play yet, and `field check`
++warns about each one, naming its file. The song still builds without it:
++
++- channel effects other than EQ, such as a send, a compressor, a delay,
++  or a reverb;
++- the master section's band dynamics and bus compressor, which play
++  through the Fyra Mastering Audio Unit once Field hosts it;
++- the master's output fader;
++- a part that plays at another speed or backwards, or past its window
++  with a head or a tail;
++- a group part that windows its mix;
++- an import that isn't a WAV file.
++
++A song of more than one segment, such as one whose bars the app doubled
++or cut, fails `field check`, because Field can't place its parts yet.
++
++Field doesn't write a package yet. `field track create`, `field import`,
++`field insert`, `field record`, `field choose`, `field generate`, and edits in
++`field ui` refuse one and name it, and `field fmt` leaves its files
++alone. Edit a package in the app, and play it in Field.
++
+ ## Tracks
+ 
+ The track is the structural primitive: structure, local time, and the
+diff --git a/docs/projects/song-packages/readme.md b/docs/projects/song-packages/readme.md
+new file mode 100644
+index 00000000..23eb09bc
+--- /dev/null
++++ b/docs/projects/song-packages/readme.md
+@@ -0,0 +1,242 @@
++---
++status: in-progress
++priority: now
++---
++
++# Song packages
++
++**Status:** Layer 1 of §6, the reader for songs of one segment and the
++refusal to write, is built. Every session on the author's devices, ten
++at versions 16 and 17, passes `field check` and builds, and three tracks
++match the app's frame counts exactly (§9).
++
++**Goal:** a session the Field app on iPhone or iPad saves opens in Field
++as it is: `field check` passes, and `field build` and `field play` play
++each track as the app plays it. A song Field makes opens in the app the
++same way, because Field can write a song in the app's package layout.
++
++## 1 Problem
++
++The Field app saves each song as a session package, `songs/<slug>.field/`,
++in a layout of its own: a folder for each track, a file for each insert,
++lane, part, comp, piece of audio, marker, and segment of time. The app
++chose that layout so that two devices editing one song offline write
++different files, which iCloud can sync without losing either edit. The
++app stamps the package with a format version, 16 today, or 17 once a
++channel holds more than one EQ.
++
++Field reads only its own layout, one YAML file for each track in
++`tracks/` with a version 3 meaning in the app's terms. So the two
++programs can't share songs either way:
++
++- **The app's sessions don't open in Field.** `field check` finds no
++  track files, because each track is a folder, and finds no time,
++  because tempo and meter live in `time/` rather than in `song.yaml`.
++- **Field's songs open in the app only in part.** The app still reads
++  Field's layout, and converts it on its next save, but it reads only
++  tracks named `main`, `track-N`, and `group-N`, only the first `audio:`
++  entry of a track, played whole from the start, and no `record:` takes,
++  `notes:` parts, generated audio, or `mute`. A song with a track named
++  `lead-vocal` shows that track as missing.
++
++## 2 Solution
++
++Field learns the package layout as a second way a song can be stored,
++beside its own. A song's directory says which one it uses: a `song.yaml`
++whose `version` is 5 or more is a package, and a `song.yaml` without one
++is Field's own layout. Field then does three things with a package:
++
++1. **It reads it.** A reader turns the package's files into the same
++   song Field loads from its own files: tracks with inserts and inputs,
++   placed audio, tempo and meter, and levels. Everything downstream, from
++   `field check` to the build graph and the engine, works on that song
++   without knowing which layout it came from. Diagnostics name the
++   package's own files.
++2. **It refuses to write it, until it can.** A command that writes a song,
++   such as `field insert` or `field record`, refuses a package with a
++   message saying so, so Field never writes its own layout into a
++   package, which the app would ignore.
++3. **It writes it.** `field song package <song>` writes one of Field's
++   songs as a session package the app opens, and the commands that edit
++   a song learn to edit a package in place, one at a time.
++
++### 2.1 Where the package's files go
++
++| Package | Field's song |
++| --- | --- |
++| `song.yaml`: `name`, `title`, `rate`, `version` | `song.yaml`'s `name`, `title`, and `rate`. The identity keys (`id`, `created_at`, `position`, `has_custom_name`, `forked_from`) are the app's and play no part |
++| `time/<id>.yaml`: sources, additions, and removals | The song's `time:`: each stretch the additions make becomes a tempo and meter event at its start (§2.3) |
++| `tracks/master/` | The output track, `main` |
++| `tracks/<id>/track.yaml` | A track named by its id. `type: group`, or any `inputs/` file, makes it a group. `title`, `color`, and `lanes` are the app's display and play no part |
++| `tracks/<parent>/inputs/<child>.yaml` | A `track: <child>` input on the parent, in `position` order, with `gain_db`, `pan`, `pan_law`, and `mute` |
++| `tracks/<id>/input.yaml` | Nothing: it is the app's recording gain, which plays no part in a mix |
++| `tracks/<id>/inserts/<id>.yaml` | An insert, in `position` order (§2.4) |
++| `tracks/<id>/parts/`, `comps/`, `audio/<id>/audio.yaml` | `audio:` inputs on the track, each placing a window of one file in samples, with the audio's pins as the song's ledger (§2.5) |
++| `part-deletions/` | Which copy of a part plays where two devices moved one part (§2.5) |
++| `markers/<id>.yaml` | The song's markers. A `loop` or `skip` is the app's and plays no part |
++| `app.yaml`, `.history/`, `renders/` | Nothing. A render the package carries is a cache Field can make again |
++
++A track's id is already a slug, such as `track-20261121-191403-5c595342`
++or `group-1`, so labels name it as they name any track:
++`field play creek/track:group-1`.
++
++### 2.2 Reading is lenient where the app is
++
++The app reads every file leniently: a key it doesn't know is ignored, and
++a value it can't use reads as absent. Field reads a package the same way,
++so a session the app opens is a session Field opens. Where the app opens
++a song read-only, for example a version newer than 17, Field reads what
++it can and refuses to write it. Where the app plays a value Field can't
++play yet, Field warns and names the file, and the song still builds
++without it (§2.4).
++
++### 2.3 Time
++
++A package keeps time as segments over sources, so an edit that doubles
++four bars or cuts a chorus writes one small file rather than moving every
++part after it. The song is the order the additions and removals give,
++laid out as stretches, each at one tempo, meter, and speed. A position on
++a source is in flicks, 705,600,000 to a second, and a sample at any rate
++Field allows is a whole number of flicks.
++
++The first layer reads a song whose time is plain additions in a row with
++no replacements or removals, which every session the app writes today
++is: each stretch's tempo and meter become events in the song's `time:`.
++A later layer ports the full order, with replacements, removals, and
++splices, so a part on a source plays wherever its segment plays.
++
++### 2.4 Inserts
++
++| `effect` | What Field plays |
++| --- | --- |
++| `eq` | Field's `eq`, from the selected bank's enabled bands, with loudness compensation on, as each of the app's EQs does. An EQ whose power is off plays nothing. Several EQs play in order |
++| `fader`, `pan` with `control: lane` | The lane's level and pan, which the input already carries |
++| `gain`, `fader` | A gain stage |
++| `mastering` | The master section: its EQ, then the output fader, then the limiter at `ceiling_db`. The band dynamics and the bus compressor play through the Fyra Mastering Audio Unit once Field hosts it, and until then `field check` warns that they don't play |
++| `filter`, `compressor`, `delay`, `reverb`, `pan` with width, `send` | Nothing yet, with a warning naming the file |
++
++The app's own effects are plugins Field reaches through its Audio Unit
++hosting rather than code Field copies, so the mastering section and any
++other effect the app ships as an Audio Unit play through that unit.
++Effects the app has no Audio Unit for wait for one, or for a built-in
++Field effect that plays the same.
++
++### 2.5 Audio
++
++A track plays its parts. A part places a comp on a source, a comp places
++audio and other parts in its own time, and where parts or a comp's
++inputs overlap, one of them plays: the part raised most recently, and in
++a comp the input listed last, unless a pick names another. The reader
++resolves that, so each track becomes a row of windows that don't
++overlap, each an `audio:` input on the track in samples at the track's
++rate, with a short fade where one take meets another.
++
++The first layer reads parts and comps with windows, slips, gains, mutes,
++picks, nested parts, and loops. A part that plays at another speed or
++backwards warns and plays nothing until a later layer.
++
++### 2.6 Writing
++
++Writing comes in layers after reading. The first is
++`field song package <song>`, which converts one of Field's songs into a
++session package: each track a folder, each placed file an import, a comp,
++and a part, each insert a file, each input a lane. Material the package
++has no key for, such as a `generative:` request or a `notes:` part,
++converts to the audio it renders, so the app plays what Field plays.
++Then the commands that edit a song learn the package, starting with
++`field record`, whose takes the app shows in its take view.
++
++## 3 Why this design
++
++### 3.1 A second layout, not a replacement (DECIDED, to confirm)
++
++Field reads and writes both layouts, and a song stays in the layout it
++has. The package is the layout the app syncs through iCloud, and Field's
++own layout is the one a Git project reads and merges best. Rejected:
++
++- **Moving every song to the package layout now.** The package has no
++  key yet for most of what makes a Field song, such as generative
++  requests, written parts, sends as cables, and musical time on
++  placements. Converting now would lose them.
++- **A one-way import into Field's layout.** It would leave the app unable
++  to open a song after Field touched it, and break the round trip the
++  work exists for.
++
++### 3.2 The reader produces Field's own song
++
++Translating the package into the song Field already loads keeps the
++build graph, the engine, and every command that reads a song unchanged.
++A rendered track's cache key comes from what it plays, so a package and
++a song in Field's layout that place the same audio render the same
++bytes. Rejected: teaching the build graph a second song shape, which
++would double every rule that reads one.
++
++### 3.3 Resolving what plays, in the reader
++
++The app plays one file for each track, composed from its parts. Field
++places windows of audio and sums them. Resolving which part and take
++plays at each sample in the reader, rather than in the engine, keeps the
++engine's one way of placing audio, and makes `field arrangement` show
++what plays. The cost is that Field's fades at a seam are linear where the
++app's are equal power, a difference of a few milliseconds at each seam.
++
++## 4 Acceptance criteria
++
++- A session the app saved at version 16, with several tracks, a group,
++  levels, pans, and a master section, passes `field check` and builds
++  with `field build <song>`, every track rendering the audio its parts
++  place, at the place the app plays it.
++- A session at version 17 with two EQs on one track, one of them with
++  `control: own` and one with `mode: fyra`, and an EQ on the master,
++  passes `field check` and plays each EQ in its place in the chain. A
++  track with two EQs that both lack `control: own` fails `field check`.
++- A session at version 15 or older whose output is `tracks/main/` reads
++  as the same song.
++- `field insert`, `field record`, `field import`, `field choose`,
++  `field fmt`, and `field ui` edits refuse a package, naming it.
++- `field song package <song>` writes a song the app opens with every
++  track, level, pan, EQ, and placed file it had, and that Field reads
++  back as the same song.
++
++## 5 Cost
++
++The reader is the bulk of the work: the time order and the part and comp
++resolution are each a few hundred lines with their own tests. Nothing in
++the engine changes for the first layer except a gain stage.
++
++## 6 Rollout
++
++1. The reader for songs of one tempo and meter: tracks, inputs, inserts,
++   parts, comps, audio, markers, and the write refusal.
++2. The full time order: replacements, removals, splices, and segments at
++   other tempos.
++3. `field song package`.
++4. `field record` into a package.
++5. Inserts the app plays that Field doesn't yet: the mastering section's
++   dynamics through the Fyra Mastering Audio Unit, then the channel
++   effects.
++
++## 7 Open questions
++
++- **The balance pan law.** The app's balance lowers the far side
++  linearly, to half at a pan of 0.5, and Field's lowers it along a
++  cosine, to about 0.71 at the same pan. Until one changes, a panned
++  track sounds different in each.
++- **Channel effects with no Audio Unit.** The app's filter, compressor,
++  delay, and reverb aren't Audio Units. Field can wait for units, or
++  build effects of its own that play the same.
++
++## 9 Layer 1, as built
++
++- **Tested against real sessions.** Ten sessions the app saved, copied
++  from iCloud into a scratch project, pass `field check` with warnings
++  only for the effects §2.4 lists. A track playing one take from its
++  handle renders the take sample for sample until its fade. A comp with a
++  pick between two takes renders 352,800 frames, and a slipped part stays
++  silent for its slip, both as the app's own reading of the files gives.
++- **A track is named by its folder.** Field's own layout requires a
++  track's `name:` to match its file, and a package names a track by its
++  folder, so that check reads the folder's name for a package.
++- **Writes are refused at the file.** Each command that writes a song
++  file asks whether the file lies in a package first, so each refuses
++  before it changes anything.
+diff --git a/src/commands/create.ts b/src/commands/create.ts
+index 9120563c..504e7dc5 100644
+--- a/src/commands/create.ts
++++ b/src/commands/create.ts
+@@ -6,6 +6,7 @@ import { RESERVED_LABEL_NAME, SONG_OUTPUT_NAME } from '../labels.js';
+ import { songOrder, songSchema, trackOrder, trackSchema } from '../schema/index.js';
+ import { canonicalizeDocument, stringifyCanonical, stringifyDocument } from '../yaml/emit.js';
+ import { songDirOf } from '../model/project.js';
++import { refusePackageWrite } from '../package/read.js';
+ 
+ export function createSong(root: string, name: string): string {
+   if (!isSlug(name)) throw new Error(`song name "${name}" must be a lowercase-slug`);
+@@ -66,6 +67,7 @@ export function createTrack(root: string, song: string, name: string): string {
+   if (!existsSync(join(songDir, 'song.yaml'))) {
+     throw new Error(`song "${song}" does not exist (field song create ${song})`);
+   }
++  refusePackageWrite(songDir, 'field track create');
+   const path = join(songDir, 'tracks', `${name}.yaml`);
+   if (existsSync(path)) throw new Error(`track "${name}" already exists in "${song}"`);
+   mkdirSync(join(songDir, 'tracks'), { recursive: true });
+diff --git a/src/commands/generate.ts b/src/commands/generate.ts
+index e43acd9d..7715e32e 100644
+--- a/src/commands/generate.ts
++++ b/src/commands/generate.ts
+@@ -41,6 +41,7 @@ import {
+ } from '../schema/index.js';
+ import { barTicks, TempoMap } from '../time/tempo.js';
+ import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
++import { refusePackageWrite } from '../package/read.js';
+ 
+ const execFileAsync = promisify(execFile);
+ 
+@@ -376,6 +377,7 @@ export async function generateVariants(
+     throw new Error(`no such song "${options.song}"`);
+   }
+   const songDir = songDirOf(root, options.song);
++  refusePackageWrite(songDir, 'field generate');
+   const outputDir = join(songDir, 'audio', name);
+   // Where the request comes from: a generative entry minting this name
+   // if one exists (§18 step 3), the flags otherwise — the create path,
+@@ -685,6 +687,7 @@ export async function chooseVariant(
+   if (!isSlug(name)) throw new Error(`name "${name}" must be a lowercase-slug`);
+   if (!isSlug(options.song)) throw new Error(`song "${options.song}" must be a lowercase-slug`);
+   const songDir = songDirOf(root, options.song);
++  refusePackageWrite(songDir, 'field choose');
+   if (!existsSync(join(songDir, 'song.yaml'))) {
+     throw new Error(`song "${options.song}" does not exist`);
+   }
+diff --git a/src/commands/import.ts b/src/commands/import.ts
+index 3d01da6b..15766634 100644
+--- a/src/commands/import.ts
++++ b/src/commands/import.ts
+@@ -10,6 +10,7 @@ import { assetsFileOrder, assetsFileSchema, projectSchema, songSchema, type Asse
+ import { takenSongNames } from '../model/namespace.js';
+ import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
+ import { songDirOf } from '../model/project.js';
++import { refusePackageWrite } from '../package/read.js';
+ 
+ export interface ImportOptions {
+   // A rate that differs from the project's is a conversion cost, not an
+@@ -110,6 +111,7 @@ export async function importAsset(
+   if (!existsSync(join(songDir, 'song.yaml'))) {
+     throw new Error(`song "${song}" does not exist`);
+   }
++  refusePackageWrite(songDir, 'field import');
+   if (!existsSync(sourcePath) || !statSync(sourcePath).isFile()) {
+     throw new Error(`no such file: ${sourcePath}`);
+   }
+diff --git a/src/commands/insert.ts b/src/commands/insert.ts
+index 6807f58b..0ddfce51 100644
+--- a/src/commands/insert.ts
++++ b/src/commands/insert.ts
+@@ -15,6 +15,7 @@ import { loadProject, songNamed, type LoadedProject } from '../model/project.js'
+ import { trackOrder } from '../schema/index.js';
+ import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
+ import type { PickerItem } from './picker.js';
++import { refusePackageWrite } from '../package/read.js';
+ 
+ export interface AddInsertHooks {
+   // Present on a TTY, absent in a script — each absence has a recorded
+@@ -304,6 +305,7 @@ export async function addInsert(
+     doc.set('inserts', doc.createNode([insert]));
+   }
+   canonicalizeDocument(doc, trackOrder);
++  refusePackageWrite(absolute, 'field insert');
+   writeFileSync(absolute, stringifyDocument(doc));
+ 
+   const collides =
+diff --git a/src/commands/land.ts b/src/commands/land.ts
+index db8e8c05..cff2a34b 100644
+--- a/src/commands/land.ts
++++ b/src/commands/land.ts
+@@ -17,6 +17,7 @@ import { MeterMap, TempoMap } from '../time/tempo.js';
+ import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
+ import { appendLedgerRow, openLedger } from './import.js';
+ import { songAtDir, songDirOfPath } from './transport.js';
++import { refusePackageWrite } from '../package/read.js';
+ 
+ // Landing a take (recording.md §3, chunk 2): the daemon finalized a
+ // transaction under .field/recording/<id>/ — bytes, manifest, journal —
+@@ -200,6 +201,7 @@ function beginLanding(root: string, take: AnyTake): Landing {
+     throw new Error(`${take.id} is an audio take, and ${trackName} records MIDI for ${instrument}`);
+   }
+   const songDir = join(root, song.dir);
++  refusePackageWrite(songDir, 'field record');
+   const track = song.tracks.find((t) => t.data.name === trackName)!.data;
+   if (!existsSync(join(root, take.file))) throw new Error(`${take.file} is missing — nothing to land`);
+   const { doc: ledger, assets } = openLedger(songDir);
+@@ -422,6 +424,7 @@ export async function chooseTake(
+     t.data.inputs.some((e) => e.record !== undefined && generatorName(e, t.data.name) === node),
+   );
+   if (!minted) throw new Error(`no record entry "${node}" in ${songName}`);
++  refusePackageWrite(join(root, song.dir), 'field choose');
+   const takesPath = recordTakesPath(join(root, song.dir), node);
+   if (!existsSync(takesPath)) {
+     throw new Error(`"${node}" has no takes yet — field record ${songName}/track:${node}`);
+diff --git a/src/commands/ui.ts b/src/commands/ui.ts
+index cb5516ec..b2af4606 100644
+--- a/src/commands/ui.ts
++++ b/src/commands/ui.ts
+@@ -29,6 +29,7 @@ import type { UiSnapshot } from './ui-protocol.js';
+ import { ownerClock, projectTimeline } from './ui-timeline.js';
+ import { formatPosition, musicalContext, type MusicalContext } from './transport.js';
+ import { watchLiveSession } from './watch-live.js';
++import { packageHolding } from '../package/read.js';
+ 
+ // `field ui <song>` (ui.md): a local web face over what already exists —
+ // the project's YAML and the daemon's socket — served from field's own
+@@ -463,6 +464,11 @@ export async function runUi(root: string, songName: string, options: UiOptions =
+       socket.send(JSON.stringify({ type: 'error', message: `not written: ${added.message}` }));
+       return false;
+     }
++    const holding = packageHolding(absolute);
++    if (holding !== undefined) {
++      socket.send(JSON.stringify({ type: 'error', message: 'not written: this song is a song package from the Field app, which the UI can\'t edit yet' }));
++      return false;
++    }
+     writeFileSync(absolute, text);
+     return true;
+   };
+diff --git a/src/model/project.ts b/src/model/project.ts
+index b1898612..7f510315 100644
+--- a/src/model/project.ts
++++ b/src/model/project.ts
+@@ -8,6 +8,7 @@ import { generatorFor } from '../generators/index.js';
+ import { entryRef, expandLoop, generatorName, mintsGenerator, partRenders, placedWindow } from '../generators/stem.js';
+ import { validateInstrument } from '../generators/voice-render.js';
+ import { isSlug } from '../ids.js';
++import { packageVersion, readPackage } from '../package/read.js';
+ import { MARKERS_FILENAME, markersFileOrder, markersFileSchema, type MarkersFile } from '../schema/markers.js';
+ import { notesFileOrder, notesFileSchema, type NotesFile } from '../schema/notes.js';
+ import { notesLength, placementAnchor, resolveNotes, takeAnchor } from '../time/notes.js';
+@@ -106,6 +107,11 @@ export interface LoadedSong {
+   recordTakes: Map<string, LoadedFile<RecordTakes>>;
+   // markers.yaml, when the song has one.
+   markers?: LoadedFile<MarkersFile> | undefined;
++  // Set when the song is a song package, the layout the Field app saves
++  // (song-packages.md): its files were read into the ones above, which
++  // carry the package's paths and no text of their own. Nothing writes
++  // a package yet, so every command that edits a song refuses one.
++  package?: { version: number } | undefined;
+   // The song's parts (sequencer.md §3.2): songs/<song>/notes/<name>.yaml,
+   // keyed by name, whether or not an entry places them.
+   parts: Map<string, LoadedFile<NotesFile>>;
+@@ -418,6 +424,13 @@ function loadProjectFiles(root: string): LoadedProject {
+       cables: [],
+     };
+ 
++    const version = packageVersion(dir);
++    if (version !== undefined) {
++      loadPackageSong(project, song, dir, version);
++      project.songs.push(song);
++      continue;
++    }
++
+     // The casts on time-carrying files (song, tracks) are
+     // the load boundary of musical-time.md §1.6: their schemas parse the
+     // file types, whose time fields may be [bar, beat?, tick?] arrays;
+@@ -506,7 +519,9 @@ export function allFiles(project: LoadedProject): LoadedFile<unknown>[] {
+   const files: (LoadedFile<unknown> | undefined)[] = [
+     project.manifest,
+     project.shared,
+-    ...project.songs.flatMap((s): (LoadedFile<unknown> | undefined)[] => [
++    // A package's files are read from the package, not written by Field,
++    // so they have no canonical form of Field's to keep.
++    ...project.songs.filter((s) => s.package === undefined).flatMap((s): (LoadedFile<unknown> | undefined)[] => [
+       s.song,
+       s.assets,
+       s.markers,
+@@ -743,7 +758,7 @@ function validate(project: LoadedProject): void {
+       timeByTrack.set(track.data.name, { tempo, meter, rate: trackSampleRate });
+     }
+     for (const track of song.tracks) {
+-      const expected = basename(track.path, '.yaml');
++      const expected = song.package === undefined ? basename(track.path, '.yaml') : track.data.name;
+       if (track.data.name !== expected) {
+         push(track.path, `name "${track.data.name}" must match filename "${expected}"`);
+       }
+@@ -1685,6 +1700,37 @@ export async function verifyAssetHashes(project: LoadedProject): Promise<Diagnos
+   return diagnostics;
+ }
+ 
++// A song package read into the files Field's own layout holds, each
++// parsed by the schema the file would have, and each carrying the path
++// of the package file it came from, so a diagnostic names a file you can
++// open.
++function loadPackageSong(project: LoadedProject, song: LoadedSong, dirAbs: string, version: number): void {
++  const read = readPackage(dirAbs, song.dir, version);
++  song.package = { version };
++  project.diagnostics.push(...read.diagnostics);
++  const parsed = <T>(path: string, data: unknown, schema: z.ZodType<T>, order: KeyOrder): LoadedFile<T> | undefined => {
++    const result = schema.safeParse(data);
++    if (!result.success) {
++      for (const issue of result.error.issues) {
++        const at = issue.path.length > 0 ? ` at ${issue.path.join('.')}` : '';
++        project.diagnostics.push({ file: path, message: `${issue.message}${at}` });
++      }
++      return undefined;
++    }
++    return { path, data: result.data, raw: '', order };
++  };
++  song.song = parsed(`${song.dir}/song.yaml`, read.song, songSchema, songOrder) as LoadedFile<Song> | undefined;
++  song.time = song.song?.data.time;
++  song.assets = parsed(`${song.dir}/audio`, { assets: read.assets }, assetsFileSchema, assetsFileOrder);
++  for (const track of read.tracks) {
++    const loaded = parsed(track.path, track.data, trackSchema, trackOrder) as LoadedFile<Track> | undefined;
++    if (loaded) song.tracks.push(loaded);
++  }
++  if (read.markers.length > 0) {
++    song.markers = parsed(`${song.dir}/markers`, { markers: read.markers }, markersFileSchema, markersFileOrder);
++  }
++}
++
+ // A JPEG starts with the SOI marker and a second marker byte. The check
+ // reads only those, so a truncated or renamed file fails while the size,
+ // shape, and metadata stay the writer's to enforce.
+diff --git a/src/package/arrangement.ts b/src/package/arrangement.ts
+new file mode 100644
+index 00000000..1ed81c10
+--- /dev/null
++++ b/src/package/arrangement.ts
+@@ -0,0 +1,385 @@
++// What a track of a song package plays, as the windows of audio that
++// Field places. A track plays its parts; a part places a comp on a
++// source, and a comp places audio and other parts in its own time. Where
++// parts or a comp's children overlap, one plays: the part raised last on
++// the track, and in a comp the child listed last, unless a pick names
++// another or silence. This lowers the tree to pieces of files in song
++// frames, resolves what plays in each stretch of frames, and turns each
++// run of one take into a placement, with the app's short fade at each
++// seam.
++
++export interface Loop {
++  every: number; // the child's units: file frames for audio, comp frames for a comp
++  duration?: number | undefined;
++  phase: number;
++  fade: number;
++}
++
++// One placement, in frames at the track's rate except where noted.
++export interface Placement {
++  id: string; // what a pick names: the audio id, or a nested part's id
++  at: number;
++  duration?: number | undefined;
++  slip: number;
++  gainDb: number;
++  muted: boolean;
++  loop?: Loop | undefined;
++  // Where the window starts in the child: file frames of the audio, or
++  // frames of the comp's own time.
++  sourceOffset: number;
++  child: { audio: string } | { comp: string };
++}
++
++export interface Pick {
++  from: number;
++  to: number;
++  id?: string | undefined;
++}
++
++export interface Comp {
++  children: Placement[]; // lowest first
++  picks: Pick[];
++}
++
++export interface Audio {
++  frames: number; // the file's length, at the track's rate
++  isImport: boolean;
++}
++
++interface Span {
++  lo: number;
++  hi: number;
++}
++
++const clip = (a: Span, b: Span): Span => ({ lo: Math.max(a.lo, b.lo), hi: Math.min(a.hi, b.hi) });
++const empty = (s: Span) => s.hi <= s.lo;
++
++// A piece of one file that may sound at song frames [lo, hi), reading file
++// frame f − shift at song frame f.
++interface PieceNode {
++  kind: 'piece';
++  id: string;
++  lo: number;
++  hi: number;
++  audio: string;
++  shift: number;
++  gainDb: number;
++  muted: boolean;
++}
++
++// A loop's gap: silence that hides what lies under it.
++interface SilenceNode {
++  kind: 'silence';
++  id: string;
++  lo: number;
++  hi: number;
++}
++
++interface CompNode {
++  kind: 'comp';
++  id: string;
++  lo: number;
++  hi: number;
++  children: Node[];
++  picks: Pick[]; // in song frames
++}
++
++type Node = PieceNode | SilenceNode | CompNode;
++
++export interface Lowering {
++  comps: ReadonlyMap<string, Comp>;
++  audio: ReadonlyMap<string, Audio>;
++  // A comp or audio the tree names that isn't there, which the app waits
++  // for, playing nothing of the part that reaches it.
++  missing: Set<string>;
++  // Placements whose loop repeats past what the app plays, which plays
++  // only their first repetitions here.
++  capped: Set<string>;
++}
++
++// The most repetitions one placement plays, as the app counts them; past
++// it the app takes the part for a broken one.
++export const MAX_REPETITIONS = 4096;
++
++// The end of a comp's content in its own frames: the furthest end of its
++// children's windows, before their slips.
++function extent(comp: Comp, low: Lowering, seen: Set<string>): number {
++  let end = 0;
++  for (const p of comp.children) {
++    const duration = windowLength(p, low, seen);
++    if (duration !== undefined) end = Math.max(end, p.at + duration);
++  }
++  return end;
++}
++
++function windowLength(p: Placement, low: Lowering, seen: Set<string> = new Set()): number | undefined {
++  if (p.duration !== undefined) return p.duration;
++  if ('audio' in p.child) return low.audio.get(p.child.audio)?.frames;
++  const comp = low.comps.get(p.child.comp);
++  if (comp === undefined || seen.has(p.child.comp)) return undefined;
++  return Math.max(0, extent(comp, low, new Set([...seen, p.child.comp])) - p.sourceOffset);
++}
++
++// Every repetition of a placement: where it starts past `at`, and how many
++// frames of it play before its slot's gap.
++function repetitions(p: Placement, duration: number, low: Lowering): { start: number; length: number; slot: number }[] {
++  if (p.loop === undefined) return [{ start: 0, length: duration, slot: duration }];
++  const { every, phase } = p.loop;
++  const wanted = Math.ceil((duration + phase) / every);
++  if (wanted > MAX_REPETITIONS) low.capped.add(p.id);
++  const count = Math.min(MAX_REPETITIONS, wanted);
++  const reps = [];
++  for (let k = 0; k < count; k++) {
++    const start = k * every - phase;
++    const slot = Math.min(every, duration - start);
++    reps.push({ start, length: Math.min(p.loop.duration ?? every, slot), slot });
++  }
++  return reps;
++}
++
++// A part's window cut to the song's stretch of its source, [0, songEnd)
++// in song frames, before any slip: a start cut advances where the window
++// reads its comp, or a looped part's phase, and a part the stretch doesn't
++// play is gone.
++function inStretch(p: Placement, songEnd: number, low: Lowering): Placement | undefined {
++  const duration = windowLength(p, low);
++  if (duration === undefined) return p;
++  const lo = Math.max(0, p.at);
++  const hi = Math.min(songEnd, p.at + duration);
++  if (hi <= lo) return undefined;
++  const cut = lo - p.at;
++  if (cut === 0 && hi === p.at + duration) return p;
++  return {
++    ...p,
++    at: lo,
++    duration: hi - lo,
++    ...(p.loop !== undefined
++      ? { loop: { ...p.loop, phase: (p.loop.phase + cut) % p.loop.every } }
++      : { sourceOffset: p.sourceOffset + cut }),
++  };
++}
++
++function expand(
++  p: Placement,
++  shift: number,
++  visible: Span,
++  gainDb: number,
++  muted: boolean,
++  low: Lowering,
++  path: Set<string>,
++): Node[] {
++  const duration = windowLength(p, low);
++  if (duration === undefined) {
++    low.missing.add('audio' in p.child ? p.child.audio : p.child.comp);
++    return [];
++  }
++  const window: Span = { lo: shift + p.at, hi: shift + p.at + duration };
++  const nodes: Node[] = [];
++  for (const rep of repetitions(p, duration, low)) {
++    const from = shift + p.at + rep.start;
++    const sits = clip(clip({ lo: from, hi: from + rep.length }, visible), window);
++    const seen = clip({ lo: sits.lo + p.slip, hi: sits.hi + p.slip }, { lo: 0, hi: Infinity });
++    const gap = clip(clip({ lo: from + rep.length, hi: from + rep.slot }, visible), window);
++    if (!empty(gap)) {
++      const heard = clip({ lo: gap.lo + p.slip, hi: gap.hi + p.slip }, { lo: 0, hi: Infinity });
++      if (!empty(heard)) nodes.push({ kind: 'silence', id: p.id, ...heard });
++    }
++    if (empty(seen)) continue;
++    const childShift = from + p.slip - p.sourceOffset;
++    const level = gainDb + p.gainDb;
++    if ('audio' in p.child) {
++      if (!low.audio.has(p.child.audio)) {
++        low.missing.add(p.child.audio);
++        continue;
++      }
++      nodes.push({ kind: 'piece', id: p.id, ...seen, audio: p.child.audio, shift: childShift, gainDb: level, muted: muted || p.muted });
++      continue;
++    }
++    const comp = low.comps.get(p.child.comp);
++    if (comp === undefined || path.has(p.child.comp)) {
++      low.missing.add(p.child.comp);
++      continue;
++    }
++    const inner = new Set([...path, p.child.comp]);
++    nodes.push({
++      kind: 'comp',
++      id: p.id,
++      ...seen,
++      children: comp.children.flatMap((c) => expand(c, childShift, seen, level, muted || p.muted, low, inner)),
++      picks: comp.picks.map((pick) => ({ ...pick, from: pick.from + childShift, to: pick.to + childShift })),
++    });
++  }
++  return nodes;
++}
++
++type Heard = PieceNode | 'silence' | undefined;
++
++function covers(node: Node, f: number): Heard {
++  if (f < node.lo || f >= node.hi) return undefined;
++  if (node.kind === 'piece') return node;
++  if (node.kind === 'silence') return 'silence';
++  return resolve(node, f);
++}
++
++function resolve(comp: CompNode, f: number): Heard {
++  const pick = comp.picks.find((p) => p.from <= f && f < p.to);
++  if (pick !== undefined) {
++    if (pick.id === undefined) {
++      return comp.children.some((c) => covers(c, f) !== undefined) ? 'silence' : undefined;
++    }
++    for (let i = comp.children.length - 1; i >= 0; i--) {
++      const child = comp.children[i]!;
++      if (child.id !== pick.id) continue;
++      const heard = covers(child, f);
++      if (heard !== undefined) return heard;
++    }
++  }
++  for (let i = comp.children.length - 1; i >= 0; i--) {
++    const heard = covers(comp.children[i]!, f);
++    if (heard !== undefined) return heard;
++  }
++  return undefined;
++}
++
++function edges(node: Node, into: Set<number>): void {
++  into.add(node.lo);
++  into.add(node.hi);
++  if (node.kind !== 'comp') return;
++  for (const p of node.picks) {
++    into.add(p.from);
++    into.add(p.to);
++  }
++  for (const c of node.children) edges(c, into);
++}
++
++// One run of one take: the frames it plays, and the piece it plays from.
++interface Run {
++  lo: number;
++  hi: number;
++  piece?: PieceNode | undefined;
++}
++
++const sameTake = (a: PieceNode | undefined, b: PieceNode | undefined): boolean =>
++  a === b ||
++  (a !== undefined &&
++    b !== undefined &&
++    a.audio === b.audio &&
++    a.shift === b.shift &&
++    a.gainDb === b.gainDb &&
++    a.muted === b.muted);
++
++// A window of one file that a track places: song frames [at, at +
++// duration), reading the file from `fileOffset`, with linear fades.
++export interface Window {
++  audio: string;
++  at: number;
++  duration: number;
++  fileOffset: number;
++  gainDb: number;
++  fadeIn: number;
++  fadeOut: number;
++}
++
++// The track's root: its parts, lowest first, each placing its comp at
++// its own `at` in song frames, and the picks its parts' `over` ranges
++// make. `fadeFrames` is the app's default seam fade, 5 ms at the rate.
++// The song plays its source up to `songEnd`, and cuts each part's window
++// to that stretch before its slip moves it, as the app lowers a part: the
++// slip then moves the window's audio as it would any part's.
++export function playedWindows(
++  parts: Placement[],
++  rootPicks: Pick[],
++  low: Lowering,
++  fadeFrames: number,
++  songEnd = Infinity,
++): Window[] {
++  const root: CompNode = {
++    kind: 'comp',
++    id: '',
++    lo: 0,
++    hi: Infinity,
++    children: parts
++      .map((p) => inStretch(p, songEnd, low))
++      .filter((p): p is Placement => p !== undefined)
++      .flatMap((p) => expand(p, 0, { lo: 0, hi: Infinity }, 0, false, low, new Set())),
++    picks: rootPicks,
++  };
++  const cuts = new Set<number>([0]);
++  for (const c of root.children) edges(c, cuts);
++  for (const p of rootPicks) {
++    cuts.add(p.from);
++    cuts.add(p.to);
++  }
++  const points = [...cuts].filter((x) => Number.isFinite(x) && x >= 0).sort((a, b) => a - b);
++
++  const runs: Run[] = [];
++  for (let i = 0; i + 1 < points.length; i++) {
++    const lo = points[i]!;
++    const hi = points[i + 1]!;
++    const heard = resolve(root, lo);
++    const piece = typeof heard === 'object' && !heard.muted ? heard : undefined;
++    const last = runs[runs.length - 1];
++    if (last !== undefined && last.hi === lo && sameTake(last.piece, piece)) last.hi = hi;
++    else runs.push({ lo, hi, piece });
++  }
++
++  const fadeOf = (r: Run) => Math.ceil(Math.min(fadeFrames, (r.hi - r.lo) / 2));
++  const windows = new Map<Run, Window>();
++  for (const r of runs) {
++    if (r.piece === undefined) continue;
++    windows.set(r, {
++      audio: r.piece.audio,
++      at: r.lo,
++      duration: r.hi - r.lo,
++      fileOffset: r.lo - r.piece.shift,
++      gainDb: r.piece.gainDb,
++      fadeIn: 0,
++      fadeOut: 0,
++    });
++  }
++  // An import never fades out where its own audio ends, so a lone import
++  // plays its file sample for sample.
++  const endsOwnImport = (r: Run) => {
++    const audio = low.audio.get(r.piece!.audio)!;
++    return audio.isImport && r.hi - r.piece!.shift >= audio.frames;
++  };
++  for (let i = 0; i < runs.length; i++) {
++    const a = runs[i]!;
++    const b = runs[i + 1];
++    const wa = windows.get(a);
++    const wb = b !== undefined ? windows.get(b) : undefined;
++    if (b === undefined || b.lo !== a.hi) {
++      if (wa !== undefined && !endsOwnImport(a)) wa.fadeOut = fadeOf(a);
++      if (wb !== undefined && b!.lo > 0) wb.fadeIn = fadeOf(b!);
++      continue;
++    }
++    if (wa !== undefined && wb !== undefined) {
++      // The crossfade lies inside B's run where A has audio past the seam,
++      // else inside A's where B has audio before it, each side reading on
++      // into its own take.
++      if (a.piece!.hi > a.hi) {
++        const n = Math.min(fadeOf(b), a.piece!.hi - a.hi);
++        wa.duration += n;
++        wa.fadeOut = n;
++        wb.fadeIn = n;
++        continue;
++      }
++      if (b.piece!.lo < b.lo) {
++        const n = Math.min(fadeOf(a), b.lo - b.piece!.lo);
++        wb.at -= n;
++        wb.fileOffset -= n;
++        wb.duration += n;
++        wb.fadeIn = n;
++        wa.fadeOut = n;
++        continue;
++      }
++    }
++    if (wa !== undefined && !endsOwnImport(a)) wa.fadeOut = fadeOf(a);
++    if (wb !== undefined) wb.fadeIn = fadeOf(b);
++  }
++  // Two fades meet in a run too short for both, whose halves round up.
++  for (const w of windows.values()) {
++    if (w.fadeIn + w.fadeOut > w.duration) w.fadeOut = Math.max(0, w.duration - w.fadeIn);
++  }
++  return [...windows.values()];
++}
+diff --git a/src/package/eq.ts b/src/package/eq.ts
+new file mode 100644
+index 00000000..3a6eb5e7
+--- /dev/null
++++ b/src/package/eq.ts
+@@ -0,0 +1,102 @@
++import type { EqBand } from '../schema/index.js';
++
++// The Field app's EQ settings, as its insert files hold them: a power
++// switch, the selected bank, and the banks that differ from the defaults,
++// each band starting from the default band at its place.
++
++type BandType = EqBand['type'];
++
++interface DefaultBand {
++  type: BandType;
++  frequency: number;
++  enabled: boolean;
++  bandwidth: number;
++}
++
++// A channel's eight bands, and the master section's five.
++export const CHANNEL_BANDS: DefaultBand[] = [
++  { type: 'highpass', frequency: 30, enabled: false, bandwidth: 1.9 },
++  { type: 'lowshelf', frequency: 90, enabled: true, bandwidth: 2 },
++  { type: 'bell', frequency: 220, enabled: true, bandwidth: 2 },
++  { type: 'bell', frequency: 500, enabled: true, bandwidth: 2 },
++  { type: 'bell', frequency: 1200, enabled: true, bandwidth: 2 },
++  { type: 'bell', frequency: 3200, enabled: true, bandwidth: 2 },
++  { type: 'highshelf', frequency: 8000, enabled: true, bandwidth: 2 },
++  { type: 'lowpass', frequency: 18000, enabled: false, bandwidth: 1.9 },
++];
++
++export const MASTER_BANDS: DefaultBand[] = [
++  { type: 'highpass', frequency: 20, enabled: false, bandwidth: 1.9 },
++  { type: 'lowshelf', frequency: 100, enabled: true, bandwidth: 2 },
++  { type: 'bell', frequency: 1000, enabled: true, bandwidth: 3 },
++  { type: 'highshelf', frequency: 10000, enabled: true, bandwidth: 2 },
++  { type: 'lowpass', frequency: 20000, enabled: false, bandwidth: 1.9 },
++];
++
++const TYPE_NAMES: Record<string, BandType> = {
++  highpass: 'highpass',
++  lowshelf: 'lowshelf',
++  bell: 'bell',
++  highshelf: 'highshelf',
++  lowpass: 'lowpass',
++  'High Pass': 'highpass',
++  'Low Shelf': 'lowshelf',
++  Bell: 'bell',
++  'High Shelf': 'highshelf',
++  'Low Pass': 'lowpass',
++};
++
++const finite = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
++const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
++
++// The bands one bank plays. A bank of any count but the defaults' resets
++// to the defaults, as the app normalizes it, and an absent key means the
++// default band's value, except `enabled` and `gain_db`, which mean on and
++// 0 dB.
++interface PlayedBand extends DefaultBand {
++  gain_db: number;
++}
++
++export function bankBands(bank: unknown, defaults: DefaultBand[]): PlayedBand[] {
++  const entries = Array.isArray(bank) ? bank.slice(0, 32) : [];
++  if (entries.length !== defaults.length) return defaults.map((d) => ({ ...d, gain_db: 0 }));
++  return entries.map((raw, place) => {
++    const entry = (raw !== null && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
++    const base = defaults[place]!;
++    return {
++      type: TYPE_NAMES[String(entry['type'])] ?? base.type,
++      frequency: finite(entry['frequency']) ?? base.frequency,
++      enabled: typeof entry['enabled'] === 'boolean' ? entry['enabled'] : true,
++      bandwidth: finite(entry['bandwidth']) ?? 2,
++      gain_db: finite(entry['gain_db']) ?? 0,
++    };
++  });
++}
++
++// Field's `eq` insert for one of the app's EQ records, or nothing when it
++// plays nothing: its power is off, or no band is on. Loudness
++// compensation is on, because each of the app's EQs compensates its own
++// curve.
++export function eqInsert(
++  settings: Record<string, unknown>,
++  defaults: DefaultBand[],
++  bankKey?: string,
++): { effect: 'eq'; bands: EqBand[]; normalize: true } | undefined {
++  if (settings['power'] === false) return undefined;
++  const banks = (settings['banks'] !== null && typeof settings['banks'] === 'object' ? settings['banks'] : {}) as Record<
++    string,
++    unknown
++  >;
++  const selected = bankKey ?? (settings['bank'] === 'b' ? 'b' : 'a');
++  const bands = bankBands(banks[selected], defaults)
++    .filter((b) => b.enabled)
++    .map(
++      (b): EqBand => ({
++        type: b.type,
++        frequency: clamp(b.frequency, 10, 24000),
++        gain_db: clamp(b.gain_db, -24, 24),
++        bandwidth: clamp(b.bandwidth, 0.1, 16),
++      }),
++    );
++  return bands.length === 0 ? undefined : { effect: 'eq', bands, normalize: true };
++}
+diff --git a/src/package/flicks.ts b/src/package/flicks.ts
+new file mode 100644
+index 00000000..90f19f42
+--- /dev/null
++++ b/src/package/flicks.ts
+@@ -0,0 +1,29 @@
++// Flicks, the package's unit of time: 705,600,000 to a second, so a
++// sample at every rate the Field app allows is a whole number of them.
++export const FLICKS_PER_SECOND = 705_600_000;
++
++const F = BigInt(FLICKS_PER_SECOND);
++
++// n / d to the nearest integer, a half rounding up, as floor((2n + d) / 2d)
++// with floor division. It is the package's one rounding rule, for negative
++// values too.
++function roundedQuotient(n: bigint, d: bigint): number {
++  const num = 2n * n + d;
++  const den = 2n * d;
++  const q = num / den;
++  return Number(num % den !== 0n && num < 0n !== den < 0n ? q - 1n : q);
++}
++
++export function framesOf(flicks: number, rate: number): number {
++  return roundedQuotient(BigInt(flicks) * BigInt(rate), F);
++}
++
++export function flicksOf(frames: number, rate: number): number {
++  return roundedQuotient(BigInt(frames) * F, BigInt(rate));
++}
++
++// A file frame at one rate, as the nearest frame at another, through
++// flicks, as the app converts a comp's file frames.
++export function convertFrames(frames: number, from: number, to: number): number {
++  return from === to ? frames : framesOf(flicksOf(frames, from), to);
++}
+diff --git a/src/package/read.test.ts b/src/package/read.test.ts
+new file mode 100644
+index 00000000..c6440367
+--- /dev/null
++++ b/src/package/read.test.ts
+@@ -0,0 +1,367 @@
++import { createHash } from 'node:crypto';
++import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { dirname, join } from 'node:path';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { daemonBinary } from '../audiod/client.js';
++import { readWav, writeWavFloat32 } from '../audio/wav.js';
++import { buildLabels } from '../commands/build.js';
++import { check } from '../commands/check.js';
++import { createTrack } from '../commands/create.js';
++import { importAsset } from '../commands/import.js';
++import { init } from '../commands/init.js';
++import { loadProject, type LoadedSong } from '../model/project.js';
++import type { InputEntry, Track } from '../schema/index.js';
++
++// A song package as the Field app saves one: song.yaml at version 16, one
++// addition in time/, the output in tracks/master/, and each track a folder
++// whose parts place comps of takes.
++
++const binary = (() => {
++  try {
++    return daemonBinary();
++  } catch {
++    return undefined;
++  }
++})();
++
++const RATE = 48000;
++const FLICKS = 14700; // a frame at 48 kHz
++const f = (frames: number) => frames * FLICKS;
++
++let root: string;
++let pkg: string;
++
++beforeEach(() => {
++  root = mkdtempSync(join(tmpdir(), 'field-package-'));
++  init({ dir: root, name: 'album' });
++  pkg = join(root, 'songs', 'creek.field');
++  write('song.yaml', 'name: creek\ntitle: Creek\nid: 46DB578F-684C-4DDC-8427-BA5E1D9F08F8\nversion: 16\nrate: 48000\n');
++  write('app.yaml', 'version: 16\nhistory_step: 11656FE8-017F-42CA-8B4F-2B0556925F4F\n');
++  write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 90\nmeter: { numerator: 3, denominator: 4 }\n');
++  write('tracks/master/track.yaml', 'name: master\n');
++});
++
++afterEach(() => {
++  rmSync(root, { recursive: true, force: true });
++});
++
++function write(rel: string, text: string): void {
++  const path = join(pkg, rel);
++  mkdirSync(dirname(path), { recursive: true });
++  writeFileSync(path, `# saved: 0000\n${text}`);
++}
++
++// A take of `frames` frames whose sample i is `value(i)`, with its pin.
++function take(id: string, frames: number, value: (i: number) => number, track = 'track-1', channels = 1): void {
++  const file = join(pkg, 'audio', id, `${id}.wav`);
++  mkdirSync(dirname(file), { recursive: true });
++  const data = Float32Array.from({ length: frames }, (_, i) => value(i));
++  writeWavFloat32(file, RATE, Array.from({ length: channels }, () => data));
++  const bytes = readFileSync(file);
++  write(
++    `audio/${id}/audio.yaml`,
++    [
++      'type: take',
++      'recording: punch',
++      `file: ${id}.wav`,
++      `track: ${track}`,
++      'started: { source: s1, at: 0 }',
++      `sha256: ${createHash('sha256').update(bytes).digest('hex')}`,
++      `bytes: ${statSync(file).size}`,
++      'sample_rate: 48000',
++      'bit_depth: 32',
++      `channels: ${channels}`,
++      `frames: ${frames}`,
++      '',
++    ].join('\n'),
++  );
++}
++
++function lane(parent: string, child: string, fields = 'position: 1\n'): void {
++  write(`tracks/${parent}/inputs/${child}.yaml`, fields);
++}
++
++const song = (): LoadedSong => loadProject(root).songs.find((s) => s.name === 'creek')!;
++const track = (name: string): Track => song().tracks.find((t) => t.data.name === name)!.data;
++const audio = (name: string): InputEntry[] => track(name).inputs.filter((e) => e.audio !== undefined);
++const messages = async () => (await check(root)).diagnostics.map((d) => `${d.file}: ${d.severity ?? 'error'}: ${d.message}`);
++
++describe('reading a song package', () => {
++  it('reads the song, its time, its output, and its lanes in position order', async () => {
++    write('tracks/bass/track.yaml', 'name: bass\ncolor: "#7A78FF"\n');
++    write('tracks/keys/track.yaml', 'name: keys\n');
++    write('tracks/group-1/track.yaml', 'name: group-1\ntype: group\ntitle: Drums\n');
++    write('tracks/kick/track.yaml', 'name: kick\n');
++    lane('master', 'keys', 'position: 2\nnumber: 2\ngain_db: -3.5\npan: 0.25\npan_law: equal_power\n');
++    lane('master', 'bass', 'position: 1\nnumber: 1\nmute: true\n');
++    lane('master', 'group-1', 'position: 3\n');
++    lane('group-1', 'kick');
++    expect((await check(root)).ok).toBe(true);
++
++    const loaded = song();
++    expect(loaded.package).toEqual({ version: 16 });
++    expect(loaded.song?.data).toMatchObject({ name: 'creek', title: 'Creek', rate: 48000 });
++    expect(loaded.time).toEqual({
++      tempo: [{ at: 0, bpm: 90 }],
++      meter: [{ at: 0, numerator: 3, denominator: 4 }],
++    });
++    const main = track('main');
++    expect(main.inputs.map((e) => [e.track, e.gain_db, e.pan, e.pan_law, e.mute])).toEqual([
++      ['bass', 0, 0, 'balance', true],
++      ['keys', -3.5, 0.25, 'equal_power', false],
++      ['group-1', 0, 0, 'balance', false],
++    ]);
++    expect(track('group-1').inputs.map((e) => e.track)).toEqual(['kick']);
++    expect(song().tracks[0]!.path).toBe('songs/creek.field/tracks/master/track.yaml');
++  });
++
++  it('places a stray track that no lane places at the end of the output', () => {
++    write('tracks/kick/track.yaml', 'name: kick\n');
++    write('tracks/bass/inserts/eq.yaml', 'effect: eq\nposition: 1\npower: false\nbank: a\n');
++    write('tracks/empty/eq.yaml', 'effect: eq\n'); // a retired eq.yaml alone holds nothing
++    lane('master', 'kick');
++    expect(track('main').inputs.map((e) => e.track)).toEqual(['kick', 'bass']);
++    expect(song().tracks.map((t) => t.data.name)).not.toContain('empty');
++  });
++
++  it("plays a part's take from its handle, in samples, fading out at its end", async () => {
++    take('take-1', 4000, (i) => i / 4000);
++    write('tracks/track-1/track.yaml', 'name: track-1\n');
++    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    source_offset: 1000\n    duration: ${f(2500)}\n`);
++    write('tracks/track-1/parts/p1.yaml', `source: s1\ncomp: c1\nat: ${f(480)}\nduration: ${f(2500)}\nraised: { at: 1970-01-01T00:00:00.000Z }\n`);
++    lane('master', 'track-1');
++    expect((await check(root)).ok).toBe(true);
++    expect(audio('track-1')).toEqual([
++      expect.objectContaining({ audio: 'take-1', anchor: 'absolute', at: 480, duration: 2500, source_offset: 1000, fade_out: 240, fade_in: 240 }),
++    ]);
++    expect(song().assets?.data.assets.map((a) => [a.name, a.file])).toEqual([['take-1', 'audio/take-1/take-1.wav']]);
++  });
++
++  it('plays the part raised last on top, crossfading into it where the part below plays on', () => {
++    take('take-1', 6000, () => 0.25);
++    take('take-2', 6000, () => 0.5);
++    write('tracks/track-1/track.yaml', 'name: track-1\n');
++    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(4000)}\n`);
++    write('comps/c2.yaml', `inputs:\n  - audio: take-2\n    duration: ${f(1000)}\n`);
++    write('tracks/track-1/parts/low.yaml', `comp: c1\nduration: ${f(4000)}\nraised: { at: 2026-11-04T14:30:00.000Z }\n`);
++    write('tracks/track-1/parts/high.yaml', `comp: c2\nat: ${f(1000)}\nduration: ${f(1000)}\nraised: { at: 2026-11-04T14:31:00.000Z, device: phone }\n`);
++    lane('master', 'track-1');
++    const windows = audio('track-1').map((e) => [e.audio, e.at, e.duration, e.source_offset, e.fade_in, e.fade_out]);
++    // take-1 plays on past 1000, so take-2 fades in inside its own run
++    // while take-1 fades out over the same frames. At 2000 take-2's audio
++    // ends, and take-1 holds audio before the seam, so the crossfade lies
++    // inside take-2's run: take-1 comes back 240 frames early.
++    expect(windows).toEqual([
++      ['take-1', 0, 1240, 0, 0, 240],
++      ['take-2', 1000, 1000, 0, 240, 240],
++      ['take-1', 1760, 2240, 1760, 240, 240],
++    ]);
++  });
++
++  it("plays a comp's pick over the take listed above it", () => {
++    take('take-1', 3000, () => 0.25);
++    take('take-2', 3000, () => 0.5);
++    write('tracks/track-1/track.yaml', 'name: track-1\n');
++    write(
++      'comps/c1.yaml',
++      `inputs:\n  - audio: take-1\n    duration: ${f(3000)}\n  - audio: take-2\n    duration: ${f(3000)}\npicks:\n  - { from: 0, to: ${f(1000)}, audio: take-1 }\n`,
++    );
++    write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(3000)}\n`);
++    lane('master', 'track-1');
++    expect(audio('track-1').map((e) => [e.audio, e.at ?? 0, e.duration])).toEqual([
++      ['take-1', 0, 1240],
++      ['take-2', 1000, 2000],
++    ]);
++  });
++
++  it('plays no copy of a part an erasure stamped above it, and the moved copy with the higher stamp', () => {
++    take('take-1', 2000, () => 0.25);
++    write('tracks/a/track.yaml', 'name: a\n');
++    write('tracks/b/track.yaml', 'name: b\n');
++    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(2000)}\n`);
++    write('tracks/a/parts/gone.yaml', `comp: c1\nduration: ${f(2000)}\n`);
++    write('part-deletions/20261121-192607-phone.yaml', 'type: deletion\npart: gone\nrelocated: { generation: 1, device: phone }\n');
++    write('tracks/a/parts/moved.yaml', `comp: c1\nduration: ${f(2000)}\n`);
++    write('tracks/b/parts/moved.yaml', `comp: c1\nduration: ${f(2000)}\nrelocated: { generation: 1, device: phone }\n`);
++    lane('master', 'a');
++    lane('master', 'b', 'position: 2\n');
++    expect(audio('a')).toEqual([]);
++    expect(audio('b').map((e) => e.audio)).toEqual(['take-1']);
++  });
++
++  it('plays several EQs in chain order, each its own, and the master section last', async () => {
++    write('tracks/track-1/track.yaml', 'name: track-1\n');
++    write('tracks/track-1/inserts/eq.yaml', 'effect: eq\nposition: 1\n');
++    write(
++      'tracks/track-1/inserts/insert-extra.yaml',
++      'effect: eq\nposition: 0.5\ncontrol: own\nmode: fyra\nbank: b\nbanks:\n  b:\n' +
++        [
++          '    - { type: highpass, enabled: false, frequency: 30, bandwidth: 1.9 }',
++          '    - { type: lowshelf, frequency: 90 }',
++          '    - { type: bell, enabled: false, frequency: 220 }',
++          '    - { type: bell, frequency: 500, gain_db: -3 }',
++          '    - { type: bell, enabled: false, frequency: 1200 }',
++          '    - { type: bell, enabled: false, frequency: 3200 }',
++          '    - { type: highshelf, enabled: false, frequency: 8000 }',
++          '    - { type: lowpass, enabled: false, frequency: 18000, bandwidth: 1.9 }',
++        ].join('\n') +
++        '\n',
++    );
++    write('tracks/track-1/eq.yaml', 'effect: eq\nbanks: { a: [] }\n'); // retired, ignored
++    write('tracks/master/inserts/insert-m.yaml', 'effect: eq\nposition: 0\ncontrol: own\n');
++    write('tracks/master/inserts/mastering.yaml', 'effect: mastering\nposition: 1\nbands_on: true\nceiling_db: -0.5\n');
++    lane('master', 'track-1');
++    expect((await check(root)).ok).toBe(true);
++    const eqs = track('track-1').inserts;
++    expect(eqs.map((i) => ('bands' in i ? i.bands.length : 0))).toEqual([2, 6]);
++    expect(eqs[0]).toEqual({
++      effect: 'eq',
++      normalize: true,
++      bands: [
++        { type: 'lowshelf', frequency: 90, gain_db: 0, bandwidth: 2 },
++        { type: 'bell', frequency: 500, gain_db: -3, bandwidth: 2 },
++      ],
++    });
++    expect(track('main').inserts.map((i) => ('effect' in i ? i.effect : i.plugin))).toEqual(['eq', 'eq', 'limit']);
++    expect(track('main').inserts[2]).toMatchObject({ ceiling_db: -0.5 });
++  });
++
++  it("fails a channel with two EQs of its own, and warns of effects it doesn't play", async () => {
++    write('tracks/track-1/inserts/eq.yaml', 'effect: eq\nposition: 1\n');
++    write('tracks/track-1/inserts/eq-2.yaml', 'effect: eq\nposition: 2\n');
++    write('tracks/track-1/inserts/delay.yaml', 'effect: delay\nposition: 3\npower: true\n');
++    write('tracks/track-1/inserts/fader.yaml', 'effect: fader\nposition: 4\npower: true\ncontrol: lane\n');
++    lane('master', 'track-1');
++    expect(await messages()).toEqual([
++      "songs/creek.field/tracks/track-1/inserts/eq-2.yaml: error: is a second EQ of the channel's own — a channel holds one, and any other says control: own",
++      'songs/creek.field/tracks/track-1/inserts/delay.yaml: warning: is a delay, which this Field does not play yet — the song plays without it',
++    ]);
++  });
++
++  it('reads tracks/main/ as the output before version 16, and refuses it at 16', async () => {
++    write('song.yaml', 'name: creek\nversion: 15\nrate: 48000\n');
++    write('app.yaml', 'version: 15\n');
++    write('tracks/main/track.yaml', 'name: main\n');
++    write('tracks/kick/track.yaml', 'name: kick\n');
++    lane('main', 'kick');
++    rmSync(join(pkg, 'tracks/master'), { recursive: true });
++    expect((await check(root)).ok).toBe(true);
++    expect(track('main').inputs.map((e) => e.track)).toEqual(['kick']);
++
++    write('song.yaml', 'name: creek\nversion: 16\nrate: 48000\n');
++    write('app.yaml', 'version: 16\n');
++    expect((await messages())[0]).toContain('songs/creek.field/tracks/main: error: is the output');
++  });
++
++  it('refuses a song of several segments, and warns of a version newer than it reads', async () => {
++    write('time/b.yaml', 'source: s2\nrange: [0, 1411200000]\nat: { segment: a, position: 0 }\n');
++    expect((await messages())[0]).toContain('songs/creek.field/time: error: holds more than one segment');
++    rmSync(join(pkg, 'time/b.yaml'));
++    write('song.yaml', 'name: creek\nversion: 18\nrate: 48000\n');
++    expect(await messages()).toEqual([
++      'songs/creek.field/song.yaml: warning: is version 18, newer than the 17 this Field reads — it plays what it can',
++    ]);
++  });
++
++  it('reads each marker at its sample, leaving loops and skips to the app', () => {
++    write('markers/marker-1.yaml', `start: { source: s1, position: ${f(96000)} }\nname: Chorus\n`);
++    write('markers/marker-2.yaml', 'start: { source: s1, position: 0 }\n');
++    write('markers/loop-1.yaml', `type: loop\nstart: { segment: a, position: 0 }\nend: { segment: a, position: ${f(100)} }\n`);
++    expect(song().markers?.data.markers).toEqual([{ at: 0 }, { at: 96000, name: 'Chorus' }]);
++  });
++
++  it("plays the stretch of its source the song's one addition holds, from the song's start to its end", () => {
++    write('time/a.yaml', `source: s1\nrange: [${f(1000)}, ${f(3000)}]\nat: start\ntempo: 120\n`);
++    take('take-1', 6000, () => 0.25);
++    write('tracks/track-1/track.yaml', 'name: track-1\n');
++    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(6000)}\n`);
++    // Placed at source frame 500, before the song begins at 1000, and
++    // running to 6500, past where it ends at 3000.
++    write('tracks/track-1/parts/p1.yaml', `comp: c1\nat: ${f(500)}\nduration: ${f(6000)}\n`);
++    lane('master', 'track-1');
++    expect(audio('track-1').map((e) => [e.at ?? 0, e.duration, e.source_offset])).toEqual([[0, 2000, 500]]);
++  });
++
++  it("cuts a part's window to the song's stretch before its slip, which then moves the window's audio", () => {
++    write('time/a.yaml', `source: s1\nrange: [0, ${f(3000)}]\nat: start\ntempo: 120\n`);
++    take('take-1', 6000, () => 0.25);
++    write('tracks/track-1/track.yaml', 'name: track-1\n');
++    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(6000)}\n`);
++    write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(4000)}\nslip: ${f(1000)}\n`);
++    lane('master', 'track-1');
++    // The stretch keeps the window's first 3000 frames, and the slip plays
++    // them at 1000 to 4000, as a part trimmed to 3000 frames would.
++    expect(audio('track-1').map((e) => [e.at ?? 0, e.duration])).toEqual([[1000, 3000]]);
++  });
++
++  it("cuts a part slipped earlier at the stretch's end, then slips what's left", () => {
++    take('take-1', 6000, () => 0.25);
++    write('tracks/track-1/track.yaml', 'name: track-1\n');
++    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(6000)}\n`);
++    write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(4000)}\nslip: ${-f(1000)}\n`);
++    lane('master', 'track-1');
++    const open = audio('track-1').map((e) => [e.at ?? 0, e.duration]);
++    expect(open).toEqual([[0, 3000]]);
++    write('time/a.yaml', `source: s1\nrange: [0, ${f(3000)}]\nat: start\ntempo: 120\n`);
++    // The window keeps frames 0 to 3000, and the −1000 slip plays the
++    // part of them after song frame 0.
++    expect(audio('track-1').map((e) => [e.at ?? 0, e.duration])).toEqual([[0, 2000]]);
++  });
++
++  it('warns of a loop past the 4096 repetitions the app plays, and plays those', async () => {
++    take('take-1', 100, () => 0.25);
++    write('tracks/track-1/track.yaml', 'name: track-1\n');
++    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(100)}\n`);
++    write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(500000)}\nloop: { every: ${f(100)} }\n`);
++    lane('master', 'track-1');
++    expect(await messages()).toEqual([
++      'songs/creek.field/tracks/track-1: warning: loops "p1" more than 4096 times, past what the Field app plays — it plays the first 4096',
++    ]);
++    const windows = audio('track-1');
++    expect(Math.max(...windows.map((e) => (e.at ?? 0) + e.duration!))).toBe(409600);
++  });
++
++  it('warns of audio at a sample rate no file has, and still loads the song', async () => {
++    take('take-1', 100, () => 0.25);
++    const record = join(pkg, 'audio/take-1/audio.yaml');
++    writeFileSync(record, readFileSync(record, 'utf8').replace('sample_rate: 48000', 'sample_rate: 0'));
++    write('tracks/track-1/track.yaml', 'name: track-1\n');
++    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(100)}\n`);
++    write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(100)}\n`);
++    lane('master', 'track-1');
++    const found = await messages();
++    expect(found[0]).toBe(
++      'songs/creek.field/audio/take-1/audio.yaml: warning: has sample_rate 0, which no file plays at — it plays nothing',
++    );
++    expect(audio('track-1')).toEqual([]);
++  });
++
++  it('refuses to write into a package, naming it', async () => {
++    write('tracks/track-1/track.yaml', 'name: track-1\n');
++    const refusal = 'songs/creek.field is a song package from the Field app, which field track create can\'t write yet';
++    expect(() => createTrack(root, 'creek', 'bass')).toThrow(refusal);
++    const source = join(root, '..', `field-package-src-${Date.now()}.wav`);
++    writeWavFloat32(source, RATE, [new Float32Array(10)]);
++    try {
++      await expect(importAsset(root, 'creek', source, 'riff')).rejects.toThrow('which field import can\'t write yet');
++    } finally {
++      rmSync(source, { force: true });
++    }
++  });
++
++  describe.skipIf(binary === undefined)('rendered', () => {
++    it('renders the take from its handle, sample for sample until the fade', async () => {
++      take('take-1', 4000, (i) => (i % 100) / 100);
++      write('tracks/track-1/track.yaml', 'name: track-1\n');
++      write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    source_offset: 1000\n    duration: ${f(2500)}\n`);
++      write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(2500)}\n`);
++      lane('master', 'track-1');
++      await buildLabels(root, ['//songs/creek/track:track-1']);
++      const rendered = readWav(join(root, '.field/out/songs/creek/track/track-1.wav')).channels[0]!;
++      expect(rendered.length).toBe(2500);
++      for (const i of [0, 1, 99, 1234, 2259]) expect(rendered[i]).toBeCloseTo(((i + 1000) % 100) / 100, 6);
++      expect(rendered[2499]).toBe(0);
++    });
++  });
++});
+diff --git a/src/package/read.ts b/src/package/read.ts
+new file mode 100644
+index 00000000..9f54df3c
+--- /dev/null
++++ b/src/package/read.ts
+@@ -0,0 +1,728 @@
++import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
++import { basename, dirname, join, posix, resolve } from 'node:path';
++import { parseDocument } from 'yaml';
++import { isSlug } from '../ids.js';
++import { SONG_OUTPUT_NAME } from '../labels.js';
++import { playedWindows, type Audio, type Comp, type Loop, type Pick, type Placement } from './arrangement.js';
++import { CHANNEL_BANDS, eqInsert, MASTER_BANDS } from './eq.js';
++import { convertFrames, framesOf } from './flicks.js';
++
++// A song package, the layout the Field app saves a song in (docs/
++// project-model.md "Song packages"): a folder for each track, a file for
++// each lane, insert, part, comp, piece of audio, marker, and segment of
++// time. This reads one into the files Field's own layout would hold, so
++// the rest of Field loads it as any song. It reads as the app does,
++// leniently: a key it doesn't know is ignored, and a value it can't use
++// reads as absent.
++
++// The first version in the package layout, and the newest this reader
++// knows. A song below the first is in Field's own layout.
++export const FIRST_PACKAGE_VERSION = 5;
++export const NEWEST_PACKAGE_VERSION = 17;
++// The version that moved the output's folder from tracks/main/ to
++// tracks/master/.
++const MASTER_VERSION = 16;
++
++export interface PackageDiagnostic {
++  file: string; // project-relative
++  message: string;
++  severity?: 'warning';
++}
++
++// The song as Field's own files would hold it, before their schemas
++// parse it.
++export interface PackageSong {
++  version: number;
++  song: Record<string, unknown>;
++  tracks: { path: string; data: Record<string, unknown> }[];
++  assets: Record<string, unknown>[];
++  markers: Record<string, unknown>[];
++  diagnostics: PackageDiagnostic[];
++}
++
++type Yaml = Record<string, unknown>;
++
++function readYaml(abs: string): Yaml | undefined {
++  try {
++    const doc = parseDocument(readFileSync(abs, 'utf8'));
++    if (doc.errors.length > 0) return undefined;
++    const value: unknown = doc.toJS();
++    return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Yaml) : undefined;
++  } catch {
++    return undefined;
++  }
++}
++
++// The version a song directory's files give: the larger of song.yaml's
++// and app.yaml's, as the app reads it, or undefined for a song in Field's
++// own layout, whose song.yaml has none.
++export function packageVersion(songDirAbs: string): number | undefined {
++  const own = readYaml(join(songDirAbs, 'song.yaml'))?.['version'];
++  const app = readYaml(join(songDirAbs, 'app.yaml'))?.['version'];
++  const version = Math.max(typeof own === 'number' ? own : 0, typeof app === 'number' ? app : 0);
++  return version >= FIRST_PACKAGE_VERSION ? version : undefined;
++}
++
++const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
++const int = (v: unknown): number | undefined => (Number.isSafeInteger(v) ? (v as number) : undefined);
++const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 ? v : undefined);
++const map = (v: unknown): Yaml => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Yaml) : {});
++const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
++
++// A tempo or speed is an exact fraction, written as a decimal or as p/q.
++function fraction(v: unknown): number | undefined {
++  if (typeof v === 'number') return v > 0 && Number.isFinite(v) ? v : undefined;
++  if (typeof v !== 'string') return undefined;
++  const m = /^\s*(\d+)\s*\/\s*(\d+)\s*$/.exec(v);
++  if (m === null) return undefined;
++  const value = Number(m[1]) / Number(m[2]);
++  return value > 0 && Number.isFinite(value) ? value : undefined;
++}
++
++function yamlNames(dir: string): string[] {
++  if (!existsSync(dir)) return [];
++  return readdirSync(dir)
++    .filter((f) => f.endsWith('.yaml') && !f.startsWith('.'))
++    .map((f) => f.slice(0, -'.yaml'.length))
++    .sort();
++}
++
++function folders(dir: string): string[] {
++  if (!existsSync(dir)) return [];
++  return readdirSync(dir)
++    .filter((f) => !f.startsWith('.') && statSync(join(dir, f)).isDirectory())
++    .sort();
++}
++
++const RATES = new Set([44100, 48000, 88200, 96000, 176400, 192000]);
++
++// The order Field app ids are made in: by stamp and device as text, then a
++// trailing -n as a number, with none counting as 1.
++function idOrder(a: string, b: string): number {
++  const split = (id: string): [string, string] => {
++    const m = /^(.*[0-9]{8}-[0-9]{6}-[^-]+)-0*([0-9]+)$/.exec(id);
++    return m !== null ? [m[1]!, m[2]!] : [id, '1'];
++  };
++  const [ab, an] = split(a);
++  const [bb, bn] = split(b);
++  if (ab !== bb) return ab < bb ? -1 : 1;
++  if (an.length !== bn.length) return an.length - bn.length;
++  if (an !== bn) return an < bn ? -1 : 1;
++  return a < b ? -1 : a > b ? 1 : 0;
++}
++
++export function readPackage(songDirAbs: string, songDir: string, version: number): PackageSong {
++  const diagnostics: PackageDiagnostic[] = [];
++  const warn = (file: string, message: string) => diagnostics.push({ file: `${songDir}/${file}`, message, severity: 'warning' });
++  const error = (file: string, message: string) => diagnostics.push({ file: `${songDir}/${file}`, message });
++  const at = (rel: string) => join(songDirAbs, rel);
++
++  if (version > NEWEST_PACKAGE_VERSION) {
++    warn(
++      'song.yaml',
++      `is version ${version}, newer than the ${NEWEST_PACKAGE_VERSION} this Field reads — it plays what it can`,
++    );
++  }
++
++  const songFile = readYaml(at('song.yaml')) ?? {};
++  const songRate = RATES.has(num(songFile['rate']) ?? 0) ? (songFile['rate'] as number) : 48000;
++
++  // Time: the first layer reads a song of one plain addition, which every
++  // session the app writes today is (song-packages.md §2.3).
++  const additions = yamlNames(at('time')).map((id) => ({ id, data: readYaml(at(`time/${id}.yaml`)) ?? {} }));
++  let tempo = 120;
++  let meter = { numerator: 4, denominator: 4 };
++  let source = 's1';
++  let sourceStart = 0;
++  let sourceEnd = Infinity;
++  if (additions.length > 0) {
++    const plays = additions.filter((a) => a.data['type'] === undefined || a.data['type'] === 'addition');
++    if (plays.length !== additions.length || plays.length > 1 || plays[0]!.data['replaces'] !== undefined) {
++      error(
++        'time',
++        'holds more than one segment — this Field plays a song of one addition, and the full time order is still to come',
++      );
++    }
++    const first = [...plays].sort((a, b) => idOrder(a.id, b.id))[0];
++    if (first !== undefined) {
++      const data = first.data;
++      tempo = fraction(data['tempo']) ?? 120;
++      const m = map(data['meter']);
++      const n = int(m['numerator']);
++      const d = int(m['denominator']);
++      if (n !== undefined && n > 0 && d !== undefined && [1, 2, 4, 8, 16, 32].includes(d)) meter = { numerator: n, denominator: d };
++      source = str(data['source']) ?? 's1';
++      const range = list(data['range']);
++      sourceStart = int(range[0]) ?? 0;
++      sourceEnd = int(range[1]) ?? Infinity;
++      if ((fraction(data['speed']) ?? 1) !== 1) warn(`time/${first.id}.yaml`, 'plays at another speed, which this Field does not play yet');
++      if (int(data['downbeat']) !== undefined && int(data['downbeat']) !== sourceStart) {
++        warn(`time/${first.id}.yaml`, 'starts its bars off the segment start, which this Field does not show yet');
++      }
++    }
++  }
++  // A position on the source, in flicks, as a song position; outside the
++  // addition's range it plays nowhere.
++  const songFlicks = (onSource: string, position: number): number | undefined =>
++    onSource === source && position >= sourceStart && position < sourceEnd ? position - sourceStart : undefined;
++
++  const song: Yaml = {
++    name: songFile['name'],
++    ...(str(songFile['title']) !== undefined ? { title: songFile['title'] } : {}),
++    rate: songRate,
++    time: {
++      tempo: [{ at: 0, bpm: tempo }],
++      meter: [{ at: 0, ...meter }],
++    },
++  };
++
++  // The output's folder, which moved at version 16.
++  const outputId = version >= MASTER_VERSION ? 'master' : 'main';
++  const strayOutput = version >= MASTER_VERSION ? 'main' : 'master';
++  const trackIds = folders(at('tracks'));
++  if (trackIds.includes(strayOutput)) {
++    error(
++      `tracks/${strayOutput}`,
++      version >= MASTER_VERSION
++        ? `is the output's folder before version ${MASTER_VERSION}, which a version ${version} song holds as tracks/master/`
++        : `would be a track of its own called "master", which a song before version ${MASTER_VERSION} can't hold`,
++    );
++  }
++
++  // A track exists when it holds any file of its own; a retired eq.yaml
++  // doesn't count.
++  const holds = (id: string) =>
++    ['track.yaml', 'input.yaml'].some((f) => existsSync(at(`tracks/${id}/${f}`))) ||
++    ['inserts', 'inputs', 'parts'].some((d) => yamlNames(at(`tracks/${id}/${d}`)).length > 0);
++  const tracks = trackIds.filter((id) => id !== outputId && id !== strayOutput && holds(id));
++
++  // Ownership: where two copies of one part, or a part and its erasure,
++  // compete, the higher stamp wins, then an erasure, then the greater path.
++  const winners = partOwners(at, tracks, diagnostics, songDir);
++
++  // Audio: each folder holding audio.yaml, its file resolved beside it.
++  const audioRecords = new Map<string, { file: string; rate: number; channels?: number; frames?: number; isImport: boolean; isWav: boolean }>();
++  const assets: Yaml[] = [];
++  for (const id of folders(at('audio'))) {
++    const rec = readYaml(at(`audio/${id}/audio.yaml`));
++    if (rec === undefined) continue;
++    const type = rec['type'];
++    if (type !== 'take' && type !== 'import') {
++      warn(`audio/${id}/audio.yaml`, `is audio of type "${String(type)}", which this Field does not play`);
++      continue;
++    }
++    const file = resolveFile(str(rec['file']), id);
++    if (file === undefined) {
++      warn(`audio/${id}/audio.yaml`, 'names no file inside audio/');
++      continue;
++    }
++    if (!isSlug(id)) {
++      warn(`audio/${id}/audio.yaml`, `"${id}" is not a name Field can place`);
++      continue;
++    }
++    // A file's facts are trusted only when each is one a file can have, so
++    // a damaged record warns and plays nothing rather than stopping the
++    // whole song from loading.
++    const positive = (v: unknown) => (int(v) !== undefined && int(v)! > 0 ? int(v) : undefined);
++    const rate = positive(rec['sample_rate']);
++    if (rec['sample_rate'] !== undefined && (rate === undefined || rate > 768000)) {
++      warn(`audio/${id}/audio.yaml`, `has sample_rate ${String(rec['sample_rate'])}, which no file plays at — it plays nothing`);
++      continue;
++    }
++    const frames = int(rec['frames']) !== undefined && int(rec['frames'])! >= 0 ? int(rec['frames']) : undefined;
++    const facts = [rate, positive(rec['bit_depth']), positive(rec['channels']), frames].every((v) => v !== undefined);
++    const isWav = /\.wav$/i.test(file);
++    audioRecords.set(id, {
++      file,
++      rate: rate ?? songRate,
++      ...(positive(rec['channels']) !== undefined ? { channels: positive(rec['channels'])! } : {}),
++      ...(frames !== undefined ? { frames } : {}),
++      isImport: type === 'import',
++      isWav,
++    });
++    if (str(rec['sha256']) === undefined || int(rec['bytes']) === undefined) continue;
++    assets.push({
++      name: id,
++      file,
++      sha256: rec['sha256'],
++      bytes: rec['bytes'],
++      ...(facts && isWav
++        ? { sample_rate: rate, bit_depth: rec['bit_depth'], channels: rec['channels'], frames }
++        : {}),
++    });
++  }
++  const pinned = new Set(assets.map((a) => a.name as string));
++
++  const comps = new Map<string, Yaml>();
++  for (const id of yamlNames(at('comps'))) {
++    const data = readYaml(at(`comps/${id}.yaml`));
++    if (data !== undefined) comps.set(id, data);
++  }
++
++  const out: PackageSong['tracks'] = [];
++  const placedBy = new Map<string, string[]>();
++  const lane = (parent: string, child: string, file: Yaml): Yaml => {
++    placedBy.set(child, [...(placedBy.get(child) ?? []), parent]);
++    const gain = num(file['gain_db']) ?? 0;
++    const pan = Math.min(1, Math.max(-1, num(file['pan']) ?? 0));
++    return {
++      track: child,
++      ...(gain !== 0 ? { gain_db: Math.min(12, Math.max(-96, gain)) } : {}),
++      ...(pan !== 0 ? { pan } : {}),
++      ...(file['pan_law'] === 'equal_power' ? { pan_law: 'equal_power' } : {}),
++      ...(file['mute'] === true ? { mute: true } : {}),
++    };
++  };
++  // A parent's lanes, in the order the app sorts them: position, then
++  // number, then the child's id.
++  const lanesOf = (parent: string, folder: string): Yaml[] =>
++    yamlNames(at(`tracks/${folder}/inputs`))
++      .filter((child) => tracks.includes(child) && child !== parent)
++      .map((child) => ({ child, file: readYaml(at(`tracks/${folder}/inputs/${child}.yaml`)) ?? {} }))
++      .sort(
++        (a, b) =>
++          (num(a.file['position']) ?? Infinity) - (num(b.file['position']) ?? Infinity) ||
++          (int(a.file['number']) ?? 0) - (int(b.file['number']) ?? 0) ||
++          (a.child < b.child ? -1 : a.child > b.child ? 1 : 0),
++      )
++      .map(({ child, file }) => lane(parent, child, file));
++
++  for (const id of tracks) {
++    const path = `${songDir}/tracks/${id}/track.yaml`;
++    if (!isSlug(id) || id === SONG_OUTPUT_NAME) {
++      error(`tracks/${id}`, `"${id}" can't be a track's name in Field`);
++      continue;
++    }
++    const record = readYaml(at(`tracks/${id}/track.yaml`)) ?? {};
++    const type = record['type'];
++    if (type !== undefined && type !== 'track' && type !== 'group') {
++      error(`tracks/${id}/track.yaml`, `is a track of type "${String(type)}", which this Field does not read`);
++    }
++    const ownRate = version >= 6 && RATES.has(num(record['rate']) ?? 0) ? (record['rate'] as number) : undefined;
++    const rate = ownRate ?? songRate;
++    const inserts = channelInserts(at, `tracks/${id}`, false, warn, error);
++    const lanes = lanesOf(id, id);
++    const audioInputs = trackAudio(id, rate);
++    out.push({
++      path,
++      data: {
++        name: id,
++        ...(ownRate !== undefined && ownRate !== songRate ? { rate: ownRate } : {}),
++        inserts,
++        inputs: [...lanes, ...audioInputs],
++      },
++    });
++  }
++
++  // The output: its own lanes, then every track that holds something and
++  // that no lane places, at the end, lowest id first, as the app plays a
++  // stray.
++  const masterLanes = lanesOf(SONG_OUTPUT_NAME, outputId);
++  for (const id of tracks) {
++    if (!placedBy.has(id) && out.some((t) => t.data['name'] === id)) masterLanes.push(lane(SONG_OUTPUT_NAME, id, {}));
++  }
++  const masterRecord = readYaml(at(`tracks/${outputId}/track.yaml`)) ?? {};
++  out.unshift({
++    path: `${songDir}/tracks/${outputId}/track.yaml`,
++    data: {
++      name: SONG_OUTPUT_NAME,
++      inserts: masterInserts(at, `tracks/${outputId}`, version, masterRecord, warn, error),
++      inputs: masterLanes,
++    },
++  });
++
++  // Markers sit on a source; a loop or a skip is the app's and plays no
++  // part.
++  const markers: Yaml[] = [];
++  for (const id of yamlNames(at('markers'))) {
++    const data = readYaml(at(`markers/${id}.yaml`));
++    if (data === undefined || (data['type'] !== undefined && data['type'] !== 'marker')) continue;
++    const start = map(data['start']);
++    const position = int(start['position']);
++    const onSong = position !== undefined ? songFlicks(str(start['source']) ?? 's1', position) : undefined;
++    if (onSong === undefined) continue;
++    const name = data['name'] === undefined ? undefined : String(data['name']).trim().slice(0, 60);
++    markers.push({ at: framesOf(onSong, songRate), ...(name ? { name } : {}) });
++  }
++  markers.sort((a, b) => (a['at'] as number) - (b['at'] as number));
++
++  return { version, song, tracks: out, assets, markers, diagnostics };
++
++  // The `audio:` inputs a track's parts make.
++  function trackAudio(trackId: string, rate: number): Yaml[] {
++    const toFrames = (flicks: unknown) => framesOf(int(flicks) ?? 0, rate);
++    // A span in flicks, as frames by its end, so two abutting windows
++    // never gain or lose a frame between them.
++    const spanFrames = (startFlicks: number, length: unknown) =>
++      int(length) === undefined ? undefined : framesOf(startFlicks + int(length)!, rate) - framesOf(startFlicks, rate);
++    const audio = new Map<string, Audio>();
++    for (const [id, rec] of audioRecords) {
++      if (rec.frames !== undefined) audio.set(id, { frames: convertFrames(rec.frames, rec.rate, rate), isImport: rec.isImport });
++    }
++    const fileFrames = (id: string, frames: number) => {
++      const rec = audioRecords.get(id);
++      return rec === undefined ? frames : convertFrames(frames, rec.rate, rate);
++    };
++    const loopOf = (raw: unknown, inFileFrames: string | undefined, file: string): Loop | undefined => {
++      if (raw === undefined) return undefined;
++      const loop = map(raw);
++      const unit = (v: unknown) =>
++        int(v) === undefined ? undefined : inFileFrames !== undefined ? fileFrames(inFileFrames, int(v)!) : toFrames(v);
++      const every = unit(loop['every']);
++      if (every === undefined || every <= 0) return undefined;
++      const duration = unit(loop['duration']);
++      const phase = unit(loop['phase']) ?? 0;
++      if ((duration !== undefined && (duration <= 0 || duration > every)) || phase < 0 || phase >= every) return undefined;
++      if (loop['mode'] !== undefined && loop['mode'] !== 'truncate') {
++        warn(file, `loops in mode "${String(loop['mode'])}", which this Field does not play`);
++        return undefined;
++      }
++      return { every, duration, phase, fade: unit(loop['fade']) ?? 0 };
++    };
++    const unplayable = (entry: Yaml, file: string): boolean => {
++      if ((fraction(entry['speed']) ?? 1) !== 1) {
++        warn(file, 'plays a part at another speed, which this Field does not play yet — it plays nothing there');
++        return true;
++      }
++      if (int(entry['reversal']) !== undefined) {
++        warn(file, 'plays a part backwards, which this Field does not play yet — it plays nothing there');
++        return true;
++      }
++      return false;
++    };
++
++    const compPlacements = new Map<string, Comp>();
++    for (const [compId, data] of comps) {
++      const file = `comps/${compId}.yaml`;
++      const children: { layer?: number | undefined; p: Placement }[] = [];
++      for (const raw of list(data['inputs'])) {
++        const input = map(raw);
++        const audioId = str(input['audio']);
++        if (audioId === undefined || unplayable(input, file)) continue;
++        const startFlicks = int(input['at']) ?? 0;
++        const rec = audioRecords.get(audioId);
++        if (rec !== undefined && !rec.isWav) {
++          warn(`audio/${audioId}/audio.yaml`, `names ${posix.basename(rec.file)}, which Field can't read yet — only WAV files play`);
++          continue;
++        }
++        children.push({
++          p: {
++            id: audioId,
++            at: toFrames(startFlicks),
++            duration: spanFrames(startFlicks, input['duration']),
++            slip: toFrames(input['slip']),
++            gainDb: num(input['gain_db']) ?? 0,
++            muted: input['muted'] === true,
++            loop: loopOf(input['loop'], audioId, file),
++            sourceOffset: fileFrames(audioId, int(input['source_offset']) ?? 0),
++            child: { audio: audioId },
++          },
++        });
++      }
++      for (const raw of list(data['parts'])) {
++        const part = map(raw);
++        const id = str(part['id']);
++        const comp = str(part['comp']);
++        if (id === undefined || comp === undefined || unplayable(part, file)) continue;
++        const startFlicks = int(part['at']) ?? 0;
++        children.splice(Math.min(int(part['layer']) ?? children.length, children.length), 0, {
++          p: {
++            id,
++            at: toFrames(startFlicks),
++            duration: spanFrames(startFlicks, part['duration']),
++            slip: toFrames(part['slip']),
++            gainDb: num(part['gain_db']) ?? 0,
++            muted: part['muted'] === true,
++            loop: loopOf(part['loop'], undefined, file),
++            sourceOffset: toFrames(part['source_offset']),
++            child: { comp },
++          },
++        });
++      }
++      const picks: Pick[] = list(data['picks'])
++        .map(map)
++        .filter((p) => int(p['from']) !== undefined && int(p['to']) !== undefined && int(p['from'])! < int(p['to'])!)
++        .map((p) => ({ from: toFrames(p['from']), to: toFrames(p['to']), id: str(p['audio']) ?? str(p['part']) }));
++      compPlacements.set(compId, { children: children.map((c) => c.p), picks });
++    }
++
++    const parts: { raised: [number, string, string]; p: Placement; over: Pick[] }[] = [];
++    for (const id of yamlNames(at(`tracks/${trackId}/parts`))) {
++      if (winners.get(id) !== `tracks/${trackId}/parts/${id}.yaml`) continue;
++      const file = `tracks/${trackId}/parts/${id}.yaml`;
++      const data = readYaml(at(file));
++      if (data === undefined) continue;
++      if (data['mix'] !== undefined) {
++        warn(file, "windows its group's mix, which this Field does not play yet");
++        continue;
++      }
++      const comp = str(data['comp']);
++      if (comp === undefined || unplayable(data, file)) continue;
++      if (num(data['head']) || num(data['tail'])) warn(file, 'plays a head or a tail past its window, which this Field does not play yet');
++      // The part's window on the song: the addition plays its source from
++      // `sourceStart`, so a part that starts before it still plays from
++      // where the song begins, and nothing past `sourceEnd` plays.
++      if ((str(data['source']) ?? 's1') !== source) continue;
++      const onSong = (int(data['at']) ?? 0) - sourceStart;
++      const raised = map(data['raised']);
++      const stamp = Date.parse(String(raised['at']));
++      parts.push({
++        raised: [Number.isFinite(stamp) ? stamp : -Infinity, str(raised['device']) ?? '', id],
++        p: {
++          id,
++          at: framesOf(onSong, rate),
++          duration: spanFrames(onSong, data['duration']),
++          slip: toFrames(data['slip']),
++          gainDb: num(data['gain_db']) ?? 0,
++          muted: data['muted'] === true,
++          loop: loopOf(data['loop'], undefined, file),
++          sourceOffset: toFrames(data['source_offset']),
++          child: { comp },
++        },
++        over: list(data['over'])
++          .map(map)
++          .filter((o) => int(o['from']) !== undefined && int(o['to']) !== undefined && int(o['from'])! < int(o['to'])!)
++          .map((o) => ({ from: toFrames(o['from']), to: toFrames(o['to']), id })),
++      });
++    }
++    parts.sort((a, b) => {
++      for (let i = 0; i < 3; i++) {
++        const x = a.raised[i]!;
++        const y = b.raised[i]!;
++        if (x !== y) return x < y ? -1 : 1;
++      }
++      return 0;
++    });
++
++    const missing = new Set<string>();
++    const capped = new Set<string>();
++    const windows = playedWindows(
++      parts.map((p) => p.p),
++      parts.flatMap((p) => p.over),
++      { comps: compPlacements, audio, missing, capped },
++      Math.round(0.005 * rate),
++      Number.isFinite(sourceEnd) ? framesOf(sourceEnd - sourceStart, rate) : Infinity,
++    );
++    for (const id of capped) {
++      warn(`tracks/${trackId}`, `loops "${id}" more than 4096 times, past what the Field app plays — it plays the first 4096`);
++    }
++    for (const id of missing) {
++      if (audioRecords.has(id) && !pinned.has(id)) continue;
++      warn(`tracks/${trackId}`, `places "${id}", which isn't in the song yet — it plays nothing there`);
++    }
++    return windows
++      .filter((w) => pinned.has(w.audio))
++      .map((w) => {
++        const rec = audioRecords.get(w.audio)!;
++        const offset = convertFrames(w.fileOffset, rate, rec.rate);
++        return {
++          audio: w.audio,
++          anchor: 'absolute',
++          ...(w.at !== 0 ? { at: w.at } : {}),
++          duration: w.duration,
++          ...(offset > 0 ? { source_offset: offset } : offset < 0 ? { slip: -offset } : {}),
++          ...(w.gainDb !== 0 ? { gain_db: w.gainDb } : {}),
++          ...(w.fadeIn > 0 ? { fade_in: w.fadeIn } : {}),
++          ...(w.fadeOut > 0 ? { fade_out: w.fadeOut } : {}),
++        };
++      });
++  }
++}
++
++// The path audio.yaml's `file` names, relative to its own folder, as a
++// path in the song: it must stay inside audio/ and end in a file name.
++function resolveFile(file: string | undefined, id: string): string | undefined {
++  if (file === undefined) return undefined;
++  const parts = ['audio', id];
++  for (const segment of file.split('/')) {
++    if (segment === '' || segment === '.') continue;
++    if (segment === '..') {
++      if (parts.length === 0) return undefined;
++      parts.pop();
++    } else parts.push(segment);
++  }
++  const name = parts[parts.length - 1];
++  if (parts[0] !== 'audio' || parts.length < 3 || name === undefined || name.includes('\\')) return undefined;
++  return parts.join('/');
++}
++
++type Report = (file: string, message: string) => void;
++
++// The inserts a channel's files hold, in chain order: by position, then
++// id. A lane's own fader and pan are the input's level and pan.
++function chain(at: (rel: string) => string, folder: string): { id: string; data: Yaml }[] {
++  return yamlNames(at(`${folder}/inserts`))
++    .map((id) => ({ id, data: readYaml(at(`${folder}/inserts/${id}.yaml`)) ?? {} }))
++    .filter((i) => typeof i.data['effect'] === 'string')
++    .sort(
++      (a, b) =>
++        (num(a.data['position']) ?? Infinity) - (num(b.data['position']) ?? Infinity) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
++    );
++}
++
++const NOT_YET = 'which this Field does not play yet — the song plays without it';
++
++function channelInserts(at: (rel: string) => string, folder: string, onMaster: boolean, warn: Report, error: Report): Yaml[] {
++  const inserts: Yaml[] = [];
++  let ownEqs = 0;
++  for (const { id, data } of chain(at, folder)) {
++    const file = `${folder}/inserts/${id}.yaml`;
++    const effect = data['effect'] as string;
++    if (effect === 'eq') {
++      if (!onMaster && data['control'] !== 'own' && ++ownEqs === 2) {
++        error(file, "is a second EQ of the channel's own — a channel holds one, and any other says control: own");
++      }
++      // An extra EQ, the master's included, has a channel's eight bands;
++      // the master section's own five live in its mastering record.
++      const eq = eqInsert(data, CHANNEL_BANDS);
++      if (eq !== undefined) inserts.push(eq);
++      continue;
++    }
++    if ((effect === 'fader' || effect === 'pan') && data['control'] === 'lane') continue;
++    if (data['power'] === false) continue;
++    if (effect === 'mastering') continue; // the master's, read there
++    const neutral =
++      (effect === 'gain' || effect === 'fader') && (num(data['gain_db']) ?? 0) === 0
++        ? true
++        : effect === 'pan' && (num(data['pan']) ?? 0) === 0 && (num(data['width']) ?? 1) === 1 && (num(data['stereoize']) ?? 0) === 0;
++    if (!neutral) warn(file, `is a ${effect}, ${NOT_YET}`);
++  }
++  return inserts;
++}
++
++// The master section: its EQ, then its dynamics and bus compressor, then
++// the output fader, then the limiter. Before version 13 the master kept
++// these as eq, dynamics, and limit records.
++function masterInserts(
++  at: (rel: string) => string,
++  folder: string,
++  version: number,
++  record: Yaml,
++  warn: Report,
++  error: Report,
++): Yaml[] {
++  const records = chain(at, folder);
++  const inserts = channelInserts(at, folder, true, warn, error).filter(() => version >= 13);
++  const mastering = records.find((r) => r.data['effect'] === (version >= 13 ? 'mastering' : 'eq'));
++  const firstOf = (effect: string) => records.find((r) => r.data['effect'] === effect)?.data;
++  const section = version >= 13 ? (mastering?.data ?? undefined) : undefined;
++  const legacy = version < 13 && records.some((r) => ['eq', 'dynamics', 'limit'].includes(r.data['effect'] as string));
++  const outputGain = num(record['output_gain_db']) ?? 0;
++  if (section === undefined && !legacy && record['output_gain_db'] === undefined) return inserts;
++
++  const power = (section ?? firstOf('eq') ?? {})['power'] !== false;
++  const eqSettings = section ?? firstOf('eq') ?? {};
++  const eq = power ? eqInsert(eqSettings, MASTER_BANDS, 'a') : undefined;
++  const dynamics = section ?? firstOf('dynamics') ?? {};
++  const file = `${folder}/inserts/${mastering?.id ?? 'mastering'}.yaml`;
++  if (power && dynamics['bands_on'] !== false && !neutralBands(dynamics['bands'])) {
++    warn(file, `has band dynamics, ${NOT_YET} — they play through the Fyra Mastering Audio Unit once Field hosts it`);
++  }
++  if (power && map(dynamics['compressor'])['comp'] === true) {
++    warn(file, `has the bus compressor in, ${NOT_YET} — it plays through the Fyra Mastering Audio Unit once Field hosts it`);
++  }
++  if (outputGain !== 0) warn(`${folder}/track.yaml`, `sets the output fader to ${outputGain} dB, ${NOT_YET}`);
++  const limiter = section ?? firstOf('limit');
++  const ceiling = Math.min(0, Math.max(-6, num(limiter?.['ceiling_db']) ?? (limiter === undefined ? 0 : -1)));
++  // The master's other inserts play before its section, which is last.
++  return [...inserts, ...(eq !== undefined ? [eq] : []), { effect: 'limit', ceiling_db: ceiling }];
++}
++
++function neutralBands(bands: unknown): boolean {
++  return Object.values(map(bands)).every((raw) => {
++    const band = map(raw);
++    return ((num(band['comp_ratio']) ?? 1) === 1 && (num(band['exp_ratio']) ?? 1) === 1) || num(band['mix']) === 0;
++  });
++}
++
++// Which file of each part plays: every part file and every erasure is a
++// candidate for its part's id, and the higher stamp wins, then an
++// erasure, then the greater path. A part whose id an erasure wins plays
++// nowhere.
++function partOwners(
++  at: (rel: string) => string,
++  tracks: string[],
++  diagnostics: PackageDiagnostic[],
++  songDir: string,
++): Map<string, string | undefined> {
++  type Stamp = [number, string];
++  const stampOf = (raw: unknown): Stamp | undefined => {
++    if (raw === undefined) return [0, ''];
++    const r = map(raw);
++    const generation = int(r['generation']);
++    const device = str(r['device']);
++    return generation !== undefined && generation >= 0 && device !== undefined ? [generation, device] : undefined;
++  };
++  const candidates = new Map<string, { path?: string | undefined; stamp: Stamp; deletion: boolean }[]>();
++  const add = (id: string, c: { path?: string | undefined; stamp: Stamp; deletion: boolean }) =>
++    candidates.set(id, [...(candidates.get(id) ?? []), c]);
++  let malformed = false;
++  for (const track of tracks) {
++    for (const id of yamlNames(at(`tracks/${track}/parts`))) {
++      const path = `tracks/${track}/parts/${id}.yaml`;
++      const stamp = stampOf(readYaml(at(path))?.['relocated']);
++      if (stamp === undefined) malformed = true;
++      else add(id, { path, stamp, deletion: false });
++    }
++  }
++  for (const id of yamlNames(at('part-deletions'))) {
++    const data = readYaml(at(`part-deletions/${id}.yaml`)) ?? {};
++    const stamp = stampOf(data['relocated']);
++    const part = str(data['part']);
++    if (data['type'] !== 'deletion' || part === undefined || stamp === undefined || stamp[0] === 0) malformed = true;
++    else add(part, { stamp, deletion: true });
++  }
++  const winners = new Map<string, string | undefined>();
++  if (malformed) {
++    diagnostics.push({
++      file: `${songDir}/part-deletions`,
++      message: 'holds a malformed erasure or move stamp — every part file plays',
++      severity: 'warning',
++    });
++    for (const [id, cs] of candidates) {
++      const live = cs.filter((c) => !c.deletion).map((c) => c.path!).sort();
++      winners.set(id, live[live.length - 1]);
++    }
++    return winners;
++  }
++  const beats = (
++    a: { path?: string | undefined; stamp: Stamp; deletion: boolean },
++    b: { path?: string | undefined; stamp: Stamp; deletion: boolean },
++  ) => {
++    if (a.stamp[0] !== b.stamp[0]) return a.stamp[0] > b.stamp[0];
++    if (a.stamp[1] !== b.stamp[1]) return a.stamp[1] > b.stamp[1];
++    if (a.deletion !== b.deletion) return a.deletion;
++    return (a.path ?? '') > (b.path ?? '');
++  };
++  for (const [id, cs] of candidates) {
++    const best = cs.reduce((w, c) => (beats(c, w) ? c : w));
++    winners.set(id, best.deletion ? undefined : best.path);
++  }
++  return winners;
++}
++
++// The song package a path lies in, if any: the song directory under
++// songs/ that holds it, when that song is a package.
++export function packageHolding(absPath: string): string | undefined {
++  let dir = resolve(absPath);
++  for (;;) {
++    const parent = dirname(dir);
++    if (parent === dir) return undefined;
++    if (basename(parent) === 'songs' && existsSync(join(parent, '..', 'field.yaml'))) {
++      return packageVersion(dir) !== undefined ? dir : undefined;
++    }
++    dir = parent;
++  }
++}
++
++// Nothing writes a song package yet (song-packages.md §2.6), so a
++// command that would write Field's own layout into one refuses first,
++// before it changes anything.
++export function refusePackageWrite(absPath: string, command: string): void {
++  const song = packageHolding(absPath);
++  if (song === undefined) return;
++  throw new Error(
++    `songs/${basename(song)} is a song package from the Field app, which ${command} can't write yet — ` +
++      'Field reads it, and the app edits it',
++  );
++}
