@@ -132,4 +132,17 @@ describe('editing a song package', () => {
     await expect(importAsset(root, 'creek', join(root, 'missing.wav'), 'gone')).rejects.toThrow();
     expect(existsSync(join(pkg, 'audio/gone'))).toBe(false);
   });
+
+  it("refuses a slot no position fits, after an unpositioned insert or between two that share one", () => {
+    write('tracks/bass/inserts/zeta.yaml', 'plugin: Alpha\nau: aufx/alph/Demo\nversion: "1.0"\n');
+    const beta = { plugin: 'Beta', au: 'aufx/beta/Demo', version: '1.0' } as const;
+    expect(() => addPackageInsert(pkg, 'bass', beta, 1, 'beta')).toThrow("there's no position between zeta.yaml in bass's inserts");
+    // Before it, any position plays first.
+    addPackageInsert(pkg, 'bass', beta, 0, 'beta');
+    rmSync(join(pkg, 'tracks/bass/inserts'), { recursive: true });
+    write('tracks/bass/inserts/a.yaml', 'effect: limit\nposition: 1\n');
+    write('tracks/bass/inserts/b.yaml', 'effect: limit\nposition: 1\n');
+    expect(() => addPackageInsert(pkg, 'bass', beta, 1, 'beta')).toThrow("there's no position between a.yaml and b.yaml");
+    expect(packageChain(pkg, 'bass').map((r) => r.id)).toEqual(['a', 'b']);
+  });
 });

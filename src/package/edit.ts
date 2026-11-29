@@ -102,20 +102,32 @@ export function packageChain(songDir: string, track: string): ChainRecord[] {
 }
 
 // An insert at `index` in packageChain's list: its position goes between
-// its neighbours', so no other file changes.
+// its neighbours', so no other file changes. That needs a finite number
+// that sorts strictly between them; an insert with no position, which
+// sorts last, or two that share one, leave none, so the slot is refused
+// rather than filled by whatever the file names happen to sort as.
 export function addPackageInsert(songDir: string, track: string, insert: Insert, index: number, id: string): string {
   const dir = join(trackFolder(songDir, track), 'inserts');
-  const chain = packageChain(songDir, track).map((r) => r.position);
+  const chain = packageChain(songDir, track);
   const before = index > 0 ? chain[index - 1] : undefined;
   const after = chain[index];
+  const lo = before?.position;
+  const hi = after?.position;
   const position =
-    before === undefined && after === undefined
-      ? 1
-      : before === undefined
-        ? after! - 1
-        : after === undefined || !Number.isFinite(after)
-          ? before + 1
-          : (before + after) / 2;
+    lo === undefined
+      ? hi === undefined || !Number.isFinite(hi)
+        ? 1
+        : hi - 1
+      : hi === undefined || !Number.isFinite(hi)
+        ? lo + 1
+        : (lo + hi) / 2;
+  const between = (lo === undefined || position > lo) && (hi === undefined || position < hi);
+  if (!Number.isFinite(position) || !between) {
+    const named = [before, after].filter((r) => r !== undefined).map((r) => `${r!.id}.yaml`);
+    throw new Error(
+      `there's no position between ${named.join(' and ')} in ${track}'s inserts — give them distinct positions, then add the insert`,
+    );
+  }
   const path = join(dir, `${id}.yaml`);
   if (existsSync(path)) throw new Error(`${track} already has an insert ${id}`);
   mkdirSync(dir, { recursive: true });
