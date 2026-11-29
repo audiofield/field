@@ -17,7 +17,7 @@
    "Field plays instruments live through a <b>voice host</b>: a <code>sclang</code> process that boots its own <code>scsynth</code>, loads each instrument's voice, and starts a synth for each MIDI note it receives. Until now only <code>field keys</code> used it, its code lived under <code>src/keys/</code>, and every voice heard every MIDI source on the machine.",
    "The sequencer plan needs other commands to drive voices, and <code>field seq</code> needs a voice that hears only its own track's notes. So this pull request moves the host's TypeScript to <code>src/sc/voice/</code>, gives each voice its own list of MIDI sources, and adds two commands:",
    "<ul><li><b><code>field sc voice</code></b> plays a track's voice, or an instrument by name or path, from MIDI sources with no keyboard. Each track's voice reaches the song through a daemon input named <code>voice:&lt;song&gt;/&lt;track&gt;</code>.</li><li><b><code>field sc notes</code></b> runs a SuperCollider program under <code>FIELD_MODE=notes</code>, plays the pattern it answers under a seed, and prints a part to stdout.</li></ul>",
-   "It also adds the <code>seq:</code> claim that <code>field seq</code> will use. A session compiled with an input named <code>seq:&lt;song&gt;/&lt;track&gt;</code> leaves out that track's rendered notes, so a part plays once, live. No command opens a <code>seq:</code> input yet.",
+   "It also adds the <code>seq:</code> claim that <code>field seq</code> will use. A session compiled with an input named <code>seq:&lt;song&gt;/&lt;track&gt;</code> leaves out that track's rendered notes, so a part plays once, live. It retains the length those renders contribute to the song, including their release tail. No command opens a <code>seq:</code> input yet.",
    "The living documentation describes both commands, and the plan's §11 records what was settled here. Nobody has run <code>field sc voice</code> by hand with a hardware controller, which the plan still owes."
   ],
   "cards": [
@@ -34,7 +34,7 @@
    {
     "id": "review",
     "title": "Where review stands",
-    "html": "<p>Every finding from earlier reviews is fixed, the last one included: a <code>seq:</code> input now keeps the song's natural length, so the transport plays the claimed part out. The newest review of this head is clean.</p><p>Typecheck and the focused tests passed. Two graph tests and the new real-<code>sclang</code> boot test need a built <code>field-audiod</code> and did not run in the reviewing checkout. The hardware-controller hand test is still owed.</p>"
+    "html": "<p>The full gpt-6.1-sol review of <code>8224d81</code> is clean. All eleven earlier findings are fixed, including the live-note claim shortening the transport.</p><p>The package build, typecheck, project checks, and all 158 focused tests passed. The focused run included real <code>sclang</code>, <code>scsynth</code>, virtual MIDI sources, FieldOut, and the daemon. A hardware controller was not tested by hand; Linux and Windows were not run locally.</p>"
    },
    {
     "id": "later",
@@ -50,7 +50,7 @@
    "kicker": "Two new kinds of live input, and what a seq: input does to a session",
    "intro": [
     "A live input is how a voice reaches a song: the voice host writes into a ring that <code>field-audiod</code> reads and carries through the track's effects. Each input's name says which command opened it and which track it belongs to. Any command that reloads a song lists the open inputs by that name, so a reload from <code>field play</code> keeps a voice heard.",
-    "The list of names now admits <code>seq:</code> and <code>voice:</code> beside <code>keys:</code> and <code>capture:</code>. Only <code>seq:</code> changes the session. When <code>field seq</code> plays a track's notes live, the track's rendered copy of those notes would play too, so the compile leaves the renders out. The input's name carries this claim, so it needs no new daemon state and it ends when the connection closes. The session still keeps the length those renders gave the song, so the transport plays the part out rather than stopping where the rest of the song's content ends."
+    "The list of names now admits <code>seq:</code> and <code>voice:</code> beside <code>keys:</code> and <code>capture:</code>. Only <code>seq:</code> changes the session. When <code>field seq</code> plays a track's notes live, the track's rendered copy of those notes would play too, so the compile leaves the renders out. The input's name carries this claim, so it needs no new daemon state and it ends when the connection closes."
    ],
    "checks": [],
    "files": [
@@ -60,27 +60,27 @@
     },
     {
      "path": "src/model/live-notes.ts",
-     "note": "<code>leaveOutNotes</code> drops each entry that renders notes from a loaded copy of the song, as solo does. The files on disk never change, and <code>src/graph/live.ts</code> keeps the length the dropped renders gave the song.",
+     "note": "<code>leaveOutNotes</code> drops each entry that renders notes from a loaded copy of the song, as solo does. The files on disk never change; the session compiler separately retains the suppressed renders’ extent.",
      "checks": [
       {
        "kind": "verify",
-       "text": "The session-compile tests passed: a <code>seq:</code> input suppresses the claimed track's part and MIDI take, keeps its audio, and leaves other tracks' notes intact."
+       "text": "The session-compile tests passed: a <code>seq:</code> input suppresses the claimed track's part and MIDI take without building their renders, keeps its audio, and leaves other tracks' notes intact."
       }
      ]
     },
     {
      "path": "src/graph/live.ts",
-     "note": "Reads the claim from the input's name and applies it before the graph is built. <code>notesRenderEnds</code> first works out where each claimed track's renders would have ended, from a graph planned before they leave, and the track's content end starts there.",
+     "note": "Measures the claimed notes renders before removing them from the graph, then includes their end in each track's natural length.",
      "checks": [
       {
        "kind": "context",
        "line": 185,
-       "text": "Solo filters entries by index, so it runs before <code>leaveOutNotes</code> changes that list. The graph for <code>notesRenderEnds</code> is built after solo and before the claim, so it sees exactly the renders the claim removes."
+       "text": "Solo filters entries by index, so it runs before <code>leaveOutNotes</code> changes that list."
       },
       {
        "kind": "verify",
-       "line": 442,
-       "text": "I traced the length through the compile. A voice render runs at its track's own rate, so no rate conversion sits between a track and its render. Every track above a <code>seq:</code> track stays live and is never served from a cached stem, so each one picks up the claimed end through the child length it already reads. The estimate can fall short of a real render by under one control block, less than 64 samples inside the 4-second release tail."
+       "line": 184,
+       "text": "The five session-compile tests passed. A claimed track retains the same song length as its rendered form, including through a parent track; a declared length is preserved. The retained extent is computed from render specifications, and no suppressed render is built."
       }
      ]
     },
@@ -90,11 +90,7 @@
       {
        "kind": "verify",
        "line": 124,
-       "text": "The three new length tests passed on macOS: the claimed session is as long as the rendered one, a track above the claimed one is as long too, and a declared song length is left alone."
-      },
-      {
-       "kind": "context",
-       "text": "The suite skips on Windows, where <code>sclangCommand</code> refuses its extensionless stand-in for <code>sclang</code>."
+       "text": "All five tests passed on macOS: natural length, length through a parent track, declared length, selective render suppression, and leaving other tracks intact. The Windows guard excludes the extensionless stand-in that executable lookup refuses there."
       }
      ]
     },
@@ -124,7 +120,7 @@
     },
     {
      "path": "sc/voice-host.scd",
-     "note": "Makes one voicer per voice, and sends each MIDI message only to the voicers that hear its source. <code>MIDIClient.init</code> moves up so a missing source fails before <code>scsynth</code> boots. The boot routine now runs inside <code>try</code>, so an error as the server takes a voice ends the host with its reason instead of leaving <code>sclang</code> running.",
+     "note": "Makes one voicer per voice, and sends each MIDI message only to the voicers that hear its source. <code>MIDIClient.init</code> moves up so a missing source fails before <code>scsynth</code> boots.",
      "checks": [
       {
        "kind": "verify",
@@ -138,13 +134,8 @@
       },
       {
        "kind": "verify",
-       "line": 209,
+       "line": 215,
        "text": "Both end-to-end tests passed with real <code>sclang</code>, <code>scsynth</code>, the daemon, and FieldOut. A note reached the track's live input, and two named MIDI sources each drove their own voice without sounding the other input."
-      },
-      {
-       "kind": "verify",
-       "line": 122,
-       "text": "Under real <code>sclang</code>, a <code>try</code> around a loop that waits inside a <code>Routine</code> on <code>AppClock</code> caught an error thrown after three waits. The catch ends in <code>fail</code>, which stops the server and exits, so a failed restart ends the host too."
       }
      ]
     },
@@ -160,8 +151,7 @@
      ]
     },
     {
-     "path": "src/sc/voice/host.test.ts",
-     "note": "Adds a real-<code>sclang</code> test of a voice that throws as the server takes it, which needs a built <code>field-audiod</code> to name an output and skips without one."
+     "path": "src/sc/voice/host.test.ts"
     },
     {
      "path": "src/sc/voice/sources.test.ts",
@@ -189,7 +179,7 @@
      "checks": [
       {
        "kind": "verify",
-       "text": "All eight tests passed with a real daemon. The native source, build configuration, and dependency pins match this layer's base exactly, so this review reused artifacts built from that base."
+       "text": "All eight tests passed with a real daemon. Native sources and build inputs match this layer's base exactly, so this review reused the daemon built from that base and built FieldOut at this head."
       }
      ]
     },
@@ -241,10 +231,6 @@
        "kind": "verify",
        "line": 178,
        "text": "The SC-command suite passed all 20 tests, including helper refusal, one host retry on macOS, a second refusal stopping the command, no retry on Linux, and helper closure before host startup. These failure paths use stand-ins rather than a forced real CoreMIDI refusal."
-      },
-      {
-       "kind": "verify",
-       "text": "An existing but non-executable <code>FIELD_SCLANG</code> was also checked through the real CLI: it exited 1 and reported <code>EACCES</code> promptly."
       }
      ]
     },
@@ -315,10 +301,6 @@
        "kind": "verify",
        "line": 59,
        "text": "The real pattern tests passed for <code>freq</code>, <code>ctranspose</code>, <code>harmonic</code>, and chords, plus seeded byte reproducibility, channel conversion, sustain, and amplitude."
-      },
-      {
-       "kind": "verify",
-       "text": "A separate CLI run of <code>Pbind(\\midinote, 60, \\dur, Pseq([0.5, Rest(0.5), 0.5], 1))</code> wrote notes at ticks 0 and 960, preserving the rest."
       }
      ]
     },
