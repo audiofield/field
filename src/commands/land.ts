@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Document, isSeq, parseDocument } from 'yaml';
@@ -6,7 +5,7 @@ import { readWavHeader } from '../audio/wav.js';
 import { anyTakeSchema, midiTakeLineSchema, type AnyTake, type MidiTake, type Take } from '../audiod/protocol.js';
 import { DEFAULT_SAMPLE_RATE } from '../constants.js';
 import { generatorName, placedWindow } from '../generators/stem.js';
-import { sha256File } from '../hash.js';
+import { sha256File, sha256FileSync } from '../hash.js';
 import { parseLabel, SONG_OUTPUT_NAME } from '../labels.js';
 import { takenSongNames } from '../model/namespace.js';
 import type { TrackTime } from '../graph/graph.js';
@@ -383,13 +382,10 @@ export async function landTake(root: string, take: Take, options: LandOptions = 
   return landed(landing, file, row, header.frames, header.sampleRate);
 }
 
-// What makes a capture this one: its bytes, as its record would pin them,
-// and when it started.
-function captureOf(root: string, take: AnyTake): { sha256: string; recordedAt: string } {
-  return {
-    sha256: createHash('sha256').update(readFileSync(join(root, take.file))).digest('hex'),
-    recordedAt: take.started_wall,
-  };
+// What makes a capture this one: when it started, and its bytes, as its
+// record would pin them, hashed only when there's a record to compare.
+function captureOf(root: string, take: AnyTake): { sha256: () => string; recordedAt: string } {
+  return { sha256: () => sha256FileSync(join(root, take.file)), recordedAt: take.started_wall };
 }
 
 // Whether a take's id is already used in a package, so landing it would
@@ -408,7 +404,7 @@ function packageTakeTaken(
   songDir: string,
   trackName: string,
   id: string,
-  capture: { sha256: string; recordedAt: string },
+  capture: { sha256: () => string; recordedAt: string },
 ): boolean {
   const read = (path: string): Record<string, unknown> => {
     try {
@@ -438,7 +434,7 @@ function packageTakeTaken(
   const record = join(songDir, 'audio', id, 'audio.yaml');
   if (!existsSync(record)) return false;
   const own = read(record);
-  return own['track'] !== trackName || own['sha256'] !== capture.sha256 || own['recorded_at'] !== capture.recordedAt;
+  return own['track'] !== trackName || own['recorded_at'] !== capture.recordedAt || own['sha256'] !== capture.sha256();
 }
 
 // A take into a song package, as the app lands one an outside tool
