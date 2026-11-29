@@ -1,0 +1,27 @@
+name: master
+inserts:
+  # the limiter guards the ceiling; the hand-tuned -1 dB gain retires
+  - effect: limit
+    ceiling_db: -1
+inputs:
+  # three passes of the phrase, which is what creek is
+  - track: phrase
+    at: [1]
+  - track: phrase
+    at: [5]
+  - track: phrase
+    at: [9]
+  # the pad carries the first two passes and crosses the seam between
+  # them, so it cannot live inside a phrase
+  - track: pad
+    gain_db: -6 # the bed sits under both the vocal and the beat
+    pan: -0.2 # a touch left, opposite the vocal
+  # the vocal enters on pass two and returns on pass three
+  - track: lead-vocal
+    gain_db: 3
+    pan: 0.2 # a touch right, opposite the pad
+  # the shared room (fed by keys and the vocal over cables) — level on
+  # the placement like every level, so the room's size in the mix is a
+  # mix decision, not a room parameter
+  - track: space
+    gain_db: -3
