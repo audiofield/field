@@ -488,6 +488,14 @@ describe('reading a song package', () => {
       expect(track('keys').sends).toEqual({ pre: { gain_db: -6, tap: 'pre' }, post: { gain_db: -10, tap: 'post' } });
     });
 
+    it('leaves a loop of placements alone to the containment check', async () => {
+      tracks('a', 'b');
+      lane('master', 'a');
+      lane('a', 'b');
+      lane('b', 'a');
+      expect((await messages()).some((m) => m.includes('track containment cycle'))).toBe(true);
+    });
+
     it('turns off the last send in a loop, as the Field app breaks one', async () => {
       tracks('a', 'b');
       write('tracks/a/inserts/to-b.yaml', 'effect: send\nposition: 1\ngain_db: -6\ndestination: b\n');

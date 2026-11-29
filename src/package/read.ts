@@ -797,7 +797,9 @@ function wireCables(out: { path: string; data: Yaml }[], sendsOf: Map<string, Se
   const off = new Set<SendInsert>();
   for (;;) {
     const cycle = routingLoop(parentsOf, cables.filter((c) => !off.has(c.send)));
-    if (cycle === undefined) break;
+    // A loop of placements alone is the validator's to report, and the app
+    // stops looking once the loop it finds holds no send.
+    if (cycle === undefined || cycle.length === 0) break;
     const last = cycle.reduce((a, b) => (after(sendKey(b), sendKey(a)) > 0 ? b : a));
     off.add(last.send);
     warn(last.send.file, 'closes a loop through its cables and lanes, so it plays nothing, as the Field app turns off the last send in a loop');

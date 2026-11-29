@@ -284,6 +284,33 @@ describe('field song convert', () => {
     expect(after.get('room')!.inputs.filter((e) => e.receive !== undefined).map((e) => e.receive).sort()).toEqual(['dry', 'verb']);
   });
 
+  it("gives each send a file of its own when its label is another insert's id", async () => {
+    await source('riff', 4800, () => 0.25);
+    createTrack(root, 'creek', 'keys');
+    createTrack(root, 'creek', 'room');
+    // The gain is written as insert-1, and a second send is already named
+    // for the first's fallback.
+    trackFile('creek', 'keys', [
+      'inserts:',
+      '  - effect: gain',
+      '    gain_db: -3',
+      'sends:',
+      '  insert-1:',
+      '    gain_db: -6',
+      '  send-insert-1:',
+      '    gain_db: -9',
+      'inputs:',
+      '  - audio: riff',
+    ]);
+    trackFile('creek', 'room', ['inputs:', '  - receive: insert-1', '  - receive: send-insert-1']);
+    trackFile('creek', 'master', ['inputs:', '  - track: keys', '  - track: room']);
+    convertSong(root, 'creek');
+    const inserts = readdirSync(join(root, 'songs/creek.field/tracks/keys/inserts')).sort();
+    expect(inserts).toEqual(['insert-1.yaml', 'send-insert-1.yaml', 'send-send-insert-1.yaml']);
+    expect(Object.values(tracks().get('keys')!.sends).map((s) => s.gain_db).sort((a, b) => a - b)).toEqual([-9, -6]);
+    expect(tracks().get('room')!.inputs.filter((e) => e.receive !== undefined)).toHaveLength(2);
+  });
+
   it("refuses a cable a package can't hold: to the output, past +6 dB, or with one end", async () => {
     await source('riff', 1000, () => 0.25);
     createTrack(root, 'creek', 'keys');

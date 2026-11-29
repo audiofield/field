@@ -231,7 +231,11 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
         refuse(where, `sends at ${send.gain_db} dB, and the app's send reaches from ${SEND_GAIN.min} to +${SEND_GAIN.max} dB`);
         continue;
       }
-      const id = chainIds.has(label) ? `send-${label}` : label;
+      // The label, unless another insert on the chain or an earlier send
+      // took it, since one file holds each.
+      let id = label;
+      for (let n = 1; chainIds.has(id); n++) id = n === 1 ? `send-${label}` : `send-${label}-${n}`;
+      chainIds.add(id);
       const position = send.tap === 'pre' ? 0.5 : track.inserts.length + 1;
       files.set(`${folder}/inserts/${id}.yaml`, yamlText({ effect: 'send', position, power: true, gain_db: send.gain_db, destination: receiver }));
       for (const parent of parentsOf(track.name)) {
