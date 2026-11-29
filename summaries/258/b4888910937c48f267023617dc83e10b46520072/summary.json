@@ -1,0 +1,142 @@
+{
+ "version": 1,
+ "name": "Song package recording",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 258,
+  "title": "Record into a song package: any track arms, and each take lands as its own audio, comp, and part on top",
+  "head": "b4888910937c48f267023617dc83e10b46520072",
+  "headRef": "package-record",
+  "base": "6b91ee9d652994c9162cb965c3668dae20d33245",
+  "baseRef": "package-edits",
+  "basePr": 257
+ },
+ "overview": {
+  "summary": [
+   "Recording produces a temporary transaction until its audio and placement become part of the song. This change lets non-output audio tracks in a song package accept those takes without an authored <code>record:</code> entry.",
+   "Each take becomes a pinned audio file, a comp that selects the file, and a part that places the comp on its track. A raised timestamp makes the newest overlapping part play on top. Positions use flicks, the package's unit of time.",
+   "All seven earlier findings are verified fixed. Capture identity now uses the recording track, file hash, and exact capture time to preserve completed audio even after its only part is erased. One new P2 remains: the whole-file hash cannot accept a valid recording larger than Node's 2 GiB read limit."
+  ],
+  "cards": [
+   {
+    "id": "verification",
+    "title": "Validation and review result",
+    "html": "<ul class=\"tight\"><li>Current-head CLI build, typecheck, project validation, and whitespace checks passed.</li><li>88 affected package, landing, preflight, and model tests passed with no skips, using a native daemon whose inputs match the current head.</li><li>Retained unplaced audio and copied-part collisions now refuse without changing the original WAV. Malformed comp inputs no longer block landing.</li><li>A valid 2 GiB sparse recording passes the header reader and streaming hash but fails to land with ERR_FS_FILE_TOO_LARGE. Its transaction is retained.</li><li>Physical recording hardware, the full suite, Linux, and Windows were not exercised.</li></ul>"
+   },
+   {
+    "id": "record-files",
+    "title": "What each file does",
+    "html": "<ul class=\"tight\"><li><b>Audio record:</b> the file hash, WAV facts, device, input, and source position beside the WAV.</li><li><b>Comp:</b> the recording window and any file offset needed to skip audio before the song begins.</li><li><b>Part:</b> the source and position on the track, with the timestamp that decides which overlapping take plays.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "source",
+   "title": "Share the package source origin",
+   "kicker": "Convert song time back to source time",
+   "intro": [
+    "A package's time addition names a source and the position where the song begins on it. The reader and recording writer share that origin, so a new take uses the same coordinates as existing parts."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/read.ts",
+     "note": "Exposes the source and start of the same plain addition the package reader selects.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 122,
+       "text": "Temporary packages on source s2, and on s1 or s7 with nonzero range starts, now load a take at its expected song frame 47880."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "files",
+   "title": "Write the take before its references",
+   "kicker": "Audio record, comp, then part",
+   "intro": [
+    "A package keeps each take's metadata beside its audio. The writer adds a comp, which selects that audio, before adding the part that places the comp. Existing parts stay on disk; the new part receives the highest raised timestamp."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "note": "Exports the existing YAML serializer so recording files use the package's flow-map formatting."
+    },
+    {
+     "path": "src/package/edit.ts",
+     "note": "Writes the audio metadata, comp, and topmost part without rewriting surrounding package files."
+    }
+   ]
+  },
+  {
+   "id": "landing",
+   "title": "Preflight the target and guard take ownership",
+   "kicker": "Reject unsupported targets and distinguish recovery from collision",
+   "intro": [
+    "The arming lookup supplies a synthetic record entry for a package audio track. Output and instrument tracks refuse before capture. Landing scans parts and comps for existing references, then compares the original recording track, audio hash, and capture time before retrying a partial write. This preserves completed audio even when its last part has been erased."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/land.ts",
+     "note": "Selects the package recording path, validates its target, and converts a finalized transaction into package files.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 61,
+       "text": "Output and instrument targets still refuse before capture; the documentation names both exceptions."
+      },
+      {
+       "kind": "flag",
+       "line": 390,
+       "text": "The whole-file hash rejects a valid WAV larger than 2 GiB on Node 24. A sparse stereo 48 kHz float32 recording of about 93 minutes passes the header reader and streaming hash, but landing throws ERR_FS_FILE_TOO_LARGE. Recovery repeats that error."
+      },
+      {
+       "kind": "verify",
+       "line": 441,
+       "text": "The erased-part probe now preserves the completed WAV and retains the different same-ID transaction. The same-capture retry test passes, as do the referenced-comp collision and malformed-input cases."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "coverage",
+   "title": "Describe and test package recording",
+   "kicker": "Happy paths, refusal boundaries, and recovery",
+   "intro": [
+    "The package tests cover latency, overlap priority, source positions, preflight restrictions, retry, and referenced or retained-take collision boundaries. The living documentation states the restrictions. All earlier findings are verified fixed; a separate large-file probe exposes the new whole-file hashing limit."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/record.test.ts",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All eleven package-recording tests passed, including the erased-part/retained-audio regression and same-capture retry. All 88 affected tests passed without skips."
+      }
+     ]
+    },
+    {
+     "path": "docs/project-model.md",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 244,
+       "text": "The documentation now names the output and instrument-track exceptions and says both refuse before capture, matching preflight behavior."
+      }
+     ]
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md"
+    }
+   ]
+  }
+ ]
+}
