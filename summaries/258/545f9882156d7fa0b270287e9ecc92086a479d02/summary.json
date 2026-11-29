@@ -1,0 +1,147 @@
+{
+ "version": 1,
+ "name": "Song package recording",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 258,
+  "title": "Record into a song package: any track arms, and each take lands as its own audio, comp, and part on top",
+  "head": "545f9882156d7fa0b270287e9ecc92086a479d02",
+  "headRef": "package-record",
+  "base": "c2cf530bae4687ebe13cf1b23c7cb15fa768e649",
+  "baseRef": "package-edits",
+  "basePr": 257
+ },
+ "overview": {
+  "summary": [
+   "Recording produces a temporary transaction until its audio and placement become part of the song. This change lets non-output audio tracks in a song package accept those takes without an authored <code>record:</code> entry.",
+   "Each take becomes a pinned audio file, a comp that selects the file, and a part that places the comp on its track. A raised timestamp makes the newest overlapping part play on top. Positions use flicks, the package's unit of time.",
+   "The four earlier findings are fixed: positions follow the package source, unsupported output and MIDI tracks refuse during preflight, and interrupted landing before the part exists can be retried. The retry guard now exposes the cross-track overwrite flagged below."
+  ],
+  "cards": [
+   {
+    "id": "verification",
+    "title": "Validation and review result",
+    "html": "<ul class=\"tight\"><li>CLI build, typecheck, project validation, and whitespace checks passed.</li><li>112 focused package, landing, arming, native recording, and monitoring tests passed. One no-MIDI-source test skipped because this machine has a MIDI service.</li><li>Real temporary transactions verified all four fixes and reproduced a cross-track take-ID overwrite that changes the old audio while check passes.</li><li>Physical recording hardware, the full suite, Linux, and Windows were not exercised.</li></ul>"
+   },
+   {
+    "id": "record-files",
+    "title": "What each file does",
+    "html": "<ul class=\"tight\"><li><b>Audio record:</b> the file hash, WAV facts, device, input, and source position beside the WAV.</li><li><b>Comp:</b> the recording window and any file offset needed to skip audio before the song begins.</li><li><b>Part:</b> the source and position on the track, with the timestamp that decides which overlapping take plays.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "source",
+   "title": "Share the package source origin",
+   "kicker": "Convert song time back to source time",
+   "intro": [
+    "A package's time addition names a source and the position where the song begins on it. The reader and recording writer share that origin, so a new take uses the same coordinates as existing parts."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/read.ts",
+     "note": "Exposes the source and start of the same plain addition the package reader selects.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 122,
+       "text": "Temporary packages on source s2, and on s1 or s7 with nonzero range starts, now load a take at its expected song frame 47880."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "files",
+   "title": "Write the take before its references",
+   "kicker": "Audio record, comp, then part",
+   "intro": [
+    "A package keeps each take's metadata beside its audio. The writer adds a comp, which selects that audio, before adding the part that places the comp. Existing parts stay on disk; the new part receives the highest raised timestamp."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "note": "Exports the existing YAML serializer so recording files use the package's flow-map formatting."
+    },
+    {
+     "path": "src/package/edit.ts",
+     "note": "Writes the audio metadata, comp, and topmost part without rewriting surrounding package files."
+    }
+   ]
+  },
+  {
+   "id": "landing",
+   "title": "Preflight the target and resume partial landing",
+   "kicker": "Accept audio tracks and recover interrupted writes",
+   "intro": [
+    "The arming lookup supplies a synthetic record entry for a package audio track. Output and instrument tracks refuse before capture. Once a take completes, the writer compensates latency, maps its position to the package source, and writes its audio, comp, and part. A retained transaction can resume when no completed part exists on its track."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/land.ts",
+     "note": "Selects the package recording path, validates its target, and converts a finalized transaction into package files.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 61,
+       "text": "planArm now refuses master in version-16 and version-15 packages, and refuses an instrument track, before any recording directory is created."
+      },
+      {
+       "kind": "flag",
+       "line": 236,
+       "text": "The completion guard checks only the target track, but audio and comp IDs are song-wide. Landing an existing take ID on another track overwrites the old WAV and comp and removes its playback while check remains green."
+      },
+      {
+       "kind": "verify",
+       "line": 410,
+       "text": "Source-origin probes preserve the expected start at frame 47880, including a non-default source and nonzero range start."
+      },
+      {
+       "kind": "verify",
+       "line": 395,
+       "text": "Killing a landing process after its audio directory is created now permits a successful retry from the retained complete transaction."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "coverage",
+   "title": "Describe and test package recording",
+   "kicker": "Happy paths, refusal boundaries, and recovery",
+   "intro": [
+    "The package tests cover latency, overlap priority, source positions, unsupported targets, and a partial landing. The living model document adds recording to package edits, but its claim that every track arms needs the output exception added. The project remains in progress."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/record.test.ts",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All seven package-recording tests passed with real temporary directories and WAV transactions."
+      }
+     ]
+    },
+    {
+     "path": "docs/project-model.md",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 244,
+       "text": "The documentation says any package track arms, but the implementation now refuses the output track before capture. Document non-output audio tracks and the preflight refusals."
+      }
+     ]
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md"
+    }
+   ]
+  }
+ ]
+}
