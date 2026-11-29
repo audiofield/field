@@ -134,7 +134,7 @@ describe('effective levels', () => {
     const toMain = reaches(song(), 'keys').find((r) => r.to === 'main')!;
     expect(toMain.gainDb).toBe(-6);
     expect(toMain.via).toEqual(['phrase']);
-    expect(toMain.pans).toEqual([{ in: 'phrase', track: 'keys', pan: 0.2 }]);
+    expect(toMain.pans).toEqual([{ in: 'phrase', track: 'keys', pan: 0.2, law: 'balance' }]);
   });
 
   it('counts identical placements instead of listing them', () => {
@@ -211,8 +211,8 @@ describe('effective levels', () => {
     );
     const toMain = reaches(song(), 'keys').find((r) => r.to === 'main')!;
     expect(toMain.pans).toEqual([
-      { in: 'phrase', track: 'keys', pan: 0.2 },
-      { in: 'main', track: 'phrase', pan: -0.5 },
+      { in: 'phrase', track: 'keys', pan: 0.2, law: 'balance' },
+      { in: 'main', track: 'phrase', pan: -0.5, law: 'balance' },
     ]);
     // The route keeps its position on every line, so the caveat comes
     // after it — two parenthetical groups back to back read as one.

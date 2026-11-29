@@ -7,6 +7,7 @@ import { reaches, type Reach } from '../model/levels.js';
 import type { Cable } from '../model/cables.js';
 import { generatorFor, type ExtraInput, type RunContext } from '../generators/index.js';
 import type { RemoteReads } from '../remote/cache.js';
+import { monoSources } from './mono.js';
 import { assertGenerated, deps, resolveLabel, type Graph, type GraphNode, type GeneratorNode } from './graph.js';
 
 // Action cache (project-core.md §3.5): outputs live in a content-addressed
@@ -562,7 +563,7 @@ export async function explain(
     node.spec.type === 'stem' && song && node.label.pkg === `${song.pkg}/track`
       ? {
           track: node.label.name,
-          reaches: reaches(song, node.label.name),
+          reaches: reaches(song, node.label.name, monoSources(project, song)),
           cables: song.cables.filter(
             (c) => c.sender === node.label.name || c.receiver === node.label.name,
           ),

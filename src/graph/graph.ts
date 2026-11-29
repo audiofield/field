@@ -7,7 +7,6 @@ import {
   genRef,
   genRefName,
   matchesPattern,
-  recordRefName,
   sharedAssetName,
   SHARED_ASSETS_PKG,
   SONG_OUTPUT_NAME,
@@ -21,6 +20,7 @@ import {
 import { chosenTake, committedFileResolver, type LoadedProject, type LoadedSong } from '../model/project.js';
 import type { Cable } from '../model/cables.js';
 import { generatorFor, type GeneratorSpec } from '../generators/index.js';
+import { monoSources } from './mono.js';
 import type { ResampleSpec } from '../generators/resample.js';
 import { entryRef, generatorName, partRenders, placedWindow, planTrack } from '../generators/stem.js';
 import {
@@ -351,41 +351,7 @@ export function buildGraph(project: LoadedProject): Graph {
       return committed === undefined ? undefined : headerRate(committed.base, committed.file);
     };
     const trackByName = new Map(song.tracks.map((f) => [f.data.name, f.data]));
-    // Whether a source is mono, the one case `pan_law: equal_power`
-    // changes: a one-channel file, or a track that sums only mono
-    // sources, each centred, through a chain that keeps them so. A
-    // panned placement gives its track two different sides. An effect
-    // that may widen it, a hosted plugin or a reverb, or a cable
-    // arriving, makes a track stereo, and so does anything this can't
-    // tell, such as a generator. Muted placements and silent cables are
-    // left out, because planFor leaves them out.
-    const monoMemo = new Map<string, boolean>();
-    const monoRef = (ref: string): boolean => {
-      const known = monoMemo.get(ref);
-      if (known !== undefined) return known;
-      monoMemo.set(ref, false); // a cycle, which validate refuses, is never mono
-      const shared = sharedAssetName(ref);
-      const placed = trackRefName(ref);
-      const rec = recordRefName(ref);
-      let mono = false;
-      if (shared !== undefined) mono = sharedByName.get(shared)?.channels === 1;
-      else if (assetByName.has(ref)) mono = assetByName.get(ref)!.channels === 1;
-      else if (rec !== undefined) {
-        const take = chosenTake(song.recordTakes.get(rec)?.data);
-        mono = take !== undefined && assetByName.get(take.asset)?.channels === 1;
-      } else if (placed !== undefined) {
-        const child = trackByName.get(placed);
-        const audible = child?.inputs.filter((e) => e.receive === undefined && !e.mute) ?? [];
-        mono =
-          child !== undefined &&
-          audible.length > 0 &&
-          !song.cables.some((c) => c.receiver === child.name && c.arrivals.length > 0) &&
-          child.inserts.every((i) => !isHostedInsert(i) && (i.effect === 'eq' || i.effect === 'limit')) &&
-          audible.every((e) => e.pan === 0 && monoRef(entryRef(e, child.name)));
-      }
-      monoMemo.set(ref, mono);
-      return mono;
-    };
+    const monoRef = monoSources(project, song);
     const rateMemo = new Map<string, number | undefined>();
     const sourceRate = (ref: string): number | undefined => {
       if (rateMemo.has(ref)) return rateMemo.get(ref);

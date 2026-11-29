@@ -215,6 +215,17 @@ inputs:
     pan_law: equal_power
 ```
 
+`field explain` names the law on a pan that renders by equal power, and
+keeps it apart from a balance pan of the same amount, because the two
+sound different. A placement that asks for `equal_power` over a stereo
+source balances, so `explain` reports it as a balance.
+
+```console
+$ field explain creek/track:lead-vocal
+...
+reaches: track:main 0.0 dB, pan -0.3 equal power
+```
+
 ## Inserts are content
 
 `inserts:` is the other half of the split: an insert chain is

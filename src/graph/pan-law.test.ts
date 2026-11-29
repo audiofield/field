@@ -9,6 +9,7 @@ import { check } from '../commands/check.js';
 import { createSong, createTrack } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
+import { formatReach } from '../model/levels.js';
 
 // `pan_law: equal_power` pans a mono source by equal power raised 3 dB,
 // as the Field app does, and a stereo source by the balance. A balance
@@ -117,6 +118,34 @@ describe('pan_law', () => {
     placing('main', '  - track: keys\n    mute: true\n  - track: room\n    pan: 1\n    pan_law: equal_power\n');
     expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
     expect(await clips('//songs/creek/track:main')).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
+  });
+
+  it('explains a mono track placed under two laws as two routes, naming the equal-power one', async () => {
+    await source('mono', 1);
+    await source('wide', 2);
+    createTrack(root, 'creek', 'voice');
+    createTrack(root, 'creek', 'pad');
+    placing('voice', '  - audio: mono\n');
+    placing('pad', '  - audio: wide\n');
+    placing(
+      'main',
+      '  - track: voice\n    pan: 1\n  - track: voice\n    pan: 1\n    pan_law: equal_power\n' +
+        '  - track: pad\n    pan: 1\n  - track: pad\n    pan: 1\n    pan_law: equal_power\n',
+    );
+    expect((await check(root)).ok).toBe(true);
+    const voice = (await explainLabel(root, '//songs/creek/track:voice')).levels!.reaches;
+    expect(voice.map((r) => [r.paths, r.pans.map((p) => p.law)])).toEqual([
+      [1, ['balance']],
+      [1, ['equal_power']],
+    ]);
+    expect(voice.map(formatReach)).toEqual([
+      'track:main 0.0 dB, pan 1',
+      'track:main 0.0 dB, pan 1 equal power',
+    ]);
+    // A stereo track balances whatever its placement says, so both of
+    // pad's placements are one route.
+    const pad = (await explainLabel(root, '//songs/creek/track:pad')).levels!.reaches;
+    expect(pad.map((r) => [r.paths, r.pans.map((p) => p.law)])).toEqual([[2, ['balance']]]);
   });
 
   it('plans the balance for a track that a reverb may widen', async () => {
