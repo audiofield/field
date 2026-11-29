@@ -308,7 +308,7 @@ goes where those rules let the app open the song and play the rest:
 | An `audio:` placement | An import, a comp, and a part, with `fade_in` and `fade_out` on the part | Plays it, without the fades |
 | A `record:` entry's takes | Takes in `audio/`, one comp holding them, picks for the chosen take | Shows them in the take view and plays the pick |
 | A MIDI take, a `notes:` part, a `generative:` or `supercollider:` entry | A part holding the entry's key and no `comp`; notes in `notes/`, variants in `audio/<name>/variants.yaml` | Skips the part, so the track plays nothing there |
-| A cable | A `send` insert on the sender and a receive on the receiver, with `tap: pre` where it taps before the chain | Plays a post-fader send; a pre tap plays as post |
+| A cable | A `send` insert on the sender, at the end of the chain it taps, and a receive on the receiver for each lane that plays the sender (§9.9) | Plays it at the same level and tap |
 | The song's `length` and `loop` | Keys in `song.yaml` | Ignores them |
 | A tempo or meter change | One plain addition per stretch, in id order | Plays each stretch at its tempo; a ramp plays as its first tempo |
 | `normalize: false` on an EQ | The key on the EQ's file | Plays the EQ compensated |
