@@ -1,23 +1,40 @@
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { loadProject, songNamed, SESSION_EXTENSION } from '../model/project.js';
+import { loadProject, projectPath, songNamed, SESSION_EXTENSION } from '../model/project.js';
 import { packageFiles } from '../package/write.js';
 
 // `field song convert <song>`: rewrite one of Field's songs as a song
 // package, songs/<song>.field/, the layout the Field app opens
 // (song-packages.md §9). The package is written beside the project's
-// cache first and moved into place whole, carrying the song's audio and
-// image with it, so an interrupted conversion leaves the song as it was.
+// cache first, from copies of the song's audio and image, and moved into
+// place whole, so an interrupted conversion never leaves the audio in
+// only one place it might lose.
 export function convertSong(root: string, name: string): { dir: string; version: number } {
   const project = loadProject(root);
   const song = songNamed(project, name);
   if (song === undefined) throw new Error(`no such song "${name}"`);
   if (song.package !== undefined) throw new Error(`${song.dir} is already a song package`);
+  // A track that didn't load is missing from the song, and converting
+  // what's left would drop it, so the song has to check first.
+  const errors = project.diagnostics.filter((d) => d.severity !== 'warning' && (d.file === song.dir || d.file.startsWith(`${song.dir}/`)));
+  if (errors.length > 0) {
+    throw new Error(`${song.dir} has errors, so converting it would drop what didn't load — fix them first (field check)`);
+  }
   const target = join(root, 'songs', `${name}${SESSION_EXTENSION}`);
   if (existsSync(target)) throw new Error(`songs/${name}${SESSION_EXTENSION} already exists`);
+  const work = join(root, '.field', 'convert');
+  const original = join(work, `${name}.original`);
+  if (existsSync(original)) {
+    throw new Error(
+      `an earlier conversion left the song in ${projectPath(root, original)} — move it back to ${song.dir} or delete it`,
+    );
+  }
 
   const { version, files } = packageFiles(project, song);
-  const staging = join(root, '.field', 'convert', name);
+  // The package is built from copies, so until it's in place the song's
+  // own files are untouched and a failed or interrupted build leaves
+  // nothing but a staging folder the next try replaces.
+  const staging = join(work, name);
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging, { recursive: true });
   for (const [path, text] of files) {
@@ -29,33 +46,13 @@ export function convertSong(root: string, name: string): { dir: string; version:
   const source = join(root, song.dir);
   for (const carried of ['audio', 'artwork.jpg']) {
     const from = join(source, carried);
-    if (!existsSync(from)) continue;
-    if (carried === 'audio') {
-      mkdirSync(join(staging, 'audio'), { recursive: true });
-      renameSync(from, join(staging, 'audio.files'));
-    } else {
-      renameSync(from, join(staging, carried));
-    }
+    if (existsSync(from)) cpSync(from, join(staging, carried), { recursive: true });
   }
-  mergeAudio(join(staging, 'audio.files'), join(staging, 'audio'));
-  rmSync(source, { recursive: true, force: true });
+  // The song moves aside before the package moves in, and goes only
+  // once the package is in place, so at every point one of them holds
+  // the audio.
+  renameSync(source, original);
   renameSync(staging, target);
+  rmSync(original, { recursive: true, force: true });
   return { dir: `songs/${name}${SESSION_EXTENSION}`, version };
-}
-
-// The song's audio folders, moved under the package's, where each
-// import's audio.yaml already waits for its file.
-function mergeAudio(from: string, into: string): void {
-  if (!existsSync(from)) return;
-  renameMerge(from, into);
-  rmSync(from, { recursive: true, force: true });
-}
-
-function renameMerge(from: string, into: string): void {
-  for (const name of readdirSync(from)) {
-    const src = join(from, name);
-    const dst = join(into, name);
-    if (statSync(src).isDirectory() && existsSync(dst)) renameMerge(src, dst);
-    else if (!existsSync(dst)) renameSync(src, dst);
-  }
 }

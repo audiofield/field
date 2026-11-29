@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -163,10 +163,64 @@ describe('field song convert', () => {
     expect(() => convertSong(root, 'creek')).toThrow(
       'songs/creek/tracks/keys.yaml: input 2: overlaps input 1, and a package plays one placement where two meet',
     );
-    trackFile('creek', 'keys', ['inputs:', '  - supercollider:', '      source: tone', '      seed: 1', '      duration: 1']);
+    writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
+    trackFile('creek', 'keys', ['inputs:', '  - supercollider:', '      source: tone.scd', '      seed: 1', '      duration: 1']);
     expect(() => convertSong(root, 'creek')).toThrow("plays a supercollider: render, which Field doesn't write yet");
     expect(existsSync(join(root, 'songs/creek/tracks/keys.yaml'))).toBe(true);
     expect(existsSync(join(root, 'songs/creek.field'))).toBe(false);
+  });
+
+  it('never loses the audio to an interrupted conversion, and says where an earlier one left the song', async () => {
+    await source('riff', 1000, () => 0.25);
+    // A conversion interrupted before its package moved in leaves its
+    // staging copy, which the next try replaces.
+    mkdirSync(join(root, '.field/convert/creek/audio'), { recursive: true });
+    convertSong(root, 'creek');
+    expect(existsSync(join(root, 'songs/creek.field/audio/riff/riff.wav'))).toBe(true);
+    expect(existsSync(join(root, '.field/convert/creek'))).toBe(false);
+
+    // One interrupted after the song moved aside leaves it there.
+    createSong(root, 'brook');
+    renameSync(join(root, 'songs/brook'), join(root, '.field/convert/brook.original'));
+    createSong(root, 'brook');
+    expect(() => convertSong(root, 'brook')).toThrow(
+      'an earlier conversion left the song in .field/convert/brook.original — move it back to songs/brook or delete it',
+    );
+    expect(existsSync(join(root, '.field/convert/brook.original/song.yaml'))).toBe(true);
+  });
+
+  it("refuses a song with a track that didn't load, before changing anything", async () => {
+    createTrack(root, 'creek', 'keys');
+    writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'name: keys\ninputs: [');
+    expect(() => convertSong(root, 'creek')).toThrow("songs/creek has errors, so converting it would drop what didn't load");
+    expect(readFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'utf8')).toBe('name: keys\ninputs: [');
+  });
+
+  it('refuses audio placed on the output, which a package places only tracks on', async () => {
+    await source('riff', 1000, () => 0.25);
+    trackFile('creek', 'master', ['inputs:', '  - audio: riff']);
+    expect(() => convertSong(root, 'creek')).toThrow('plays audio on the output, where a package places only tracks');
+  });
+
+  it("keeps a file's length at another rate, and places bars at the track's rate", async () => {
+    const path = join(root, '..', `field-convert-slow-${Date.now()}.wav`);
+    writeWavFloat32(path, 44100, [new Float32Array(44100).fill(0.25)]);
+    try {
+      await importAsset(root, 'creek', path, 'slow', { allowMismatch: true });
+    } finally {
+      rmSync(path, { force: true });
+    }
+    createTrack(root, 'creek', 'keys');
+    createTrack(root, 'creek', 'hi');
+    trackFile('creek', 'keys', ['inputs:', '  - audio: slow']);
+    trackFile('creek', 'hi', ['rate: 96000', 'inputs:', '  - audio: slow', '    at: [2]', '    duration: [1]']);
+    trackFile('creek', 'master', ['inputs:', '  - track: keys', '  - track: hi']);
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+    convertSong(root, 'creek');
+    // One second of a 44.1 kHz file is 48000 samples of a 48 kHz track,
+    // and bar 2 of a 96 kHz track is sample 192000, a bar long.
+    expect(tracks().get('keys')!.inputs[0]).toMatchObject({ at: 0, duration: 48000 });
+    expect(tracks().get('hi')!.inputs[0]).toMatchObject({ at: 192000, duration: 192000 });
   });
 
   describe.skipIf(binary === undefined)('rendered', () => {

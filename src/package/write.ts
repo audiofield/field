@@ -134,7 +134,6 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
   const assets = new Map((song.assets?.data.assets ?? []).map((a) => [a.name, a]));
   const written = new Set<string>();
   const trackNames = new Set(song.tracks.map((t) => t.data.name));
-  const tempoMap = new TempoMap(time.tempo, songRate);
 
   for (const file of song.tracks) {
     const track: Track = file.data;
@@ -142,6 +141,9 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
     const isOutput = track.name === SONG_OUTPUT_NAME;
     const lanes = track.inputs.filter((e) => e.track !== undefined);
     const rate = track.rate ?? songRate;
+    // A musical window projects at the rate the track renders at, as the
+    // graph projects it.
+    const tempoMap = new TempoMap(time.tempo, rate);
     files.set(
       `${folder}/track.yaml`,
       yamlText({
@@ -179,6 +181,9 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
     track.inputs.forEach((entry, i) => {
       if (entry.track !== undefined) return;
       const what = `${file.path}: input ${i + 1}`;
+      if (entry.audio !== undefined && isOutput) {
+        return refuse(what, 'plays audio on the output, where a package places only tracks — move it onto a track of its own');
+      }
       if (entry.audio === undefined) {
         if (entry.record !== undefined) return refuse(what, "is a record: entry, which Field doesn't write yet");
         return refuse(what, `plays ${entryKind(entry)}, which Field doesn't write yet`);
@@ -191,8 +196,18 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
       if (entry.pan !== 0) return refuse(what, "pans inside its track, which a package can't hold");
       const toSamples = (t: number) => (entry.anchor === 'absolute' ? t : tempoMap.ticksToSamples(t));
       const start = toSamples(entry.at);
+      // source_offset and slip count the file's own samples, which a file
+      // at another rate holds a different number of, so the window's
+      // length and the silence before the file convert from its rate.
+      const fileRate = asset.sample_rate ?? rate;
+      const read = entry.source_offset - entry.slip;
+      const toTrack = (fileSamples: number) => Math.round((fileSamples * rate) / fileRate);
       const length =
-        entry.duration !== undefined ? toSamples(entry.at + entry.duration) - start : (asset.frames ?? undefined);
+        entry.duration !== undefined
+          ? toSamples(entry.at + entry.duration) - start
+          : asset.frames !== undefined
+            ? toTrack(Math.max(0, asset.frames - read))
+            : undefined;
       if (length === undefined) return refuse(what, `plays ${asset.file}, whose length isn't in the ledger`);
       for (const other of placed) {
         if (start < other.end && other.start < start + length) {
@@ -211,14 +226,17 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
       // window reads the file from source_offset − slip. Before the file's
       // first sample it plays silence, which the comp holds by starting
       // the file later.
-      const read = entry.source_offset - entry.slip;
       files.set(
         `comps/${id}.yaml`,
         yamlText({
           inputs: [
             read >= 0
               ? { audio: asset.name, ...(read !== 0 ? { source_offset: read } : {}), duration: flicks(length) }
-              : { audio: asset.name, at: flicks(-read), duration: flicks(Math.max(0, length + read)) },
+              : {
+                  audio: asset.name,
+                  at: flicksOf(-read, fileRate),
+                  duration: Math.max(0, flicks(length) - flicksOf(-read, fileRate)),
+                },
           ],
         }),
       );
