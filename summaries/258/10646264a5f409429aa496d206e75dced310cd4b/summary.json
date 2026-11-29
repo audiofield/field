@@ -1,0 +1,147 @@
+{
+ "version": 1,
+ "name": "Song package recording",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 258,
+  "title": "Record into a song package: any track arms, and each take lands as its own audio, comp, and part on top",
+  "head": "10646264a5f409429aa496d206e75dced310cd4b",
+  "headRef": "package-record",
+  "base": "a678d48c253a61186faa8b6fae4fec9995ee452b",
+  "baseRef": "package-edits",
+  "basePr": 257
+ },
+ "overview": {
+  "summary": [
+   "Recording produces a temporary transaction until its audio and placement become part of the song. This change lets non-output audio tracks in a song package accept those takes without an authored <code>record:</code> entry.",
+   "Each take becomes a pinned audio file, a comp that selects the file, and a part that places the comp on its track. A raised timestamp makes the newest overlapping part play on top. Positions use flicks, the package's unit of time.",
+   "Five earlier findings are verified fixed, including source placement, preflight restrictions, recovery before a part exists, and documentation. The direct cross-track and stamped-move cases now refuse. The existing P1 remains because another part can reference the take's own comp, which the scan skips; a separate collection-parsing P2 can also block landing."
+  ],
+  "cards": [
+   {
+    "id": "verification",
+    "title": "Validation and review result",
+    "html": "<ul class=\"tight\"><li>CLI build, typecheck, project validation, and whitespace checks passed on the published head.</li><li>83 affected package, landing, preflight, and model tests passed on the latest push. The broader native capture and monitoring run at f9248f1 passed 115 tests with one expected MIDI-source skip; those paths are unchanged by this push.</li><li>Temporary packages reproduce completed audio overwrite through a reused comp, and an unused malformed comp that throws during landing.</li><li>Physical recording hardware, the full suite, Linux, and Windows were not exercised.</li></ul>"
+   },
+   {
+    "id": "record-files",
+    "title": "What each file does",
+    "html": "<ul class=\"tight\"><li><b>Audio record:</b> the file hash, WAV facts, device, input, and source position beside the WAV.</li><li><b>Comp:</b> the recording window and any file offset needed to skip audio before the song begins.</li><li><b>Part:</b> the source and position on the track, with the timestamp that decides which overlapping take plays.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "source",
+   "title": "Share the package source origin",
+   "kicker": "Convert song time back to source time",
+   "intro": [
+    "A package's time addition names a source and the position where the song begins on it. The reader and recording writer share that origin, so a new take uses the same coordinates as existing parts."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/read.ts",
+     "note": "Exposes the source and start of the same plain addition the package reader selects.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 122,
+       "text": "Temporary packages on source s2, and on s1 or s7 with nonzero range starts, now load a take at its expected song frame 47880."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "files",
+   "title": "Write the take before its references",
+   "kicker": "Audio record, comp, then part",
+   "intro": [
+    "A package keeps each take's metadata beside its audio. The writer adds a comp, which selects that audio, before adding the part that places the comp. Existing parts stay on disk; the new part receives the highest raised timestamp."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "note": "Exports the existing YAML serializer so recording files use the package's flow-map formatting."
+    },
+    {
+     "path": "src/package/edit.ts",
+     "note": "Writes the audio metadata, comp, and topmost part without rewriting surrounding package files."
+    }
+   ]
+  },
+  {
+   "id": "landing",
+   "title": "Preflight the target and guard take ownership",
+   "kicker": "Reject unsupported targets and distinguish recovery from collision",
+   "intro": [
+    "The arming lookup supplies a synthetic record entry for a package audio track. Output and instrument tracks refuse before capture. Landing retries partial writes, but completed audio must keep its identity when parts move or reuse a comp. The guard scans part names, other comps, and the original recording-track metadata; it still needs incoming references to its own comp and tolerant collection parsing."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/land.ts",
+     "note": "Selects the package recording path, validates its target, and converts a finalized transaction into package files.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 61,
+       "text": "Output and instrument targets still refuse before a recording transaction is created."
+      },
+      {
+       "kind": "flag",
+       "line": 398,
+       "text": "Skipping the take's own comp misses a completed take selected by a different part ID. A valid phrase part can keep that comp alive while a colliding transaction overwrites its WAV and changes playback."
+      },
+      {
+       "kind": "flag",
+       "line": 400,
+       "text": "The guard assumes every inputs value is an array. An unused comp with inputs: {} passes the reader and check, but causes any new recording to fail during landing with .some is not a function."
+      },
+      {
+       "kind": "verify",
+       "line": 394,
+       "text": "Both the direct cross-track collision and a stamped part move now refuse before writes, preserving the original WAV byte for byte."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "coverage",
+   "title": "Describe and test package recording",
+   "kicker": "Happy paths, refusal boundaries, and recovery",
+   "intro": [
+    "The package tests cover latency, overlap priority, source positions, unsupported targets, retry, and direct and moved-part collisions. The living documentation states the preflight exceptions. Remaining flags concern reuse of the take's own comp and scanning unrelated malformed comp inputs."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/record.test.ts",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All nine package-recording tests passed, including the direct collision and stamped-move regressions. Separate reused-comp and tolerant-parser probes expose the remaining failures."
+      }
+     ]
+    },
+    {
+     "path": "docs/project-model.md",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 244,
+       "text": "The documentation now names the output and instrument-track exceptions and says both refuse before capture, matching preflight behavior."
+      }
+     ]
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md"
+    }
+   ]
+  }
+ ]
+}
