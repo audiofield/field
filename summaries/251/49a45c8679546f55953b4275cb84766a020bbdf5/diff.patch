@@ -1,0 +1,779 @@
+diff --git a/docs/tracks.md b/docs/tracks.md
+index ee7afb53..a6c38ca2 100644
+--- a/docs/tracks.md
++++ b/docs/tracks.md
+@@ -114,7 +114,7 @@ An entry carries three independent, non-destructive offsets:
+    window's boundaries.
+ 
+ Beyond the offsets, an entry can carry `duration`, `fade_in` and
+-`fade_out`, `gain_db` and `pan`, `mute`, a `loop:` map, and an optional
++`fade_out`, `gain_db`, `pan` and `pan_law`, `mute`, a `loop:` map, and an optional
+ `id` — the handle automation attaches to. Every edit is a diff.
+ 
+ `mute: true` takes the placement out of the mix while leaving it, and
+@@ -190,6 +190,42 @@ gains along each path to a root and *listing* the pans it passes: a
+ track carries no level, so the answer only exists spread across the
+ placements above it.
+ 
++`pan_law` says how a mono source pans. The default, `balance`, is the
++law above. `equal_power` pans a mono source by equal power raised
++3 dB: each side plays at √2 · cos θ and √2 · sin θ, for θ = (pan + 1) ·
++π/4, so the centre stays at unity and a hard pan is 3 dB up on the near
++side. A stereo source always balances, whatever the placement says. A
++source is mono when it is a one-channel file or recorded take, or a
++track whose every unmuted placement is a centred mono source and whose
++chain holds only `eq` and `limit`. A panned placement gives the track
++two different sides, a reverb or a hosted plugin may widen it, and a
++cable arriving adds a second signal, so any of them makes the track
++stereo. A muted placement, or a cable whose every sender placement is
++muted, plays nothing and leaves the track as it was.
++`field fmt` keeps `pan_law: balance` where you wrote it, and a
++placement that balances renders exactly as one with no `pan_law`. The
++Field app on iOS writes `pan_law: equal_power` on a lane that pans that
++way.
++
++```yaml
++# songs/creek/tracks/main.yaml
++inputs:
++  - track: lead-vocal
++    pan: -0.3
++    pan_law: equal_power
++```
++
++`field explain` names the law on a pan that renders by equal power, and
++keeps it apart from a balance pan of the same amount, because the two
++sound different. A placement that asks for `equal_power` over a stereo
++source balances, so `explain` reports it as a balance.
++
++```console
++$ field explain creek/track:lead-vocal
++...
++reaches: track:main 0.0 dB, pan -0.3 equal power
++```
++
+ ## Inserts are content
+ 
+ `inserts:` is the other half of the split: an insert chain is
+diff --git a/native/audiod/src/dsp/mixdown.cpp b/native/audiod/src/dsp/mixdown.cpp
+index b1f001fa..4ee7febf 100644
+--- a/native/audiod/src/dsp/mixdown.cpp
++++ b/native/audiod/src/dsp/mixdown.cpp
+@@ -62,7 +62,7 @@ std::vector<std::vector<float>> sumClips (const std::vector<std::vector<std::vec
+         // Same law the mix faders use, one function, so a placement and a
+         // fader cannot drift into two different centres.
+         double balanceL = 1.0, balanceR = 1.0;
+-        balanceGains (clip.pan, balanceL, balanceR);
++        panGains (clip.pan, clip.equalPower, balanceL, balanceR);
+ 
+         for (long i = 0; i < clip.duration; ++i)
+         {
+@@ -93,6 +93,18 @@ void balanceGains (double pan, double& left, double& right)
+     right = pan < 0.0 ? std::cos ((-pan * std::numbers::pi) / 2.0) : 1.0;
+ }
+ 
++void panGains (double pan, bool equalPower, double& left, double& right)
++{
++    if (! equalPower || pan == 0.0)
++    {
++        balanceGains (pan, left, right);
++        return;
++    }
++    const double angle = (pan + 1.0) * std::numbers::pi / 4.0;
++    left = std::sqrt (2.0) * std::cos (angle);
++    right = std::sqrt (2.0) * std::sin (angle);
++}
++
+ void applyDeclaredLength (std::vector<std::vector<float>>& channels, long declared, bool loop)
+ {
+     if (declared < 0)
+diff --git a/native/audiod/src/dsp/mixdown.h b/native/audiod/src/dsp/mixdown.h
+index dc7f4a59..d294de08 100644
+--- a/native/audiod/src/dsp/mixdown.h
++++ b/native/audiod/src/dsp/mixdown.h
+@@ -30,6 +30,10 @@ struct PlacedClip
+     // a plan means centred: the control plane omits it when zero so that
+     // adding pan did not re-key every stem ever rendered.
+     double pan = 0.0;
++    // Equal power raised 3 dB instead of the balance (`pan_law:
++    // equal_power`). The control plane sets it only on a clip whose
++    // source is mono, the one case where the law differs.
++    bool equalPower = false;
+     // Kept as doubles because they are divisors in the fade ramps, and the
+     // reference computes those in floating point. Integer division here
+     // would quietly floor every partial ramp to zero.
+@@ -46,6 +50,11 @@ std::vector<std::vector<float>> sumClips (const std::vector<std::vector<std::vec
+ // taper of the opposite side toward the edges.
+ void balanceGains (double pan, double& left, double& right);
+ 
++// Each side's gain at `pan` under the placement's law: the balance, or
++// for `pan_law: equal_power` equal power raised 3 dB, √2·cos θ and √2·sin θ
++// for θ = (pan + 1)·π/4, which is unity at centre and +3 dB hard over.
++void panGains (double pan, bool equalPower, double& left, double& right);
++
+ // The declared length, applied last — after the master chain, so even a
+ // tail the chain grew respects the bar line. With `loop`, the overhang
+ // folds back onto the start (one pass of the infinite performance);
+diff --git a/native/audiod/src/live.cpp b/native/audiod/src/live.cpp
+index 3f9ea376..06761cbb 100644
+--- a/native/audiod/src/live.cpp
++++ b/native/audiod/src/live.cpp
+@@ -14,7 +14,7 @@ namespace field
+ {
+ namespace
+ {
+-constexpr int liveSessionVersion = 4; // session.ts SESSION_VERSION
++constexpr int liveSessionVersion = 5; // session.ts SESSION_VERSION
+ constexpr int engineBlock = 512; // internal granularity; output is block-size invariant
+ 
+ double requireNumber (const juce::var& object, const char* key, const char* what)
+@@ -144,6 +144,7 @@ LiveSession::LiveSession (const juce::var& session, const juce::File& projectRoo
+             window.gainDb = requireNumber (input, "gain_db", "window");
+             const auto pan = input.getProperty ("pan", juce::var());
+             window.pan = pan.isVoid() ? 0.0 : (double) pan;
++            window.equalPower = input.getProperty ("pan_law", juce::var()).toString() == "equal_power";
+             window.fadeIn = (juce::int64) requireNumber (input, "fade_in", "window");
+             window.fadeOut = (juce::int64) requireNumber (input, "fade_out", "window");
+             if (window.start < 0 || window.duration < 0)
+@@ -580,7 +581,7 @@ void LiveSession::renderOverlay (int n)
+     {
+         const double baseGain = std::pow (10.0, window.gainDb / 20.0);
+         double balanceL = 1.0, balanceR = 1.0;
+-        dsp::balanceGains (window.pan, balanceL, balanceR);
++        dsp::panGains (window.pan, window.equalPower, balanceL, balanceR);
+         for (int i = 0; i < n; ++i)
+         {
+             const double g = window.overlayRampStart < 0
+@@ -813,7 +814,7 @@ void LiveSession::mixInputBlock (Track& track,
+ 
+         const double baseGain = std::pow (10.0, window.gainDb / 20.0);
+         double balanceL = 1.0, balanceR = 1.0;
+-        dsp::balanceGains (window.pan, balanceL, balanceR);
++        dsp::panGains (window.pan, window.equalPower, balanceL, balanceR);
+ 
+         for (juce::int64 at = overlapStart; at < overlapEnd; ++at)
+         {
+diff --git a/native/audiod/src/live.h b/native/audiod/src/live.h
+index 8494157a..6e642039 100644
+--- a/native/audiod/src/live.h
++++ b/native/audiod/src/live.h
+@@ -160,6 +160,7 @@ class LiveSession
+         juce::int64 readOffset = 0;
+         double gainDb = 0.0;
+         double pan = 0.0;
++        bool equalPower = false; // pan_law: equal_power, on a mono source
+         juce::int64 fadeIn = 0;
+         juce::int64 fadeOut = 0;
+         juce::int64 compDelay = 0;
+diff --git a/native/audiod/src/plan.cpp b/native/audiod/src/plan.cpp
+index 3e1fb353..f5861ed8 100644
+--- a/native/audiod/src/plan.cpp
++++ b/native/audiod/src/plan.cpp
+@@ -405,8 +405,14 @@ void validatePlan (const juce::var& plan)
+                            // when centred; a plan that names it must still
+                            // name a real balance.
+                            { "pan", Kind::number, false, -1.0, 1.0 },
++                           { "pan_law", Kind::string, false },
+                            { "fade_in", Kind::integer, true, 0.0 },
+                            { "fade_out", Kind::integer, true, 0.0 } });
++            // The balance is the default and is never written, so the one
++            // law a plan can name is the other.
++            const auto panLaw = clips[i].getProperty ("pan_law", juce::var());
++            if (! panLaw.isVoid() && panLaw.toString() != "equal_power")
++                fail (clipPath + ".pan_law", "expected \"equal_power\"");
+             // The same fit the control plane checks on the way in
+             // (model/project.ts): fades that overlap would each be
+             // scaling the other's samples.
+diff --git a/native/audiod/src/render.cpp b/native/audiod/src/render.cpp
+index cb90ec23..cf5ad618 100644
+--- a/native/audiod/src/render.cpp
++++ b/native/audiod/src/render.cpp
+@@ -224,6 +224,7 @@ void renderStem (const juce::var& plan, const std::string& output, double sample
+             // it is here at all, so this reads a value it can trust.
+             const auto pan = entry.getProperty ("pan", juce::var());
+             clip.pan = pan.isVoid() ? 0.0 : (double) pan;
++            clip.equalPower = entry.getProperty ("pan_law", juce::var()).toString() == "equal_power";
+             clip.fadeIn = requireNumber (entry, "fade_in", "clip");
+             clip.fadeOut = requireNumber (entry, "fade_out", "clip");
+             clips.push_back (clip);
+diff --git a/src/audiod/session.ts b/src/audiod/session.ts
+index 5cf6c2e3..0586be27 100644
+--- a/src/audiod/session.ts
++++ b/src/audiod/session.ts
+@@ -19,7 +19,9 @@ import { z } from 'zod';
+ // chunk 2); an older engine has no way to run one.
+ // 4: input windows (live-supercollider.md chunk 1); an older engine
+ // would refuse the window's shape, and must refuse the session first.
+-export const SESSION_VERSION = 4;
++// 5: a window's `pan_law`, which an older engine would ignore and play
++// as a balance.
++export const SESSION_VERSION = 5;
+ 
+ // One placed window, mirroring the render plan's clip exactly — same
+ // fields, same units, same omit-when-centred pan rule — except that the
+@@ -36,6 +38,7 @@ const windowFields = {
+   read_offset: z.number().int(),
+   gain_db: z.number(),
+   pan: z.number().min(-1).max(1).optional(),
++  pan_law: z.literal('equal_power').optional(),
+   fade_in: z.number().int().min(0),
+   fade_out: z.number().int().min(0),
+ };
+diff --git a/src/generators/stem.ts b/src/generators/stem.ts
+index f231e6e9..ec7f335b 100644
+--- a/src/generators/stem.ts
++++ b/src/generators/stem.ts
+@@ -112,6 +112,9 @@ export interface PlacedClip {
+   // re-key every stem in every project for a field none of them set. Same
+   // rule `inserts` follows (nested-tracks.md §1.13).
+   pan?: number;
++  // Present only as `equal_power`, on a panned clip whose source is mono
++  // (planTrack), so every clip that balances keeps the key it had.
++  pan_law?: 'equal_power';
+   fade_in: number; // samples, linear, from the window start
+   fade_out: number; // samples, linear, to the window end
+ }
+@@ -360,6 +363,9 @@ export function planTrack(
+   // The render each repetition of a placed part plays, by the entry's
+   // ref (partRenders).
+   repetitionRefs: Map<string, string[]> = new Map(),
++  // The raw refs whose sources are mono, where `pan_law: equal_power`
++  // changes what a panned clip plays (graph.ts monoRef).
++  monoRefs: ReadonlySet<string> = new Set(),
+ ): StemSpec {
+   const converted = (raw: string): string => convertBySource.get(raw)?.ref ?? raw;
+   const refFor = (e: InputEntry): string => converted(entryRef(e, track.name));
+@@ -412,6 +418,10 @@ export function planTrack(
+     });
+   const sources = [...committed, ...buildable];
+   const inputIndex = new Map(sources.map((ref, i): [string, number] => [ref, i]));
++  const lawFor = (entry: InputEntry): Pick<PlacedClip, 'pan_law'> =>
++    entry.pan_law === 'equal_power' && entry.pan !== 0 && monoRefs.has(entryRef(entry, track.name))
++      ? { pan_law: 'equal_power' }
++      : {};
+   const placed = placeable.flatMap((entry): PlacedClip[] => {
+     const input = inputIndex.get(refFor(entry))!;
+     const loop = entry.loop?.enabled ? entry.loop : undefined;
+@@ -420,6 +430,7 @@ export function planTrack(
+       return expandLoop(entry, loop, tempoMap, frames, readOffsetFor(entry)).map((rep, k) => ({
+         input: inputIndex.get(repetitionRef(entry, k))!,
+         ...rep,
++        ...lawFor(entry),
+       }));
+     }
+     const { start, duration } = placedWindow(entry, tempoMap);
+@@ -431,6 +442,7 @@ export function planTrack(
+         read_offset: readOffsetFor(entry),
+         gain_db: entry.gain_db,
+         ...(entry.pan !== 0 ? { pan: entry.pan } : {}),
++        ...lawFor(entry),
+         fade_in: entry.fade_in,
+         fade_out: entry.fade_out,
+       },
+@@ -468,6 +480,7 @@ export function planTrack(
+       (a.duration ?? -1) - (b.duration ?? -1) ||
+       a.gain_db - b.gain_db ||
+       (a.pan ?? 0) - (b.pan ?? 0) ||
++      Number(a.pan_law !== undefined) - Number(b.pan_law !== undefined) ||
+       a.fade_in - b.fade_in ||
+       a.fade_out - b.fade_out,
+   );
+diff --git a/src/graph/build.ts b/src/graph/build.ts
+index e50c67e9..34a3b54c 100644
+--- a/src/graph/build.ts
++++ b/src/graph/build.ts
+@@ -7,6 +7,7 @@ import { reaches, type Reach } from '../model/levels.js';
+ import type { Cable } from '../model/cables.js';
+ import { generatorFor, type ExtraInput, type RunContext } from '../generators/index.js';
+ import type { RemoteReads } from '../remote/cache.js';
++import { monoSources } from './mono.js';
+ import { assertGenerated, deps, resolveLabel, type Graph, type GraphNode, type GeneratorNode } from './graph.js';
+ 
+ // Action cache (project-core.md §3.5): outputs live in a content-addressed
+@@ -562,7 +563,7 @@ export async function explain(
+     node.spec.type === 'stem' && song && node.label.pkg === `${song.pkg}/track`
+       ? {
+           track: node.label.name,
+-          reaches: reaches(song, node.label.name),
++          reaches: reaches(song, node.label.name, monoSources(project, song)),
+           cables: song.cables.filter(
+             (c) => c.sender === node.label.name || c.receiver === node.label.name,
+           ),
+diff --git a/src/graph/graph.ts b/src/graph/graph.ts
+index e8f36ade..50fb15a4 100644
+--- a/src/graph/graph.ts
++++ b/src/graph/graph.ts
+@@ -20,6 +20,7 @@ import {
+ import { chosenTake, committedFileResolver, type LoadedProject, type LoadedSong } from '../model/project.js';
+ import type { Cable } from '../model/cables.js';
+ import { generatorFor, type GeneratorSpec } from '../generators/index.js';
++import { monoSources } from './mono.js';
+ import type { ResampleSpec } from '../generators/resample.js';
+ import { entryRef, generatorName, partRenders, placedWindow, planTrack } from '../generators/stem.js';
+ import {
+@@ -350,6 +351,7 @@ export function buildGraph(project: LoadedProject): Graph {
+       return committed === undefined ? undefined : headerRate(committed.base, committed.file);
+     };
+     const trackByName = new Map(song.tracks.map((f) => [f.data.name, f.data]));
++    const monoRef = monoSources(project, song);
+     const rateMemo = new Map<string, number | undefined>();
+     const sourceRate = (ref: string): number | undefined => {
+       if (rateMemo.has(ref)) return rateMemo.get(ref);
+@@ -537,6 +539,12 @@ export function buildGraph(project: LoadedProject): Graph {
+           cableIns,
+           hosted,
+           repetitionRefs,
++          new Set(
++            planned.inputs
++              .filter((e) => e.pan_law === 'equal_power' && e.receive === undefined)
++              .map((e) => entryRef(e, planned.name))
++              .filter(monoRef),
++          ),
+         );
+       };
+       for (const track of renderable) {
+diff --git a/src/graph/live.ts b/src/graph/live.ts
+index ac00b406..f252d91b 100644
+--- a/src/graph/live.ts
++++ b/src/graph/live.ts
+@@ -68,6 +68,7 @@ interface StemLike {
+     read_offset: number;
+     gain_db: number;
+     pan?: number;
++    pan_law?: 'equal_power';
+     fade_in: number;
+     fade_out: number;
+   }[];
+@@ -450,6 +451,7 @@ export async function compileSession(
+         read_offset: clip.read_offset,
+         gain_db: clip.gain_db,
+         ...(clip.pan !== undefined ? { pan: clip.pan } : {}),
++        ...(clip.pan_law !== undefined ? { pan_law: clip.pan_law } : {}),
+         fade_in: clip.fade_in,
+         fade_out: clip.fade_out,
+       };
+diff --git a/src/graph/mono.ts b/src/graph/mono.ts
+new file mode 100644
+index 00000000..4d2b3168
+--- /dev/null
++++ b/src/graph/mono.ts
+@@ -0,0 +1,50 @@
++import { recordRefName, sharedAssetName, trackRefName } from '../labels.js';
++import { chosenTake, type LoadedProject, type LoadedSong } from '../model/project.js';
++import { entryRef } from '../generators/stem.js';
++import { isHostedInsert } from '../schema/index.js';
++
++// Whether a source renders mono, the one case `pan_law: equal_power`
++// changes: a one-channel file or chosen take, or a track that sums only
++// mono sources, each centred, through a chain that keeps them so. A
++// panned placement gives its track two different sides. An effect that
++// may widen a track, a hosted plugin or a reverb, or a cable arriving,
++// makes it stereo, and so does anything this can't tell, such as a
++// generator. Muted placements and silent cables are left out, because
++// the plan leaves them out (graph.ts planFor).
++//
++// The graph plans with this and `explain` reports levels with it, so
++// the law a route is said to pan by is the law its render pans by.
++export function monoSources(project: LoadedProject, song: LoadedSong): (ref: string) => boolean {
++  const channelsOf = new Map<string, number | undefined>();
++  for (const asset of song.assets?.data.assets ?? []) channelsOf.set(asset.name, asset.channels);
++  const sharedChannels = new Map(project.shared?.data.assets.map((a) => [a.name, a.channels]) ?? []);
++  const trackByName = new Map(song.tracks.map((f) => [f.data.name, f.data]));
++  const memo = new Map<string, boolean>();
++  const mono = (ref: string): boolean => {
++    const known = memo.get(ref);
++    if (known !== undefined) return known;
++    memo.set(ref, false); // a cycle, which validate refuses, is never mono
++    const shared = sharedAssetName(ref);
++    const placed = trackRefName(ref);
++    const rec = recordRefName(ref);
++    let result = false;
++    if (shared !== undefined) result = sharedChannels.get(shared) === 1;
++    else if (channelsOf.has(ref)) result = channelsOf.get(ref) === 1;
++    else if (rec !== undefined) {
++      const take = chosenTake(song.recordTakes.get(rec)?.data);
++      result = take !== undefined && channelsOf.get(take.asset) === 1;
++    } else if (placed !== undefined) {
++      const child = trackByName.get(placed);
++      const audible = child?.inputs.filter((e) => e.receive === undefined && !e.mute) ?? [];
++      result =
++        child !== undefined &&
++        audible.length > 0 &&
++        !song.cables.some((c) => c.receiver === child.name && c.arrivals.length > 0) &&
++        child.inserts.every((i) => !isHostedInsert(i) && (i.effect === 'eq' || i.effect === 'limit')) &&
++        audible.every((e) => e.pan === 0 && mono(entryRef(e, child.name)));
++    }
++    memo.set(ref, result);
++    return result;
++  };
++  return mono;
++}
+diff --git a/src/graph/pan-law.test.ts b/src/graph/pan-law.test.ts
+new file mode 100644
+index 00000000..3369156b
+--- /dev/null
++++ b/src/graph/pan-law.test.ts
+@@ -0,0 +1,199 @@
++import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { daemonBinary } from '../audiod/client.js';
++import { readWav, writeWavFloat32 } from '../audio/wav.js';
++import { buildLabels, explainLabel } from '../commands/build.js';
++import { check } from '../commands/check.js';
++import { createSong, createTrack } from '../commands/create.js';
++import { importAsset } from '../commands/import.js';
++import { init } from '../commands/init.js';
++import { formatReach } from '../model/levels.js';
++
++// `pan_law: equal_power` pans a mono source by equal power raised 3 dB,
++// as the Field app does, and a stereo source by the balance. A balance
++// placement keeps the key it had before the law existed.
++
++const binary = (() => {
++  try {
++    return daemonBinary();
++  } catch {
++    return undefined;
++  }
++})();
++
++let root: string;
++
++beforeEach(() => {
++  root = mkdtempSync(join(tmpdir(), 'field-pan-law-'));
++  init({ dir: root, name: 'pan' });
++  createSong(root, 'creek');
++});
++
++afterEach(() => {
++  rmSync(root, { recursive: true, force: true });
++});
++
++async function source(name: string, channels: number): Promise<void> {
++  const path = join(root, '..', `field-pan-${name}-${Date.now()}.wav`);
++  writeWavFloat32(path, 48000, Array.from({ length: channels }, () => new Float32Array(4800).fill(0.5)));
++  try {
++    await importAsset(root, 'creek', path, name);
++  } finally {
++    rmSync(path, { force: true });
++  }
++}
++
++function placing(track: string, entry: string): void {
++  writeFileSync(join(root, 'songs/creek/tracks', `${track}.yaml`), `name: ${track}\ninputs:\n${entry}`);
++}
++
++const clips = async (label: string) =>
++  (await explainLabel(root, label)).parameters?.['clips'] as { pan?: number; pan_law?: string }[];
++
++// The sample the middle of the render plays on each side.
++function sides(track: string): [number, number] {
++  const wav = readWav(join(root, '.field/out/songs/creek/track', `${track}.wav`));
++  return [wav.channels[0]![2400]!, wav.channels[1]![2400]!];
++}
++
++const theta = (pan: number) => ((pan + 1) * Math.PI) / 4;
++
++describe('pan_law', () => {
++  it('plans equal power only on a panned clip over a mono file', async () => {
++    await source('mono', 1);
++    await source('wide', 2);
++    createTrack(root, 'creek', 'a');
++    placing('a', '  - audio: mono\n    pan: -0.5\n    pan_law: equal_power\n  - audio: wide\n    pan: -0.5\n    pan_law: equal_power\n  - audio: mono\n    pan_law: equal_power\n');
++    expect((await check(root)).ok).toBe(true);
++    const planned = await clips('//songs/creek/track:a');
++    expect(planned.filter((c) => c.pan_law === 'equal_power')).toEqual([expect.objectContaining({ pan: -0.5 })]);
++  });
++
++  it('keeps a balance placement keyed as it was, with no pan_law in its plan', async () => {
++    await source('mono', 1);
++    createTrack(root, 'creek', 'a');
++    placing('a', '  - audio: mono\n    pan: -0.5\n');
++    const before = (await explainLabel(root, '//songs/creek/track:a')).actionKey;
++    expect(before).toMatch(/^[0-9a-f]{64}$/);
++    placing('a', '  - audio: mono\n    pan: -0.5\n    pan_law: balance\n');
++    const after = await explainLabel(root, '//songs/creek/track:a');
++    expect(after.actionKey).toBe(before);
++    expect(JSON.stringify(after.parameters)).not.toContain('pan_law');
++  });
++
++  it('carries the law through a track whose placements are all mono', async () => {
++    await source('mono', 1);
++    createTrack(root, 'creek', 'voice');
++    placing('voice', '  - audio: mono\n');
++    placing('main', '  - track: voice\n    pan: 0.25\n    pan_law: equal_power\n');
++    expect(await clips('//songs/creek/track:main')).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
++  });
++
++  it('plans the balance for a track that pans a mono file inside itself', async () => {
++    await source('mono', 1);
++    createTrack(root, 'creek', 'voice');
++    placing('voice', '  - audio: mono\n    pan: -0.5\n');
++    placing('main', '  - track: voice\n    pan: 0.25\n    pan_law: equal_power\n');
++    expect(await clips('//songs/creek/track:main')).toEqual([expect.not.objectContaining({ pan_law: 'equal_power' })]);
++  });
++
++  it('reads a track as mono when only a muted placement in it is stereo', async () => {
++    await source('mono', 1);
++    await source('wide', 2);
++    createTrack(root, 'creek', 'voice');
++    placing('voice', '  - audio: mono\n  - audio: wide\n    mute: true\n');
++    placing('main', '  - track: voice\n    pan: 1\n    pan_law: equal_power\n');
++    expect(await clips('//songs/creek/track:main')).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
++  });
++
++  it('reads a track as mono when the only cable into it is silent', async () => {
++    await source('mono', 1);
++    await source('wide', 2);
++    createTrack(root, 'creek', 'keys');
++    createTrack(root, 'creek', 'room');
++    writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'name: keys\nsends:\n  verb: {}\ninputs:\n  - audio: wide\n');
++    placing('room', '  - audio: mono\n  - receive: verb\n');
++    placing('main', '  - track: keys\n    mute: true\n  - track: room\n    pan: 1\n    pan_law: equal_power\n');
++    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
++    expect(await clips('//songs/creek/track:main')).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
++  });
++
++  it('explains a mono track placed under two laws as two routes, naming the equal-power one', async () => {
++    await source('mono', 1);
++    await source('wide', 2);
++    createTrack(root, 'creek', 'voice');
++    createTrack(root, 'creek', 'pad');
++    placing('voice', '  - audio: mono\n');
++    placing('pad', '  - audio: wide\n');
++    placing(
++      'main',
++      '  - track: voice\n    pan: 1\n  - track: voice\n    pan: 1\n    pan_law: equal_power\n' +
++        '  - track: pad\n    pan: 1\n  - track: pad\n    pan: 1\n    pan_law: equal_power\n',
++    );
++    expect((await check(root)).ok).toBe(true);
++    const voice = (await explainLabel(root, '//songs/creek/track:voice')).levels!.reaches;
++    expect(voice.map((r) => [r.paths, r.pans.map((p) => p.law)])).toEqual([
++      [1, ['balance']],
++      [1, ['equal_power']],
++    ]);
++    expect(voice.map(formatReach)).toEqual([
++      'track:main 0.0 dB, pan 1',
++      'track:main 0.0 dB, pan 1 equal power',
++    ]);
++    // A stereo track balances whatever its placement says, so both of
++    // pad's placements are one route.
++    const pad = (await explainLabel(root, '//songs/creek/track:pad')).levels!.reaches;
++    expect(pad.map((r) => [r.paths, r.pans.map((p) => p.law)])).toEqual([[2, ['balance']]]);
++  });
++
++  it('plans the balance for a track that a reverb may widen', async () => {
++    await source('mono', 1);
++    createTrack(root, 'creek', 'voice');
++    writeFileSync(
++      join(root, 'songs/creek/tracks/voice.yaml'),
++      'name: voice\ninserts:\n  - effect: reverb\ninputs:\n  - audio: mono\n',
++    );
++    placing('main', '  - track: voice\n    pan: 0.25\n    pan_law: equal_power\n');
++    expect(await clips('//songs/creek/track:main')).toEqual([expect.not.objectContaining({ pan_law: 'equal_power' })]);
++  });
++
++  it('refuses a law that is neither balance nor equal_power', async () => {
++    await source('mono', 1);
++    createTrack(root, 'creek', 'a');
++    placing('a', '  - audio: mono\n    pan_law: linear\n');
++    const result = await check(root);
++    expect(result.ok).toBe(false);
++    expect(result.diagnostics[0]!.file).toBe('songs/creek/tracks/a.yaml');
++  });
++
++  describe.skipIf(binary === undefined)('rendered', () => {
++    it('plays a mono file at √2·cos θ and √2·sin θ, unity at centre', async () => {
++      await source('mono', 1);
++      for (const [name, pan] of [['left', -0.5], ['centre', 0], ['hard', 1]] as const) {
++        createTrack(root, 'creek', name);
++        placing(name, `  - audio: mono\n    pan: ${pan}\n    pan_law: equal_power\n`);
++      }
++      await buildLabels(root, ['//songs/creek/track:left', '//songs/creek/track:centre', '//songs/creek/track:hard']);
++      const [l, r] = sides('left');
++      expect(l).toBeCloseTo(0.5 * Math.SQRT2 * Math.cos(theta(-0.5)), 6);
++      expect(r).toBeCloseTo(0.5 * Math.SQRT2 * Math.sin(theta(-0.5)), 6);
++      expect(sides('centre')).toEqual([0.5, 0.5]);
++      const [hl, hr] = sides('hard');
++      expect(hl).toBeCloseTo(0, 6);
++      expect(hr).toBeCloseTo(0.5 * Math.SQRT2, 6);
++    });
++
++    it('balances a stereo file under equal_power, as it does under the default', async () => {
++      await source('wide', 2);
++      createTrack(root, 'creek', 'a');
++      createTrack(root, 'creek', 'b');
++      placing('a', '  - audio: wide\n    pan: -0.5\n    pan_law: equal_power\n');
++      placing('b', '  - audio: wide\n    pan: -0.5\n');
++      await buildLabels(root, ['//songs/creek/track:a', '//songs/creek/track:b']);
++      expect(sides('a')).toEqual(sides('b'));
++      expect(sides('a')[0]).toBe(0.5);
++    });
++  });
++});
+diff --git a/src/model/cables.test.ts b/src/model/cables.test.ts
+index caf0fbe7..11456e76 100644
+--- a/src/model/cables.test.ts
++++ b/src/model/cables.test.ts
+@@ -58,6 +58,7 @@ const entry = (fields: Partial<InputEntry>): InputEntry => ({
+   slip: 0,
+   gain_db: 0,
+   pan: 0,
++  pan_law: 'balance',
+   mute: false,
+   fade_in: 0,
+   fade_out: 0,
+diff --git a/src/model/levels.test.ts b/src/model/levels.test.ts
+index 33d15f93..48fc1b12 100644
+--- a/src/model/levels.test.ts
++++ b/src/model/levels.test.ts
+@@ -134,7 +134,7 @@ describe('effective levels', () => {
+     const toMain = reaches(song(), 'keys').find((r) => r.to === 'main')!;
+     expect(toMain.gainDb).toBe(-6);
+     expect(toMain.via).toEqual(['phrase']);
+-    expect(toMain.pans).toEqual([{ in: 'phrase', track: 'keys', pan: 0.2 }]);
++    expect(toMain.pans).toEqual([{ in: 'phrase', track: 'keys', pan: 0.2, law: 'balance' }]);
+   });
+ 
+   it('counts identical placements instead of listing them', () => {
+@@ -211,8 +211,8 @@ describe('effective levels', () => {
+     );
+     const toMain = reaches(song(), 'keys').find((r) => r.to === 'main')!;
+     expect(toMain.pans).toEqual([
+-      { in: 'phrase', track: 'keys', pan: 0.2 },
+-      { in: 'main', track: 'phrase', pan: -0.5 },
++      { in: 'phrase', track: 'keys', pan: 0.2, law: 'balance' },
++      { in: 'main', track: 'phrase', pan: -0.5, law: 'balance' },
+     ]);
+     // The route keeps its position on every line, so the caveat comes
+     // after it — two parenthetical groups back to back read as one.
+diff --git a/src/model/levels.ts b/src/model/levels.ts
+index 7b54cbf8..ae97dade 100644
+--- a/src/model/levels.ts
++++ b/src/model/levels.ts
+@@ -1,4 +1,4 @@
+-import { SONG_OUTPUT_NAME } from '../labels.js';
++import { SONG_OUTPUT_NAME, trackRef } from '../labels.js';
+ import type { LoadedSong } from './project.js';
+ 
+ // What a track's signal is multiplied by on its way to the top
+@@ -24,6 +24,10 @@ export interface PanHop {
+   in: string; // the track whose `inputs:` entry carries the pan
+   track: string; // the track that entry places
+   pan: number;
++  // The law the render pans by: `equal_power` only where the entry asks
++  // for it and the placed track is mono, the one case it changes the
++  // gains (`panGains` in native/audiod/src/dsp/mixdown.cpp).
++  law: 'balance' | 'equal_power';
+ }
+ 
+ export interface Reach {
+@@ -59,19 +63,33 @@ export interface Reach {
+ // A track placed several times has several paths. Identical ones collapse
+ // with a count, because three placements of `phrase` at the same level is
+ // one fact about the level and not three.
+-export function reaches(song: LoadedSong, trackName: string): Reach[] {
++//
++// `monoSource` says whether a source renders mono, which decides whether
++// a placement's `pan_law: equal_power` takes effect. The build graph
++// owns that answer (graph/mono.ts), so the caller passes it in rather
++// than this module keeping a second copy.
++export function reaches(
++  song: LoadedSong,
++  trackName: string,
++  monoSource: (ref: string) => boolean = () => false,
++): Reach[] {
+   // Who places whom. The placement lives in the parent's file, so this is
+   // the edge list read backwards — the direction the build graph does not
+   // go, since a parent depends on its children.
+   // One list (nested-tracks.md §18): the entries that create parent
+   // edges are exactly the ones that place a track — audio and generator
+   // entries are leaves of this walk, not hops on it.
+-  const parents = new Map<string, { in: string; gainDb: number; pan: number; mute: boolean }[]>();
++  const parents = new Map<
++    string,
++    { in: string; gainDb: number; pan: number; law: PanHop['law']; mute: boolean }[]
++  >();
+   for (const track of song.tracks) {
+     for (const entry of track.data.inputs ?? []) {
+       if (entry.track === undefined) continue;
+       const list = parents.get(entry.track) ?? [];
+-      list.push({ in: track.data.name, gainDb: entry.gain_db, pan: entry.pan, mute: entry.mute });
++      const law =
++        entry.pan_law === 'equal_power' && entry.pan !== 0 && monoSource(trackRef(entry.track)) ? 'equal_power' : 'balance';
++      list.push({ in: track.data.name, gainDb: entry.gain_db, pan: entry.pan, law, mute: entry.mute });
+       parents.set(entry.track, list);
+     }
+   }
+@@ -100,7 +118,7 @@ export function reaches(song: LoadedSong, trackName: string): Reach[] {
+           gainDb: edge.gainDb + above.gainDb,
+           pans:
+             edge.pan !== 0
+-              ? [{ in: edge.in, track: name, pan: edge.pan }, ...above.pans]
++              ? [{ in: edge.in, track: name, pan: edge.pan, law: edge.law }, ...above.pans]
+               : above.pans,
+           // `above.to === edge.in` says the parent is itself the root, so
+           // it is the destination rather than a stop along the way.
+@@ -129,7 +147,7 @@ function collapse(found: Reach[]): Reach[] {
+       reach.to,
+       reach.gainDb,
+       reach.via.join('>'),
+-      reach.pans.map((p) => `${p.in}/${p.track}@${p.pan}`).join(','),
++      reach.pans.map((p) => `${p.in}/${p.track}@${p.pan}/${p.law}`).join(','),
+       reach.muted,
+     ].join('|');
+     const existing = byShape.get(shape);
+@@ -149,11 +167,14 @@ function collapse(found: Reach[]): Reach[] {
+ // same graph fact and very different news.
+ export function formatReach(reach: Reach): string {
+   const parts = [`${fmtDb(reach.gainDb)} dB`];
+-  if (reach.pans.length === 1) parts.push(`pan ${reach.pans[0]!.pan}`);
++  // Named only when it is not the default, so a balance line reads as it
++  // always has.
++  const pan = (p: PanHop): string => (p.law === 'equal_power' ? `${p.pan} equal power` : `${p.pan}`);
++  if (reach.pans.length === 1) parts.push(`pan ${pan(reach.pans[0]!)}`);
+   // Two pans on one path do not make a third pan (see `reaches`), so they
+   // are named where they sit rather than added up.
+   else if (reach.pans.length > 1) {
+-    parts.push(`pan ${reach.pans.map((p) => `${p.pan} in track:${p.in}`).join(', then ')}`);
++    parts.push(`pan ${reach.pans.map((p) => `${pan(p)} in track:${p.in}`).join(', then ')}`);
+   }
+   const route: string[] = [];
+   if (reach.via.length > 0) route.push(`via ${reach.via.map((v) => `track:${v}`).join(' → ')}`);
+diff --git a/src/model/solo.test.ts b/src/model/solo.test.ts
+index ec04ccd3..37d9f583 100644
+--- a/src/model/solo.test.ts
++++ b/src/model/solo.test.ts
+@@ -15,6 +15,7 @@ const entry = (fields: Partial<InputEntry>): InputEntry => ({
+   slip: 0,
+   gain_db: 0,
+   pan: 0,
++  pan_law: 'balance',
+   mute: false,
+   fade_in: 0,
+   fade_out: 0,
+diff --git a/src/schema/track.ts b/src/schema/track.ts
+index 81969729..64bf7365 100644
+--- a/src/schema/track.ts
++++ b/src/schema/track.ts
+@@ -107,6 +107,11 @@ const inputEntryFields = z
+     // Balance, -1 left … 1 right, applied by this track while summing
+     // (nested-tracks.md §1.13); a hard pan silences one channel.
+     pan: z.number().min(-1).max(1).default(0),
++    // How a mono source pans: the balance above, or equal power raised
++    // 3 dB, so the centre stays at unity and a hard pan is 3 dB up on one
++    // side. A stereo source always balances. The Field app on iOS plays
++    // the same two laws, so a song sounds alike in both.
++    pan_law: z.enum(['balance', 'equal_power']).default('balance'),
+     // Silence this placement without deleting it or touching its level —
+     // the loop entry's `enabled:` shape applied to a whole placement.
+     // A field rather than a gain gesture because a gesture would
+@@ -172,6 +177,7 @@ export const inputEntryOrder: KeyOrder = {
+     'slip',
+     'gain_db',
+     'pan',
++    'pan_law',
+     'mute',
+     'fade_in',
+     'fade_out',
