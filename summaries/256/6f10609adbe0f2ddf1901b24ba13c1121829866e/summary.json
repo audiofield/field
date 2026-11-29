@@ -1,0 +1,103 @@
+{
+ "version": 1,
+ "name": "Repository review conventions",
+ "project": "",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 256,
+  "title": "Regenerate the Projector conventions in AGENTS.md at template version 33, and add the clean-label workflow",
+  "head": "6f10609adbe0f2ddf1901b24ba13c1121829866e",
+  "headRef": "projector-conventions-33",
+  "base": "2f5aa980f07a4be8f0f428792fe6092ee272ba0f",
+  "baseRef": "main"
+ },
+ "overview": {
+  "summary": [
+   "Projector coordinates agent work and records a review verdict for each pushed commit. This change refreshes the repository instructions and keeps the pull request’s <code>clean</code> label aligned with the commit that was reviewed.",
+   "Authors mark completed work ready for review. A clean review signs the current head off with both the <code>clean</code> label and a successful <code>projector/review</code> commit status. A new commit must earn its own review.",
+   "The new workflow removes an old label when a commit arrives, but rechecks live status so a queued run does not erase a review that finished while it waited."
+  ],
+  "cards": [
+   {
+    "id": "states",
+    "title": "Ready and clean mean different things",
+    "html": "<div class=\"tblwrap\"><table class=\"tbl\"><thead><tr><th>State</th><th>Meaning</th></tr></thead><tbody><tr><td>Ready for review</td><td>The author has finished the work and requests review.</td></tr><tr><td><code>clean</code></td><td>The current head has a clean review and no open Projector finding.</td></tr><tr><td><code>projector/review</code></td><td>The commit status required by the branch rules carries the sign-off.</td></tr></tbody></table></div>"
+   },
+   {
+    "id": "validation",
+    "title": "Review validation",
+    "html": "<ul class=\"tight\"><li>Project plans, YAML parsing, Bash syntax, and whitespace checks passed.</li><li>Seven mocked workflow sequences covered stale labels and review/push races.</li><li>The live branch rules require the expected status.</li><li>The new workflow was not executed in GitHub Actions; its base-branch copy must first contain it.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "contract",
+   "title": "Define the review contract",
+   "kicker": "Separate the author’s hand-over from the review’s sign-off.",
+   "intro": [
+    "The agent instructions now follow template 33: finish the work, mark it ready, then let a review sign the head off. They also explain when to complete project plans, how to write prose, and how to request work that only the person can do.",
+    "The review configuration records that the branch requires <code>projector/review</code>. It leaves CI review execution disabled; the reviewing sessions continue to publish the status."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The installed commands support the readiness, project completion, and inbox request instructions. The active main-branch rules require <code>projector/review</code>."
+    }
+   ],
+   "files": [
+    {
+     "path": "AGENTS.md",
+     "note": "Updates generated agent conventions for readiness, plan completion, writing, and inbox requests.",
+     "collapsed": false,
+     "checks": [
+      {
+       "kind": "context",
+       "line": 121,
+       "text": "Marking a pull request ready requests its review; it does not grant a clean sign-off."
+      }
+     ]
+    },
+    {
+     "path": ".projector.toml",
+     "note": "Records the required review status while keeping automated CI review execution disabled.",
+     "collapsed": false
+    }
+   ]
+  },
+  {
+   "id": "labels",
+   "title": "Keep the label on the reviewed head",
+   "kicker": "Clear stale labels and preserve sign-offs that race with the job.",
+   "intro": [
+    "A pushed commit triggers a job only when the event carried the <code>clean</code> label. The job uses <code>pull_request_target</code> so it can edit labels on fork pull requests, but it never checks out or runs their code.",
+    "Before removing a label, it reads the pull request’s current head and review status. It reads again after removal, restores a sign-off that arrived during removal, and removes that restored label if another push raced with restoration."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The exact workflow shell passed seven mocked GitHub sequences: no label, signed head, unreviewed head, failing head, sign-off during removal, push during restoration, and push before the second head read."
+    }
+   ],
+   "files": [
+    {
+     "path": ".github/workflows/projector-clean.yml",
+     "note": "Adds a label-only workflow with live status checks and recovery for concurrent reviews or pushes.",
+     "collapsed": false,
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 26,
+       "text": "Permissions are limited to pull-request writes and status reads; there is no checkout step and event values enter through environment variables."
+      },
+      {
+       "kind": "verify",
+       "line": 49,
+       "text": "The mocked race sequences confirmed removal, restoration, and a second removal when a push changes the head during restoration."
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
