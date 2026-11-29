@@ -226,6 +226,17 @@ describe('field song convert', () => {
     expect(tracks().get('hi')!.inputs[0]).toMatchObject({ at: 192000, duration: 192000 });
   });
 
+  it("writes a gain above the app's +12 dB as gains that add to it, which read back as the level", async () => {
+    await source('riff', 1000, () => 0.25);
+    createTrack(root, 'creek', 'keys');
+    trackFile('creek', 'keys', ['inserts:', '  - effect: gain', '    gain_db: 24', '  - effect: limit', 'inputs:', '  - audio: riff']);
+    trackFile('creek', 'master', ['inputs:', '  - track: keys']);
+    convertSong(root, 'creek');
+    expect(readFileSync(join(root, 'songs/creek.field/tracks/keys/inserts/insert-1-2.yaml'), 'utf8')).toBe('effect: gain\nposition: 1.5\ngain_db: 12\n');
+    const chain = tracks().get('keys')!.inserts.map((i) => ('effect' in i ? [i.effect, 'gain_db' in i ? i.gain_db : undefined] : []));
+    expect(chain).toEqual([['gain', 12], ['gain', 12], ['limit', undefined]]);
+  });
+
   describe.skipIf(binary === undefined)('rendered', () => {
     it("renders the converted song's output as the song did, but for the app's 5 ms fades at each take's edges", async () => {
       await legacySong(false);

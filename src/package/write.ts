@@ -78,6 +78,9 @@ function eqRecord(insert: Extract<Insert, { effect: 'eq' }>, position: number, e
   };
 }
 
+// The most a gain insert in the app sets.
+const APP_GAIN_MAX = 12;
+
 // Any other insert keeps Field's own keys, beside its place in the chain.
 // Field's reverb is Freeverb, which the app's `reverb` isn't, so it takes
 // its own name.
@@ -163,6 +166,18 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
         const extra = isOutput || eqs++ > 0;
         if (extra) version = Math.max(version, EQ_INSERTS_VERSION);
         files.set(`${folder}/inserts/${i === 0 && !extra ? 'eq' : id}.yaml`, yamlText(eqRecord(insert, i + 1, extra)));
+      } else if (!isHostedInsert(insert) && insert.effect === 'gain' && insert.gain_db > APP_GAIN_MAX) {
+        // The app's gain stops at +12 dB, so a higher level is a chain of
+        // gains whose levels add to it, each at a place of its own between
+        // this insert's and the next, so both programs play the same level.
+        const steps = Math.ceil(insert.gain_db / APP_GAIN_MAX);
+        for (let k = 0; k < steps; k++) {
+          const level = k < steps - 1 ? APP_GAIN_MAX : insert.gain_db - APP_GAIN_MAX * (steps - 1);
+          files.set(
+            `${folder}/inserts/${id}${k === 0 ? '' : `-${k + 1}`}.yaml`,
+            yamlText({ effect: 'gain', position: i + 1 + k / steps, gain_db: level }),
+          );
+        }
       } else {
         files.set(`${folder}/inserts/${id}.yaml`, yamlText(insertRecord(insert, i + 1)));
       }

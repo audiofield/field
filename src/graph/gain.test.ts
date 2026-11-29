@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { daemonBinary } from '../audiod/client.js';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
-import { buildLabels } from '../commands/build.js';
+import { buildLabels, explainLabel } from '../commands/build.js';
 import { check } from '../commands/check.js';
 import { createSong, createTrack } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
@@ -45,6 +45,13 @@ const chain = (lines: string[]) =>
   writeFileSync(join(root, 'songs/creek/tracks/a.yaml'), ['name: a', 'inserts:', ...lines, 'inputs:', '  - audio: tone', ''].join('\n'));
 
 describe('the gain insert', () => {
+  it('keeps a mono track mono through a gain, so its pan law still applies', async () => {
+    chain(['  - effect: gain', '    gain_db: -3']);
+    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: a\n    pan: 0.5\n    pan_law: equal_power\n');
+    const clips = (await explainLabel(root, '//songs/creek/track:master')).parameters?.['clips'] as { pan_law?: string }[];
+    expect(clips).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
+  });
+
   it('refuses a level outside −96 to +24 dB', async () => {
     chain(['  - effect: gain', '    gain_db: 30']);
     expect((await check(root)).ok).toBe(false);
