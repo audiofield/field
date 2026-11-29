@@ -151,7 +151,7 @@ export async function offerArtifacts(
     const report: OfferReport = { song: song.name, offered: 0, uploaded: 0, bytes: 0 };
     const memo = new Map<string, Explanation>();
     try {
-      const main = resolveLabel(graph, parseLabel(`//${song.dir}/track:${SONG_OUTPUT_NAME}`));
+      const main = resolveLabel(graph, parseLabel(`//${song.pkg}/track:${SONG_OUTPUT_NAME}`));
       await explain(project, graph, main, memo);
     } catch (err) {
       // A song whose requests have no takes cannot key its nodes, and a

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -281,6 +281,29 @@ describe('landTake', () => {
       started_at_samples: 120000,
     });
     expect((await landTake(root, foreignBed)).row.musical_position).toBeUndefined();
+  });
+
+  it("reads the musical position off a session package's rendered bed and its own audio", async () => {
+    createTrack(root, 'creek', 'vox');
+    writeTrack('main', ['inputs:', '  - track: vox']);
+    writeTrack('vox', ['inputs:', '  - record:']);
+    // A session package keeps its files under songs/creek.field/ and its
+    // renders under .field/out/songs/creek/, the label package's path.
+    renameSync(join(root, 'songs/creek'), join(root, 'songs/creek.field'));
+    const renderedBed = writeTransaction('take-20260907-140000', {
+      track: '//songs/creek/track:vox',
+      song: undefined,
+      source: join(root, '.field/out/songs/creek/track/main.wav'),
+      started_at_samples: 120000,
+    });
+    expect((await landTake(root, renderedBed)).row.musical_position).toEqual([2, 2]);
+    const assetBed = writeTransaction('take-20260907-140100', {
+      track: '//songs/creek/track:vox',
+      song: undefined,
+      source: join(root, 'songs/creek.field/audio/bed/bed.wav'),
+      started_at_samples: 120000,
+    });
+    expect((await landTake(root, assetBed)).row.musical_position).toEqual([2, 2]);
   });
 
   it('converts the daemon\'s rates into the track\'s', async () => {

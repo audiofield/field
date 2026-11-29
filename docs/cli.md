@@ -527,7 +527,9 @@ Watch mode never asks the remote.
 | `field import <file> --song <name>` | copy audio in and record it in `assets.yaml` |
 
 `field init` takes `--name <slug>` and `--sample-rate <hz>`; without
-them it uses the directory name and the default rate. `--license <spdx>`
+them it uses the directory name and the default rate. Its `.gitignore`
+leaves out `.field/`, `.DS_Store`, and `.snapshots/`, the Field app's
+song captures. `--license <spdx>`
 writes the project's license, an SPDX identifier such as `CC-BY-4.0`,
 `CC0-1.0`, or `MIT`, into `field.yaml` as `license:`. Without it,
 `field.yaml` carries no license. The license speaks for the work the

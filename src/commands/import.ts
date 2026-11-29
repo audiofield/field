@@ -9,6 +9,7 @@ import { RESERVED_LABEL_NAME } from '../labels.js';
 import { assetsFileOrder, assetsFileSchema, projectSchema, songSchema, type AssetsFile } from '../schema/index.js';
 import { takenSongNames } from '../model/namespace.js';
 import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
+import { songDirOf } from '../model/project.js';
 
 export interface ImportOptions {
   // A rate that differs from the project's is a conversion cost, not an
@@ -105,7 +106,7 @@ export async function importAsset(
   name?: string,
   options: ImportOptions = {},
 ): Promise<ImportResult> {
-  const songDir = join(root, 'songs', song);
+  const songDir = songDirOf(root, song);
   if (!existsSync(join(songDir, 'song.yaml'))) {
     throw new Error(`song "${song}" does not exist`);
   }

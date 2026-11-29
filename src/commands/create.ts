@@ -5,11 +5,12 @@ import { isSlug } from '../ids.js';
 import { RESERVED_LABEL_NAME, SONG_OUTPUT_NAME } from '../labels.js';
 import { songOrder, songSchema, trackOrder, trackSchema } from '../schema/index.js';
 import { canonicalizeDocument, stringifyCanonical, stringifyDocument } from '../yaml/emit.js';
+import { songDirOf } from '../model/project.js';
 
 export function createSong(root: string, name: string): string {
   if (!isSlug(name)) throw new Error(`song name "${name}" must be a lowercase-slug`);
   const dir = join(root, 'songs', name);
-  if (existsSync(join(dir, 'song.yaml'))) {
+  if (existsSync(join(dir, 'song.yaml')) || existsSync(join(songDirOf(root, name), 'song.yaml'))) {
     throw new Error(`song "${name}" already exists`);
   }
   mkdirSync(join(dir, 'tracks'), { recursive: true });
@@ -61,7 +62,7 @@ export function createTrack(root: string, song: string, name: string): string {
   if (name === RESERVED_LABEL_NAME) {
     throw new Error(`"${RESERVED_LABEL_NAME}" is reserved by the label grammar`);
   }
-  const songDir = join(root, 'songs', song);
+  const songDir = songDirOf(root, song);
   if (!existsSync(join(songDir, 'song.yaml'))) {
     throw new Error(`song "${song}" does not exist (field song create ${song})`);
   }
