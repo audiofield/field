@@ -279,7 +279,10 @@ export function playedWindows(
     kind: 'comp',
     id: '',
     ...song,
-    children: parts.flatMap((p) => expand(p, 0, song, 0, false, low, new Set())),
+    // A part's own window clips it, and the song's frames clip what it
+    // plays once its slip has moved it, so the root itself hides nothing:
+    // a part slipped earlier keeps the frames that move into the song.
+    children: parts.flatMap((p) => expand(p, 0, { lo: -Infinity, hi: Infinity }, 0, false, low, new Set())),
     picks: rootPicks,
   };
   const cuts = new Set<number>([0]);
