@@ -197,7 +197,8 @@ law above. `equal_power` pans a mono source by equal power raised
 side. A stereo source always balances, whatever the placement says. A
 source is mono when it is a one-channel file or recorded take, or a
 track whose every unmuted placement is a centred mono source and whose
-chain holds only `eq` and `limit`. A panned placement gives the track
+chain holds only `eq`, `gain`, and `limit`, which treat both sides
+alike. A panned placement gives the track
 two different sides, a reverb or a hosted plugin may widen it, and a
 cable arriving adds a second signal, so any of them makes the track
 stereo. A muted placement, or a cable whose every sender placement is
