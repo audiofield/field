@@ -352,10 +352,13 @@ export function buildGraph(project: LoadedProject): Graph {
     };
     const trackByName = new Map(song.tracks.map((f) => [f.data.name, f.data]));
     // Whether a source is mono, the one case `pan_law: equal_power`
-    // changes: a one-channel file, or a track whose every placement is
-    // mono and whose chain keeps it so. An effect that may widen it, a
-    // hosted plugin or a reverb, or a cable arriving, makes a track
-    // stereo, and so does anything this can't tell, such as a generator.
+    // changes: a one-channel file, or a track that sums only mono
+    // sources, each centred, through a chain that keeps them so. A
+    // panned placement gives its track two different sides. An effect
+    // that may widen it, a hosted plugin or a reverb, or a cable
+    // arriving, makes a track stereo, and so does anything this can't
+    // tell, such as a generator. Muted placements and silent cables are
+    // left out, because planFor leaves them out.
     const monoMemo = new Map<string, boolean>();
     const monoRef = (ref: string): boolean => {
       const known = monoMemo.get(ref);
@@ -372,13 +375,13 @@ export function buildGraph(project: LoadedProject): Graph {
         mono = take !== undefined && assetByName.get(take.asset)?.channels === 1;
       } else if (placed !== undefined) {
         const child = trackByName.get(placed);
-        const placeable = child?.inputs.filter((e) => e.receive === undefined) ?? [];
+        const audible = child?.inputs.filter((e) => e.receive === undefined && !e.mute) ?? [];
         mono =
           child !== undefined &&
-          placeable.length > 0 &&
-          !song.cables.some((c) => c.receiver === child.name) &&
+          audible.length > 0 &&
+          !song.cables.some((c) => c.receiver === child.name && c.arrivals.length > 0) &&
           child.inserts.every((i) => !isHostedInsert(i) && (i.effect === 'eq' || i.effect === 'limit')) &&
-          placeable.every((e) => monoRef(entryRef(e, child.name)));
+          audible.every((e) => e.pan === 0 && monoRef(entryRef(e, child.name)));
       }
       monoMemo.set(ref, mono);
       return mono;

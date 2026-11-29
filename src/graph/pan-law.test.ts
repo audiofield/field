@@ -90,6 +90,35 @@ describe('pan_law', () => {
     expect(await clips('//songs/creek/track:main')).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
   });
 
+  it('plans the balance for a track that pans a mono file inside itself', async () => {
+    await source('mono', 1);
+    createTrack(root, 'creek', 'voice');
+    placing('voice', '  - audio: mono\n    pan: -0.5\n');
+    placing('main', '  - track: voice\n    pan: 0.25\n    pan_law: equal_power\n');
+    expect(await clips('//songs/creek/track:main')).toEqual([expect.not.objectContaining({ pan_law: 'equal_power' })]);
+  });
+
+  it('reads a track as mono when only a muted placement in it is stereo', async () => {
+    await source('mono', 1);
+    await source('wide', 2);
+    createTrack(root, 'creek', 'voice');
+    placing('voice', '  - audio: mono\n  - audio: wide\n    mute: true\n');
+    placing('main', '  - track: voice\n    pan: 1\n    pan_law: equal_power\n');
+    expect(await clips('//songs/creek/track:main')).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
+  });
+
+  it('reads a track as mono when the only cable into it is silent', async () => {
+    await source('mono', 1);
+    await source('wide', 2);
+    createTrack(root, 'creek', 'keys');
+    createTrack(root, 'creek', 'room');
+    writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'name: keys\nsends:\n  verb: {}\ninputs:\n  - audio: wide\n');
+    placing('room', '  - audio: mono\n  - receive: verb\n');
+    placing('main', '  - track: keys\n    mute: true\n  - track: room\n    pan: 1\n    pan_law: equal_power\n');
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+    expect(await clips('//songs/creek/track:main')).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
+  });
+
   it('plans the balance for a track that a reverb may widen', async () => {
     await source('mono', 1);
     createTrack(root, 'creek', 'voice');

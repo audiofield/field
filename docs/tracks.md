@@ -196,9 +196,12 @@ law above. `equal_power` pans a mono source by equal power raised
 π/4, so the centre stays at unity and a hard pan is 3 dB up on the near
 side. A stereo source always balances, whatever the placement says. A
 source is mono when it is a one-channel file or recorded take, or a
-track whose every placement is mono and whose chain holds only `eq` and
-`limit`. A reverb or a hosted plugin may widen a track, and a cable
-arriving adds a second signal, so either makes the track stereo.
+track whose every unmuted placement is a centred mono source and whose
+chain holds only `eq` and `limit`. A panned placement gives the track
+two different sides, a reverb or a hosted plugin may widen it, and a
+cable arriving adds a second signal, so any of them makes the track
+stereo. A muted placement, or a cable whose every sender placement is
+muted, plays nothing and leaves the track as it was.
 `field fmt` keeps `pan_law: balance` where you wrote it, and a
 placement that balances renders exactly as one with no `pan_law`. The
 Field app on iOS writes `pan_law: equal_power` on a lane that pans that
