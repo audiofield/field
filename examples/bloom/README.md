@@ -254,7 +254,7 @@ feature.
 
 ## Shaping
 
-Field's offline effects — `eq`, `limit`, `reverb` — appear in three
+Field's offline effects — `eq`, `limit`, `freeverb` — appear in three
 places in creek, one of each:
 
 - **A wrapper track**: `track:kit-punch` runs the kit *recipe* through
@@ -264,7 +264,7 @@ places in creek, one of each:
   shelf, and render → stem → sum rebuild in one pass. This was an `eq`
   *sound* until sounds began folding into tracks (nested-tracks.md
   §1.12, §17, §18); the render is bit-identical.
-- **A track insert**: the pad carries a `reverb` insert, so the wash is
+- **A track insert**: the pad carries a `freeverb` insert, so the wash is
   baked into its stem — and rings past the last clip (the stem simply
   grows by the tail).
 - **The master chain**: creek's `master` track ends in a `limit` at −1 dB —

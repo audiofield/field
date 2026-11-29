@@ -442,7 +442,7 @@ describe('reverb properties', () => {
     const decay = 1;
     await importSource('imp', impulse(1));
     writeSound('tail', [
-      'type: reverb',
+      'type: freeverb',
       'source: imp',
       `decay: ${decay}`,
       'mix: 1',
@@ -481,7 +481,7 @@ describe('reverb properties', () => {
     // (render-pipeline.md §2.4). This is the cheap guard on that.
     await importSource('imp', impulse(1));
     writeSound('pre', [
-      'type: reverb',
+      'type: freeverb',
       'source: imp',
       'decay: 0.5',
       'mix: 1',
@@ -516,7 +516,7 @@ describe('reverb properties', () => {
     const combTunings = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
     const decay = 1;
     await importSource('imp', impulse(1));
-    writeSound('bank', ['type: reverb', 'source: imp', `decay: ${decay}`, 'mix: 1', 'damping: 0']);
+    writeSound('bank', ['type: freeverb', 'source: imp', `decay: ${decay}`, 'mix: 1', 'damping: 0']);
     const rendered = await render('bank');
 
     const predicted =
@@ -539,7 +539,7 @@ describe('reverb properties', () => {
     // 1215. Deleting the spread leaves both channels identical, which
     // every mono assertion in this file is blind to.
     await importSource('imp', impulse(1), impulse(1));
-    writeSound('wide', ['type: reverb', 'source: imp', 'decay: 0.5', 'mix: 1', 'damping: 0']);
+    writeSound('wide', ['type: freeverb', 'source: imp', 'decay: 0.5', 'mix: 1', 'damping: 0']);
     const [left, right] = await renderChannels('wide');
 
     const scaled = (tuning: number) => Math.max(1, Math.round((tuning * RATE) / 44100));
@@ -564,7 +564,7 @@ describe('reverb properties', () => {
     const renderAtMix = (mix: number) => {
       const label = `mix${String(mix).replace('.', '')}`;
       writeSound(label, [
-        'type: reverb',
+        'type: freeverb',
         'source: imp',
         'decay: 0.5',
         `mix: ${mix}`,
@@ -594,7 +594,7 @@ describe('reverb properties', () => {
     await importSource('imp', impulse(1));
     for (const damping of [0, 0.5, 1]) {
       writeSound(`d${String(damping).replace('.', '')}`, [
-        'type: reverb',
+        'type: freeverb',
         'source: imp',
         'decay: 1',
         'mix: 1',
