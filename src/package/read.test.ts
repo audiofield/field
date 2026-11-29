@@ -283,6 +283,16 @@ describe('reading a song package', () => {
     expect(audio('track-1').map((e) => [e.at ?? 0, e.duration, e.source_offset])).toEqual([[0, 2000, 500]]);
   });
 
+  it("ends a part a slip moves past the song's end at the song's end", () => {
+    write('time/a.yaml', `source: s1\nrange: [0, ${f(3000)}]\nat: start\ntempo: 120\n`);
+    take('take-1', 6000, () => 0.25);
+    write('tracks/track-1/track.yaml', 'name: track-1\n');
+    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(6000)}\n`);
+    write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(4000)}\nslip: ${f(1000)}\n`);
+    lane('master', 'track-1');
+    expect(audio('track-1').map((e) => [e.at ?? 0, e.duration])).toEqual([[1000, 2000]]);
+  });
+
   it('warns of a loop past the 4096 repetitions the app plays, and plays those', async () => {
     take('take-1', 100, () => 0.25);
     write('tracks/track-1/track.yaml', 'name: track-1\n');

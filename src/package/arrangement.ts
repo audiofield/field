@@ -95,6 +95,9 @@ export interface Lowering {
   // Placements whose loop repeats past what the app plays, which plays
   // only their first repetitions here.
   capped: Set<string>;
+  // The song's frames, which nothing plays outside of, wherever a slip
+  // moves it; set by playedWindows.
+  song?: Span | undefined;
 }
 
 // The most repetitions one placement plays, as the app counts them; past
@@ -156,10 +159,11 @@ function expand(
   for (const rep of repetitions(p, duration, low)) {
     const from = shift + p.at + rep.start;
     const sits = clip(clip({ lo: from, hi: from + rep.length }, visible), window);
-    const seen = clip({ lo: sits.lo + p.slip, hi: sits.hi + p.slip }, { lo: 0, hi: Infinity });
+    const bound = low.song ?? { lo: 0, hi: Infinity };
+    const seen = clip({ lo: sits.lo + p.slip, hi: sits.hi + p.slip }, bound);
     const gap = clip(clip({ lo: from + rep.length, hi: from + rep.slot }, visible), window);
     if (!empty(gap)) {
-      const heard = clip({ lo: gap.lo + p.slip, hi: gap.hi + p.slip }, { lo: 0, hi: Infinity });
+      const heard = clip({ lo: gap.lo + p.slip, hi: gap.hi + p.slip }, bound);
       if (!empty(heard)) nodes.push({ kind: 'silence', id: p.id, ...heard });
     }
     if (empty(seen)) continue;
@@ -270,6 +274,7 @@ export function playedWindows(
   songEnd = Infinity,
 ): Window[] {
   const song: Span = { lo: 0, hi: songEnd };
+  low.song = song;
   const root: CompNode = {
     kind: 'comp',
     id: '',
