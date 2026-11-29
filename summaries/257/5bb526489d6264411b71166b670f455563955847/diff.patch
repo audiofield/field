@@ -1,0 +1,442 @@
+diff --git a/docs/project-model.md b/docs/project-model.md
+index 8f8d95c..e81db6e 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -230,10 +230,20 @@ Field keeps what only it has in keys and files the app reads past:
+ 
+ The app opens a song with an effect kind it doesn't know read-only.
+ 
+-The commands that edit a song don't write a package yet:
+-`field track create`, `field import`, `field insert`, `field record`,
+-`field choose`, `field generate`, and edits in `field ui` refuse one and
+-name it, and `field fmt` leaves its files alone.
++Some of the commands that edit a song write a package in place, each
++writing only the files it changes, so what the app wrote around them
++stays as it was:
++
++- **`field track create`** writes the track's folder and a lane at the
++  end of the output's.
++- **`field import`** copies the file into `audio/<name>/` and pins it in
++  the `audio.yaml` beside it, since a package has no `assets.yaml`.
++- **`field insert`** writes the insert's own file, with a `position`
++  between its neighbours'.
++
++`field record`, `field choose`, `field generate`, and edits in
++`field ui` don't write a package yet. They refuse one and name it, and
++`field fmt` leaves its files alone.
+ 
+ ## Tracks
+ 
+diff --git a/docs/projects/song-packages/readme.md b/docs/projects/song-packages/readme.md
+index 314de1c..a3181e4 100644
+--- a/docs/projects/song-packages/readme.md
++++ b/docs/projects/song-packages/readme.md
+@@ -7,7 +7,10 @@ priority: now
+ 
+ **Status:** Layer 1 of §6, the reader for songs of one segment and the
+ refusal to write, is built. Every song now moves to the package layout
+-(§9), starting with the writer. Every session on the author's devices, ten
++(§9): the writer and `field song convert` are built (§9.4 step 1), and
++`field track create`, `field import`, and `field insert` write a package
++in place (step 3). `field record`, `field choose`, `field generate`, and
++`field ui` are next. Every session on the author's devices, ten
+ at versions 16 and 17, passes `field check` and builds, and three tracks
+ match the app's frame counts exactly (§8).
+ 
+diff --git a/src/commands/create.ts b/src/commands/create.ts
+index 9d3fc5c..3f9c4a8 100644
+--- a/src/commands/create.ts
++++ b/src/commands/create.ts
+@@ -2,11 +2,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+ import { join } from 'node:path';
+ import { parseDocument, isSeq } from 'yaml';
+ import { isSlug } from '../ids.js';
+-import { RESERVED_LABEL_NAME, SONG_OUTPUT_NAME } from '../labels.js';
++import { RESERVED_LABEL_NAME, RETIRED_OUTPUT_NAME, SONG_OUTPUT_NAME } from '../labels.js';
+ import { songOrder, songSchema, trackOrder, trackSchema } from '../schema/index.js';
+ import { canonicalizeDocument, stringifyCanonical, stringifyDocument } from '../yaml/emit.js';
+ import { songDirOf } from '../model/project.js';
+-import { refusePackageWrite } from '../package/read.js';
++import { addPackageTrack } from '../package/edit.js';
++import { packageVersion } from '../package/read.js';
+ 
+ export function createSong(root: string, name: string): string {
+   if (!isSlug(name)) throw new Error(`song name "${name}" must be a lowercase-slug`);
+@@ -67,7 +68,10 @@ export function createTrack(root: string, song: string, name: string): string {
+   if (!existsSync(join(songDir, 'song.yaml'))) {
+     throw new Error(`song "${song}" does not exist (field song create ${song})`);
+   }
+-  refusePackageWrite(songDir, 'field track create');
++  if (name === RETIRED_OUTPUT_NAME) {
++    throw new Error(`"${RETIRED_OUTPUT_NAME}" is reserved — the song's output is "${SONG_OUTPUT_NAME}"`);
++  }
++  if (packageVersion(songDir) !== undefined) return addPackageTrack(songDir, name);
+   const path = join(songDir, 'tracks', `${name}.yaml`);
+   if (existsSync(path)) throw new Error(`track "${name}" already exists in "${song}"`);
+   mkdirSync(join(songDir, 'tracks'), { recursive: true });
+diff --git a/src/commands/import.ts b/src/commands/import.ts
+index 1576663..60f04d3 100644
+--- a/src/commands/import.ts
++++ b/src/commands/import.ts
+@@ -10,7 +10,8 @@ import { assetsFileOrder, assetsFileSchema, projectSchema, songSchema, type Asse
+ import { takenSongNames } from '../model/namespace.js';
+ import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
+ import { songDirOf } from '../model/project.js';
+-import { refusePackageWrite } from '../package/read.js';
++import { addPackageImport } from '../package/edit.js';
++import { packageVersion } from '../package/read.js';
+ 
+ export interface ImportOptions {
+   // A rate that differs from the project's is a conversion cost, not an
+@@ -111,7 +112,6 @@ export async function importAsset(
+   if (!existsSync(join(songDir, 'song.yaml'))) {
+     throw new Error(`song "${song}" does not exist`);
+   }
+-  refusePackageWrite(songDir, 'field import');
+   if (!existsSync(sourcePath) || !statSync(sourcePath).isFile()) {
+     throw new Error(`no such file: ${sourcePath}`);
+   }
+@@ -187,6 +187,20 @@ export async function importAsset(
+   const file = `audio/${assetName}/${assetName}${ext}`;
+   const destPath = join(songDir, 'audio', assetName, `${assetName}${ext}`);
+ 
++  // A song package pins each import in its own audio.yaml, beside its
++  // file, rather than in a ledger.
++  if (packageVersion(songDir) !== undefined) {
++    if (existsSync(join(songDir, 'audio', assetName))) {
++      throw new Error(`audio "${assetName}" already exists in "${song}" (use --name)`);
++    }
++    mkdirSync(join(songDir, 'audio', assetName), { recursive: true });
++    copyFileSync(sourcePath, destPath);
++    const sha256 = await sha256File(destPath);
++    const bytes = statSync(destPath).size;
++    addPackageImport(songDir, assetName, `${assetName}${ext}`, { sha256, bytes, header });
++    return { name: assetName, file, sha256, bytes, header, headerProblem };
++  }
++
+   const { doc, assets: declared } = openLedger(songDir);
+   // The declaration in assets.yaml is the existence marker, and it is
+   // written last. A file is an orphan of a failed import only if no
+diff --git a/src/commands/insert.ts b/src/commands/insert.ts
+index 0ddfce5..4c9769c 100644
+--- a/src/commands/insert.ts
++++ b/src/commands/insert.ts
+@@ -11,11 +11,12 @@ import { isMap, isSeq, parseDocument } from 'yaml';
+ import type { PluginInfo } from '../audio/plugins.js';
+ import { readInventory } from '../audio/plugins.js';
+ import { resolvePluginName } from './plugins.js';
+-import { loadProject, songNamed, type LoadedProject } from '../model/project.js';
+-import { trackOrder } from '../schema/index.js';
++import { loadProject, projectPath, songNamed, type LoadedProject } from '../model/project.js';
++import { isHostedInsert, trackOrder, type Insert } from '../schema/index.js';
+ import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
+ import type { PickerItem } from './picker.js';
+-import { refusePackageWrite } from '../package/read.js';
++import { addPackageInsert } from '../package/edit.js';
++import { randomUUID } from 'node:crypto';
+ 
+ export interface AddInsertHooks {
+   // Present on a TTY, absent in a script — each absence has a recorded
+@@ -206,6 +207,40 @@ export async function addInsert(
+     );
+   }
+ 
++  // A song package keeps each insert in a file of its own, so the new one
++  // is one file at its place in the chain, and no other file changes.
++  const packaged = songNamed(project, target.song);
++  if (packaged?.package !== undefined) {
++    const loaded = packaged.tracks.find((t) => t.data.name === target.trackName)!.data.inserts;
++    let index = loaded.length;
++    if (options.at !== undefined) index = parseAt(options.at, loaded.length);
++    else if (loaded.length > 0 && options.hooks?.choosePosition !== undefined) {
++      const labels = positionLabels(loaded.map((i) => (isHostedInsert(i) ? i.plugin : i.effect)));
++      const picked = await options.hooks.choosePosition(labels, labels.length - 1);
++      if (picked === undefined) return { cancelled: true };
++      index = picked;
++    }
++    const insert = {
++      plugin: plugin.name,
++      ...(options.id !== undefined ? { id: options.id } : {}),
++      [plugin.format]: plugin.identifier,
++      version: plugin.version,
++      ...(plugin.latency > 0 ? { latency: plugin.latency } : {}),
++    } as Insert;
++    const written = addPackageInsert(join(project.root, packaged.dir), target.trackName, insert, index, `insert-${randomUUID()}`);
++    return {
++      file: projectPath(project.root, written),
++      song: target.song,
++      track: target.trackName,
++      address: target.trackName,
++      plugin,
++      position: index + 1,
++      chainLength: loaded.length + 1,
++      handle: options.id ?? plugin.name,
++      backfilled: [],
++    };
++  }
++
+   const absolute = join(project.root, target.path);
+   const doc = parseDocument(readFileSync(absolute, 'utf8'));
+   const existing = doc.getIn(['inserts']);
+@@ -305,7 +340,6 @@ export async function addInsert(
+     doc.set('inserts', doc.createNode([insert]));
+   }
+   canonicalizeDocument(doc, trackOrder);
+-  refusePackageWrite(absolute, 'field insert');
+   writeFileSync(absolute, stringifyDocument(doc));
+ 
+   const collides =
+diff --git a/src/package/edit.test.ts b/src/package/edit.test.ts
+new file mode 100644
+index 0000000..c06fe60
+--- /dev/null
++++ b/src/package/edit.test.ts
+@@ -0,0 +1,86 @@
++import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { dirname, join } from 'node:path';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { writeWavFloat32 } from '../audio/wav.js';
++import { check } from '../commands/check.js';
++import { createTrack } from '../commands/create.js';
++import { importAsset } from '../commands/import.js';
++import { init } from '../commands/init.js';
++import { loadProject } from '../model/project.js';
++import { addPackageInsert } from './edit.js';
++
++// The edits Field makes to a song package write only the files they
++// change, in the app's own shapes.
++
++let root: string;
++let pkg: string;
++
++beforeEach(() => {
++  root = mkdtempSync(join(tmpdir(), 'field-package-edit-'));
++  init({ dir: root, name: 'album' });
++  pkg = join(root, 'songs', 'creek.field');
++  write('song.yaml', 'name: creek\nversion: 16\nrate: 48000\n');
++  write('app.yaml', 'version: 16\nhistory_step: 11656FE8\n');
++  write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 120\n');
++  write('tracks/master/track.yaml', 'name: master\n');
++  write('tracks/bass/track.yaml', 'name: bass\n');
++  write('tracks/master/inputs/bass.yaml', 'position: 3.5\nnumber: 1\n');
++});
++
++afterEach(() => {
++  rmSync(root, { recursive: true, force: true });
++});
++
++function write(rel: string, text: string): void {
++  mkdirSync(dirname(join(pkg, rel)), { recursive: true });
++  writeFileSync(join(pkg, rel), text);
++}
++
++const read = (rel: string) => readFileSync(join(pkg, rel), 'utf8');
++
++describe('editing a song package', () => {
++  it('adds a track as a folder and a lane after the last, leaving the rest alone', async () => {
++    const before = read('tracks/master/inputs/bass.yaml');
++    createTrack(root, 'creek', 'keys');
++    expect(read('tracks/keys/track.yaml')).toBe('name: keys\n');
++    expect(read('tracks/master/inputs/keys.yaml')).toBe('position: 4.5\nnumber: 2\n');
++    expect(read('tracks/master/inputs/bass.yaml')).toBe(before);
++    expect(read('app.yaml')).toBe('version: 16\nhistory_step: 11656FE8\n');
++    const master = loadProject(root).songs[0]!.tracks.find((t) => t.data.name === 'master')!.data;
++    expect(master.inputs.map((e) => e.track)).toEqual(['bass', 'keys']);
++    expect((await check(root)).ok).toBe(true);
++    expect(() => createTrack(root, 'creek', 'keys')).toThrow('track "keys" already exists');
++    expect(() => createTrack(root, 'creek', 'main')).toThrow('"main" is reserved');
++  });
++
++  it('imports a file as audio pinned in its own audio.yaml, which check verifies', async () => {
++    const source = join(root, '..', `field-edit-src-${Date.now()}.wav`);
++    writeWavFloat32(source, 48000, [new Float32Array(480).fill(0.25)]);
++    try {
++      const result = await importAsset(root, 'creek', source, 'riff');
++      expect(result.file).toBe('audio/riff/riff.wav');
++      await expect(importAsset(root, 'creek', source, 'riff')).rejects.toThrow('audio "riff" already exists');
++    } finally {
++      rmSync(source, { force: true });
++    }
++    expect(existsSync(join(pkg, 'assets.yaml'))).toBe(false);
++    expect(read('audio/riff/audio.yaml')).toMatch(/^type: import\nfile: riff\.wav\n/);
++    const asset = loadProject(root).songs[0]!.assets!.data.assets[0]!;
++    expect(asset).toMatchObject({ name: 'riff', file: 'audio/riff/riff.wav', sample_rate: 48000, channels: 1, frames: 480 });
++    expect((await check(root)).ok).toBe(true);
++    writeFileSync(join(pkg, 'audio/riff/riff.wav'), 'changed');
++    expect((await check(root)).ok).toBe(false);
++  });
++
++  it('places an insert between its neighbours by position, so no other file moves', () => {
++    write('tracks/bass/inserts/eq.yaml', 'effect: eq\nposition: 1\n');
++    write('tracks/bass/inserts/fader.yaml', 'effect: fader\nposition: 2\ncontrol: lane\n');
++    write('tracks/bass/inserts/insert-a.yaml', 'effect: limit\nposition: 3\n');
++    addPackageInsert(pkg, 'bass', { plugin: 'Crush', au: 'aufx/crsh/Demo', version: '1.0' }, 1, 'insert-b');
++    expect(read('tracks/bass/inserts/insert-b.yaml')).toBe('plugin: Crush\nau: aufx/crsh/Demo\nversion: "1.0"\nposition: 2\n');
++    expect(read('tracks/bass/inserts/insert-a.yaml')).toBe('effect: limit\nposition: 3\n');
++    const chain = loadProject(root).songs[0]!.tracks.find((t) => t.data.name === 'bass')!.data.inserts;
++    expect(chain.map((i) => ('plugin' in i ? i.plugin : i.effect))).toEqual(['eq', 'Crush', 'limit']);
++  });
++});
+diff --git a/src/package/edit.ts b/src/package/edit.ts
+new file mode 100644
+index 0000000..f9ad6ce
+--- /dev/null
++++ b/src/package/edit.ts
+@@ -0,0 +1,95 @@
++import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { parseDocument } from 'yaml';
++import { SONG_OUTPUT_NAME } from '../labels.js';
++import type { WavHeader } from '../audio/wav.js';
++import type { Insert } from '../schema/index.js';
++import { importRecordText, insertRecordText } from './write.js';
++
++// The edits Field makes to a song package in place (song-packages.md
++// §9.4 step 3), each writing the few files it changes and nothing else,
++// so what the app wrote around them stays as it was.
++
++const readMap = (path: string): Record<string, unknown> => {
++  if (!existsSync(path)) return {};
++  const value: unknown = parseDocument(readFileSync(path, 'utf8')).toJS();
++  return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
++};
++
++const positions = (dir: string): number[] =>
++  existsSync(dir)
++    ? readdirSync(dir)
++        .filter((f) => f.endsWith('.yaml') && !f.startsWith('.'))
++        .map((f) => readMap(join(dir, f))['position'])
++        .filter((p): p is number => typeof p === 'number' && Number.isFinite(p))
++    : [];
++
++// A new track: its folder, and a lane at the end of the output's, as the
++// app adds a track.
++export function addPackageTrack(songDir: string, name: string): string {
++  const folder = join(songDir, 'tracks', name);
++  if (existsSync(folder)) throw new Error(`track "${name}" already exists`);
++  const lanes = join(songDir, 'tracks', SONG_OUTPUT_NAME, 'inputs');
++  const position = Math.max(0, ...positions(lanes)) + 1;
++  const count = existsSync(lanes) ? readdirSync(lanes).filter((f) => f.endsWith('.yaml')).length : 0;
++  mkdirSync(folder, { recursive: true });
++  writeFileSync(join(folder, 'track.yaml'), `name: ${name}\n`);
++  mkdirSync(lanes, { recursive: true });
++  writeFileSync(join(lanes, `${name}.yaml`), `position: ${position}\nnumber: ${count + 1}\n`);
++  return join(folder, 'track.yaml');
++}
++
++// An imported file, as audio of its own beside its file, pinned in its
++// audio.yaml rather than a ledger.
++export function addPackageImport(
++  songDir: string,
++  name: string,
++  fileName: string,
++  pin: { sha256: string; bytes: number; header?: WavHeader | undefined },
++): void {
++  writeFileSync(
++    join(songDir, 'audio', name, 'audio.yaml'),
++    importRecordText({
++      name,
++      file: `audio/${name}/${fileName}`,
++      sha256: pin.sha256,
++      bytes: pin.bytes,
++      ...(pin.header !== undefined
++        ? {
++            sample_rate: pin.header.sampleRate,
++            bit_depth: pin.header.bitsPerSample,
++            channels: pin.header.channels,
++            frames: pin.header.frames,
++          }
++        : {}),
++    }),
++  );
++}
++
++// An insert at `index` in a track's chain, in the order the package
++// sorts it: its position goes between its neighbours', so no other file
++// changes. A lane's own fader and pan aren't places in Field's chain.
++export function addPackageInsert(songDir: string, track: string, insert: Insert, index: number, id: string): string {
++  const dir = join(songDir, 'tracks', track, 'inserts');
++  const chain = (existsSync(dir) ? readdirSync(dir) : [])
++    .filter((f) => f.endsWith('.yaml') && !f.startsWith('.'))
++    .map((f) => readMap(join(dir, f)))
++    .filter((r) => r['control'] !== 'lane' && (typeof r['effect'] === 'string' || typeof r['plugin'] === 'string'))
++    .map((r) => (typeof r['position'] === 'number' ? r['position'] : Infinity))
++    .sort((a, b) => a - b);
++  const before = index > 0 ? chain[index - 1] : undefined;
++  const after = chain[index];
++  const position =
++    before === undefined && after === undefined
++      ? 1
++      : before === undefined
++        ? after! - 1
++        : after === undefined || !Number.isFinite(after)
++          ? before + 1
++          : (before + after) / 2;
++  const path = join(dir, `${id}.yaml`);
++  if (existsSync(path)) throw new Error(`${track} already has an insert ${id}`);
++  mkdirSync(dir, { recursive: true });
++  writeFileSync(path, insertRecordText(insert, position));
++  return path;
++}
+diff --git a/src/package/read.test.ts b/src/package/read.test.ts
+index b33ef4e..8c116fb 100644
+--- a/src/package/read.test.ts
++++ b/src/package/read.test.ts
+@@ -7,11 +7,10 @@ import { daemonBinary } from '../audiod/client.js';
+ import { readWav, writeWavFloat32 } from '../audio/wav.js';
+ import { buildLabels } from '../commands/build.js';
+ import { check } from '../commands/check.js';
+-import { createTrack } from '../commands/create.js';
+-import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
+ import { loadProject, type LoadedSong } from '../model/project.js';
+ import type { InputEntry, Track } from '../schema/index.js';
++import { refusePackageWrite } from './read.js';
+ 
+ // A song package as the Field app saves one: song.yaml at version 16, one
+ // addition in time/, the output in tracks/master/, and each track a folder
+@@ -311,17 +310,11 @@ describe('reading a song package', () => {
+     expect(audio('track-1')).toEqual([]);
+   });
+ 
+-  it('refuses to write into a package, naming it', async () => {
+-    write('tracks/track-1/track.yaml', 'name: track-1\n');
+-    const refusal = 'songs/creek.field is a song package from the Field app, which field track create can\'t write yet';
+-    expect(() => createTrack(root, 'creek', 'bass')).toThrow(refusal);
+-    const source = join(root, '..', `field-package-src-${Date.now()}.wav`);
+-    writeWavFloat32(source, RATE, [new Float32Array(10)]);
+-    try {
+-      await expect(importAsset(root, 'creek', source, 'riff')).rejects.toThrow('which field import can\'t write yet');
+-    } finally {
+-      rmSync(source, { force: true });
+-    }
++  it('refuses a write the command has no package form for, naming the package', () => {
++    expect(() => refusePackageWrite(join(pkg, 'audio/riff/takes.yaml'), 'field record')).toThrow(
++      "songs/creek.field is a song package from the Field app, which field record can't write yet",
++    );
++    expect(() => refusePackageWrite(join(root, 'songs/other/tracks/a.yaml'), 'field record')).not.toThrow();
+   });
+ 
+   describe.skipIf(binary === undefined)('rendered', () => {
+diff --git a/src/package/write.ts b/src/package/write.ts
+index 52b8188..ed12cda 100644
+--- a/src/package/write.ts
++++ b/src/package/write.ts
+@@ -265,6 +265,16 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+   return { version, files };
+ }
+ 
++// An import's audio.yaml, for a file of the ledger's shape.
++export function importRecordText(asset: Asset, track?: string): string {
++  return importRecord(asset, posix.relative(`audio/${asset.name}`, asset.file), track);
++}
++
++// An insert's file, at `position` in its chain.
++export function insertRecordText(insert: Insert, position: number): string {
++  return yamlText(!isHostedInsert(insert) && insert.effect === 'eq' ? eqRecord(insert, position, true) : insertRecord(insert, position));
++}
++
+ function importRecord(asset: Asset, from: string, track?: string): string {
+   return yamlText({
+     type: 'import',
