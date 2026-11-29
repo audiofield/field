@@ -36,8 +36,10 @@ export function trackFolder(songDir: string, track: string): string {
 // A new track: its folder, and a lane at the end of the output's, as the
 // app adds a track.
 export function addPackageTrack(songDir: string, name: string): string {
+  // The output is the track `master` in every version, whichever folder
+  // holds it, so no new track takes that name.
   const folder = join(songDir, 'tracks', name);
-  if (existsSync(folder)) throw new Error(`track "${name}" already exists`);
+  if (name === SONG_OUTPUT_NAME || existsSync(folder)) throw new Error(`track "${name}" already exists`);
   const lanes = join(trackFolder(songDir, SONG_OUTPUT_NAME), 'inputs');
   const position = Math.max(0, ...positions(lanes)) + 1;
   const count = existsSync(lanes) ? readdirSync(lanes).filter((f) => f.endsWith('.yaml')).length : 0;

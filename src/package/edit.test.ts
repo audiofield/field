@@ -103,6 +103,7 @@ describe('editing a song package', () => {
     write('tracks/main/inputs/bass.yaml', 'position: 1\n');
     createTrack(root, 'creek', 'keys');
     expect(existsSync(join(pkg, 'tracks/main/inputs/keys.yaml'))).toBe(true);
+    expect(() => createTrack(root, 'creek', 'master')).toThrow('track "master" already exists');
     addPackageInsert(pkg, 'master', { plugin: 'Alpha', au: 'aufx/alph/Demo', version: '1.0' }, 0, 'alpha');
     expect(existsSync(join(pkg, 'tracks/main/inserts/alpha.yaml'))).toBe(true);
     expect(existsSync(join(pkg, 'tracks/master'))).toBe(false);
