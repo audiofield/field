@@ -385,24 +385,40 @@ export async function landTake(root: string, take: Take, options: LandOptions = 
 // Whether a take's id is already used in a package, so landing it would
 // overwrite audio. A landing writes the take's file, its record, its comp,
 // then its part, so one that stopped partway left at most those, recorded
-// on this track, with no part. Anything more means the take landed and the
-// app may have moved or reused it: a part of that name on any track, a
-// comp other than its own that places it, or a record from another track.
+// on this track, and nothing names them. Anything that names the take or
+// its comp means it landed, and the app may since have moved or reused it:
+// a part of that name or placing that comp on any track, a comp other than
+// its own placing its audio or nesting its comp, or its record naming
+// another track. Files are read as the app reads them, leniently, so one it
+// would skip can't stop a landing.
 function packageTakeTaken(songDir: string, trackName: string, id: string): boolean {
+  const read = (path: string): Record<string, unknown> => {
+    try {
+      const value: unknown = parseDocument(readFileSync(path, 'utf8')).toJS();
+      return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  };
+  const yamls = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.yaml') && !f.startsWith('.')) : []);
+  const entries = (v: unknown): Record<string, unknown>[] =>
+    Array.isArray(v) ? v.filter((e): e is Record<string, unknown> => e !== null && typeof e === 'object') : [];
   const tracks = join(songDir, 'tracks');
   for (const track of existsSync(tracks) ? readdirSync(tracks) : []) {
-    if (existsSync(join(tracks, track, 'parts', `${id}.yaml`))) return true;
+    const parts = join(tracks, track, 'parts');
+    for (const file of yamls(parts)) {
+      if (file === `${id}.yaml` || read(join(parts, file))['comp'] === id) return true;
+    }
   }
   const comps = join(songDir, 'comps');
-  for (const file of existsSync(comps) ? readdirSync(comps) : []) {
-    if (!file.endsWith('.yaml') || file === `${id}.yaml`) continue;
-    const comp = parseDocument(readFileSync(join(comps, file), 'utf8')).toJS() as { inputs?: { audio?: unknown }[] } | null;
-    if ((comp?.inputs ?? []).some((input) => input?.audio === id)) return true;
+  for (const file of yamls(comps)) {
+    if (file === `${id}.yaml`) continue;
+    const comp = read(join(comps, file));
+    if (entries(comp['inputs']).some((input) => input['audio'] === id)) return true;
+    if (entries(comp['parts']).some((part) => part['comp'] === id)) return true;
   }
   const record = join(songDir, 'audio', id, 'audio.yaml');
-  if (!existsSync(record)) return false;
-  const doc = parseDocument(readFileSync(record, 'utf8')).toJS() as Record<string, unknown> | null;
-  return doc?.['track'] !== trackName;
+  return existsSync(record) && read(record)['track'] !== trackName;
 }
 
 // A take into a song package, as the app lands one an outside tool

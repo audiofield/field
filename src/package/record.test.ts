@@ -153,4 +153,16 @@ describe('recording into a song package', () => {
     await expect(landTake(root, transaction('take-20260907-100000', 0, 2400))).rejects.toThrow('is already a name in creek');
     expect(readFileSync(join(pkg, 'audio/take-20260907-100000/take-20260907-100000.wav'))).toEqual(before);
   });
+
+  it("refuses a take id whose comp another part places, and lands past a comp it can't read", async () => {
+    await landTake(root, transaction('take-20260907-100000', 48000));
+    const part = join(pkg, 'tracks/bass/parts/take-20260907-100000.yaml');
+    write('tracks/bass/parts/copy.yaml', readFileSync(part, 'utf8'));
+    rmSync(part);
+    await expect(landTake(root, transaction('take-20260907-100000', 0, 2400))).rejects.toThrow('is already a name in creek');
+
+    write('comps/odd.yaml', 'inputs: not a list\nparts: { also: wrong }\n');
+    await landTake(root, transaction('take-20260907-100100', 48000));
+    expect(existsSync(join(pkg, 'tracks/bass/parts/take-20260907-100100.yaml'))).toBe(true);
+  });
 });
