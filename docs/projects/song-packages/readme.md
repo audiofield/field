@@ -391,3 +391,53 @@ and a comp beside the part, which shows as a take the user didn't
 record and drifts from the part when it changes; and committing renders
 only on an explicit `field bounce`, which leaves the phone silent until
 someone remembers to run it.
+
+### 9.8 How a clip follows a tempo change (PROPOSED, 2026-11-29)
+
+Justin asked for one way that field-cli and the Field app both handle a
+tempo change, in place of §9.3's first question. Today they differ.
+With **STRETCH** off, the Field app's default, a tempo change leaves
+the audio where it is in time and moves the bars under it. With
+**STRETCH** on, the audio time-stretches with the bars, which the song
+holds as a segment that plays its source at another speed. field-cli
+places a clip "at bar 9" and moves its start to bar 9 after a change,
+playing its audio unstretched, which suits one-shots, hits, and loops.
+
+The proposal keeps the Field app's song-wide choice and adds a choice
+for each clip:
+
+- **A part's `anchor`** is `time`, the default and what every part is
+  today, or `bar`.
+  - A `time` part keeps its moment when the tempo changes with
+    **STRETCH** off, and stretches with the music with **STRETCH** on,
+    as the Field app's parts do now.
+  - A `bar` part keeps its place in the music either way: its start
+    lands on its bar, and its audio is never stretched. Under a segment
+    that plays at another speed, its start follows the segment, and the
+    audio plays at the part's own speed.
+- **A `bar` part's position** is `bar: [bar, beat, tick]`, with 960
+  ticks to a quarter note. It counts on the part's source, from where
+  that source's first segment starts its bars. Song bar numbers move
+  when bars are doubled or cut, but a source never moves. The part's
+  `at` stays in the file and is kept in step, so a reader that knows
+  only `at` plays it where it sounds now. Where the two disagree, `bar`
+  decides.
+- **A tempo or meter change** rewrites each `bar` part's `at` from its
+  `bar` under the new grid, in either program, in the same save as the
+  change.
+- **Moving a `bar` part** sets its `bar` from where it lands, snapped
+  to the grid as the Field app snaps a part today.
+- **What the user sees.** The Field app shows a part's anchor in its
+  part dialog, beside **STRETCH** and **GAIN**, and a new import's
+  anchor follows the file: a one-shot or a loop is `bar`, a recording
+  is `time`.
+- **field-cli's placements map directly.** A musical entry is
+  `anchor: bar`, an `anchor: absolute` entry is `anchor: time`, and
+  generated and written parts are always `bar`, because their renders
+  follow the tempo already.
+
+`STRETCH` stays a song-wide choice of how the tempo change itself is
+written, since stretching is a property of the segment, not of the
+part. A clip that must never stretch says `anchor: bar`. Rejected:
+storing only `bar`, which an older Field app build couldn't place; and
+song-wide bar numbers, which a double or a cut would make wrong.
