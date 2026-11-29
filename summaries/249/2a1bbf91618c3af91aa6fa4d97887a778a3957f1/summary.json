@@ -1,0 +1,90 @@
+{
+ "version": 1,
+ "name": "MIDI schedule replacement",
+ "project": "sequencer",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 249,
+  "title": "Send a replaced MIDI schedule's new events from the transport's position",
+  "head": "2a1bbf91618c3af91aa6fa4d97887a778a3957f1",
+  "headRef": "midi-out-replacement-window",
+  "base": "2f5aa980f07a4be8f0f428792fe6092ee272ba0f",
+  "baseRef": "main"
+ },
+ "overview": {
+  "summary": [
+   "The audio daemon sends MIDI messages at positions on a song’s timeline. It reads each audio block ahead by a <b>lead</b>, the time a receiver needs before its sound returns. Replacing a schedule previously skipped new events inside the stretch the preceding block had already read.",
+   "The replacement now starts its events at the current transport position. Clock pulses keep the prior window, so an unchanged clock does not send pulses twice. A loop-wrap boundary remains incorrect and needs a fix before sign-off."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Two windows share one output",
+    "html": "<ul><li><b>Event:</b> a MIDI note, controller change, or other message at a song sample.</li><li><b>Pulse:</b> a MIDI clock tick that keeps an external device in time.</li><li><b>Window:</b> the timeline stretch the current audio block reads.</li></ul>"
+   },
+   {
+    "id": "validation",
+    "title": "Validation",
+    "html": "<ul><li>CLI/native builds, typecheck, and project validation passed.</li><li>The native self-test and 28 focused integration tests passed; one no-source test skipped because MIDI sources exist.</li><li>An isolated head/base probe found the loop-wrap defect flagged below.</li><li>Physical MIDI hardware, the full suite, Linux, and Windows were not exercised.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "selection",
+   "title": "Separate replacement events from clock pulses",
+   "kicker": "New events read the lead already consumed by the old schedule.",
+   "intro": [
+    "Each output keeps the schedule it currently plays and swaps in a replacement at an audio-block boundary. The output now remembers when the replacement contains new events. A lead-input rebind shares the old events and does not set that state.",
+    "While playback continues, the event search begins at the block’s position. The clock search still begins where its preceding window ended. Both searches use the same end and loop segments, which prevents duplicate pulses but leaves the note cleanup at an earlier wrap tied to the wrong window."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "native/audiod/src/midi_out.h",
+     "note": "The private selection helper receives separate starts for the event and clock windows."
+    },
+    {
+     "path": "native/audiod/src/midi_out.cpp",
+     "note": "The callback records replacement events, selects their earlier window, and adds a fake-clock regression.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 1239,
+       "text": "The committed regression passes at this head: lead 192 and a replacement note at sample 600 send that note at the block starting at 512 while the unchanged clock sends each pulse once."
+      },
+      {
+       "kind": "flag",
+       "line": 534,
+       "text": "New events can start before a loop wrap the old clock window already consumed. With lead 512, loop [0,1200), and blocks at 512 then 1024, a replacement note at 1100 gets no wrap note-off. An isolated head/base probe confirms that a fresh output at 1024 sends the note-off."
+      },
+      {
+       "kind": "context",
+       "line": 499,
+       "text": "A separate pre-existing gap remains when a replacement lowers its lead: the retained old window can skip later new events. The review records it as a follow-up rather than a blocking finding introduced here."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "contract",
+   "title": "Describe the replacement contract",
+   "kicker": "The engine guide states where replacement events start.",
+   "intro": [
+    "The engine guide now says that replacement events begin at the transport position, including events inside the preceding block’s lead. The other documentation edits restore paragraph wrapping without changing the sequencer design."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "docs/audio-engine.md",
+     "note": "The MIDI output contract describes replacement events; the opening paragraph is rewrapped."
+    },
+    {
+     "path": "docs/projects/sequencer/readme.md",
+     "note": "The existing position-check decision keeps its content with the surrounding paragraph width."
+    }
+   ]
+  }
+ ]
+}
