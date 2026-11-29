@@ -8,8 +8,8 @@ hosted plugins, the input side of recording — arm, record, stop, a
 crash-safe transaction and its recovery — described in
 [architecture.md](architecture.md) and under
 [Capture as built](#capture-as-built) below, and MIDI outputs that send
-scheduled MIDI and MIDI clock on time ([MIDI outputs](#midi-outputs)). Takes land in the project
-and build in place
+scheduled MIDI and MIDI clock on time ([MIDI outputs](#midi-outputs)).
+Takes land in the project and build in place
 ([projects/recording/readme.md](projects/recording/readme.md));
 monitoring through the engine is `field record --monitoring host`
 ([Monitoring](#monitoring-host-vs-apollo-direct)), and comping is later
