@@ -1,0 +1,230 @@
+{
+ "version": 1,
+ "name": "Song package compatibility",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 253,
+  "title": "Read the Field app's song packages: tracks, lanes, EQs, the master section, and the takes each track's parts place, and refuse to write one",
+  "head": "d3fe739d2e2bee767e0cf4077ef0024be7bd8d97",
+  "headRef": "song-packages",
+  "base": "49a45c8679546f55953b4275cb84766a020bbdf5",
+  "baseRef": "pan-law",
+  "basePr": 251
+ },
+ "overview": {
+  "summary": [
+   "The Field app saves each song as a package: a directory containing separate files for its tracks, audio, edits, and effects. Field previously expected its own track files and could not load those sessions. This layer translates the package into the song model that the build graph and audio engine already consume.",
+   "A package at version 5 or later supplies tracks, ordered lanes, one time segment, parts and comps, audio pins, markers, and EQ settings. Field plays the normalized song and refuses edits to the package. Unsupported effects and playback modes warn; multiple time segments remain an error until a later layer.",
+   "The loop-limit and unusable-audio-rate findings are verified fixed. The source-range finding remains open for slipped parts: a 3000-frame range with a 1000-frame slip still renders through frame 4000. All 343 focused tests passed, while an isolated package reproduced this remaining boundary failure. This head rebases onto the updated pan-law layer; its package code is unchanged."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Package terms",
+    "html": "<ul class=\"tight\"><li><b>Lane:</b> a track placed in its parent, with its level, pan, and mute.</li><li><b>Part:</b> a window that places a comp on the song timeline.</li><li><b>Comp:</b> the ordered takes or nested parts from which one piece plays at each instant.</li><li><b>Source and flicks:</b> the time segment refers to a source timeline measured at 705,600,000 flicks per second.</li><li><b>Audio pin:</b> a file hash, byte count, and optional WAV facts used to verify the audio.</li></ul>"
+   },
+   {
+    "id": "validation",
+    "title": "Checks and limits",
+    "html": "<ul class=\"tight\"><li>Build, typecheck, and project-plan validation passed.</li><li>343 focused tests across 14 files passed without skips, including package rendering, live sessions, generation, recording landing, and model checks.</li><li>The full suite, hardware recording, Linux, and Windows were not exercised.</li></ul>"
+   },
+   {
+    "id": "fixes",
+    "title": "This review round",
+    "html": "<ul class=\"tight\"><li>Long loops now warn when they exceed 4096 repetitions.</li><li>Unusable audio rates warn and skip the audio before conversion.</li><li>Unslipped parts clip to a finite source range, but slipped parts can still escape its end.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "contract",
+   "title": "The package contract",
+   "kicker": "How the app layout maps onto Field's song model",
+   "intro": [
+    "A song package stores each editable object in its own file so devices can sync independent edits. The living documentation lists the layout, the mapping into Field, and the playback features that still warn or fail."
+   ],
+   "checks": [
+    {
+     "kind": "context",
+     "text": "The first layer reads one time addition. Writing packages, full time ordering, unsupported channel effects, and mastering dynamics remain later work."
+    }
+   ],
+   "files": [
+    {
+     "path": "docs/project-model.md",
+     "note": "Defines song packages, their normalized tracks and audio, diagnostics, and write refusal.",
+     "checks": []
+    }
+   ]
+  },
+  {
+   "id": "reader",
+   "title": "Read the package files",
+   "kicker": "Version detection, time conversion, lanes, audio pins, and effects",
+   "intro": [
+    "The package reader detects the app's version and builds the data that Field's existing schemas parse. A lane becomes a track input; an audio record becomes a pinned asset; an EQ record becomes a built-in insert. The song's source positions are converted from flicks into samples.",
+    "Unknown fields are ignored, and unsupported playback features produce diagnostics naming package files. The selected EQ bank supplies enabled bands, with each EQ's loudness compensation preserved; the master section adds its EQ and limiter."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/read.ts",
+     "note": "Normalizes the app's package into tracks, assets, markers, and diagnostics, and identifies paths inside packages.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 228,
+       "text": "The zero-rate reproduction now loads without a division-by-zero exception and warns at the audio record. The new invalid-rate regression passed."
+      },
+      {
+       "kind": "flag",
+       "line": 504,
+       "text": "The song end reaches the lowerer, but expand clips before adding each slip and the root resolver does not enforce its hi. A 4000-frame part with a 1000-frame slip under a 3000-frame source range still renders 4000 frames. Enforce the range after shifts, including nested placements."
+      },
+      {
+       "kind": "verify",
+       "line": 506,
+       "text": "The original long-loop probe now emits a warning while retaining its capped playback. The new 5000-repetition regression passed."
+      }
+     ]
+    },
+    {
+     "path": "src/package/flicks.ts",
+     "note": "Uses integer arithmetic to round between flicks and sample frames, including cross-rate audio.",
+     "checks": []
+    },
+    {
+     "path": "src/package/eq.ts",
+     "note": "Maps the selected bank and enabled bands into compensated EQ inserts.",
+     "checks": []
+    },
+    {
+     "path": "src/package/read.test.ts",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All 16 package-reader tests passed, including the three new regressions for loop warnings, finite source clipping, and unusable audio rates. A separate slipped-part render exposes the remaining range boundary failure."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "arrangement",
+   "title": "Resolve the audio that plays",
+   "kicker": "Parts and comps become file windows with seam fades",
+   "intro": [
+    "A part places a comp, and a comp contains audio or other parts. When their windows overlap, this resolver chooses the upper part or comp input unless a pick selects another. The resulting audio windows can use the existing engine's placement path.",
+    "The resolver carries source offsets, gains, mutes, loops, and nested parts through that tree. Adjacent runs of the same take join, and changes between takes receive short fades."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/arrangement.ts",
+     "note": "Expands nested placements and loops, records capped loops for diagnostics, and receives the finite song boundary before emitting file windows.",
+     "checks": [
+      {
+       "kind": "context",
+       "text": "Source ranges must bound the final shifted audio. The open finding at the reader's song-end argument concerns slips applied after this lowerer's visibility clipping."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "model",
+   "title": "Load the normalized song",
+   "kicker": "Use existing schemas and keep package files out of formatting",
+   "intro": [
+    "The project loader selects the package reader before loading ordinary song files. It parses the translated data with existing schemas and keeps the package paths in diagnostics, so the graph can consume the same song types.",
+    "Package files carry no canonical Field text. Excluding them from the formatter prevents Field from rewriting app records into its own layout."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/model/project.ts",
+     "note": "Branches into package loading, preserves package metadata and paths, and excludes package records from canonical formatting.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The caller trace confirms package records are parsed by the existing song, track, asset, and marker schemas, and allFiles excludes them from formatting. The focused model and session-package tests passed."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "writes",
+   "title": "Refuse package edits",
+   "kicker": "Stop existing commands before they write Field's layout",
+   "intro": [
+    "Field can read a package before it can safely edit its separate app records. Commands that create tracks, import or generate audio, choose takes, land recordings, or add inserts check the containing package before their write. UI edits also refuse package paths."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The guard was traced to each changed write site. The package tests exercised create/import refusal, and the generation, insert, recording-landing, arrangement, and UI-timeline checks passed."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/commands/create.ts",
+     "note": "Refuses track creation inside an app package.",
+     "checks": []
+    },
+    {
+     "path": "src/commands/import.ts",
+     "note": "Refuses importing into a package before the import writes audio or its ledger.",
+     "checks": []
+    },
+    {
+     "path": "src/commands/generate.ts",
+     "note": "Guards variant generation and selection before package writes.",
+     "checks": []
+    },
+    {
+     "path": "src/commands/insert.ts",
+     "note": "Checks the target path before saving an edited insert chain.",
+     "checks": []
+    },
+    {
+     "path": "src/commands/land.ts",
+     "note": "Refuses landing and choosing recording takes in a package.",
+     "checks": []
+    },
+    {
+     "path": "src/commands/ui.ts",
+     "note": "Refuses UI writes to package paths.",
+     "checks": []
+    }
+   ]
+  },
+  {
+   "id": "plan",
+   "title": "Record the remaining layers",
+   "kicker": "Keep the project plan and repository workflow current",
+   "intro": [
+    "The in-progress song-packages plan records the read-only layer and schedules full time ordering, conversion into package format, recording, and further effects. The repository instructions also refresh their generated Projector workflow."
+   ],
+   "checks": [
+    {
+     "kind": "context",
+     "text": "The plan remains in-progress. Its later layers own package writing and further playback compatibility; this change implements the reader and write refusal."
+    }
+   ],
+   "files": [
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Records the package design, the built reader layer, validation evidence, and later work.",
+     "checks": []
+    },
+    {
+     "path": "AGENTS.md",
+     "note": "Refreshes generated Projector conventions for plans, prose, pull-request readiness, and inbox requests.",
+     "checks": []
+    }
+   ]
+  }
+ ]
+}
