@@ -9,7 +9,7 @@ import { sha256File } from '../hash.js';
 import { parseLabel, SONG_OUTPUT_NAME } from '../labels.js';
 import { takenSongNames } from '../model/namespace.js';
 import type { TrackTime } from '../graph/graph.js';
-import { loadProject, recordTakesPath, type LoadedProject, type LoadedSong } from '../model/project.js';
+import { loadProject, recordTakesPath, songNamed, songOfPkg, type LoadedProject, type LoadedSong } from '../model/project.js';
 import { recordTakesOrder, recordTakesSchema, type InputEntry, type RecordedTake } from '../schema/index.js';
 import { formatNotesFile, notesFromMessages, type CapturedMessage, type TimedNotes } from '../schema/notes.js';
 import { entryTick } from '../time/notes.js';
@@ -43,7 +43,7 @@ export interface RecordNode {
 export function recordNodeFor(project: LoadedProject, trackLabel: string): RecordNode {
   const label = parseLabel(trackLabel);
   const songDir = label.pkg.replace(/\/track$/, '');
-  const song = project.songs.find((s) => s.pkg === songDir);
+  const song = songOfPkg(project, songDir);
   const track = song?.tracks.find((t) => t.data.name === label.name);
   if (song === undefined || track === undefined) {
     throw new Error(`no such track ${trackLabel}`);
@@ -416,7 +416,7 @@ export async function chooseTake(
   takeName: string,
 ): Promise<{ previous?: string | undefined }> {
   const project = loadProject(root);
-  const song = project.songs.find((s) => s.name === songName);
+  const song = songNamed(project, songName);
   if (song === undefined) throw new Error(`song "${songName}" does not exist`);
   const minted = song.tracks.some((t) =>
     t.data.inputs.some((e) => e.record !== undefined && generatorName(e, t.data.name) === node),

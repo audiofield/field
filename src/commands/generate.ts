@@ -28,7 +28,7 @@ import { sha256File } from '../hash.js';
 import { isSlug } from '../ids.js';
 import { DEFAULT_SAMPLE_RATE } from '../constants.js';
 import { RESERVED_LABEL_NAME } from '../labels.js';
-import { loadProject, lookupAsset, projectPath, songDirOf, type LoadedProject } from '../model/project.js';
+import { loadProject, lookupAsset, projectPath, songDirOf, songNamed, type LoadedProject } from '../model/project.js';
 import { generatorName } from '../generators/stem.js';
 import { takenSongNames } from '../model/namespace.js';
 import {
@@ -152,7 +152,7 @@ interface SongTime {
 }
 
 function songTime(project: LoadedProject, songName: string): SongTime {
-  const song = project.songs.find((s) => s.name === songName);
+  const song = songNamed(project, songName);
   if (!song) throw new Error(`no such song "${songName}"`);
   if (!song.time) throw new Error(`song "${songName}" has no time: in song.yaml`);
   const rate =
@@ -309,7 +309,7 @@ function fillableEntry(
   name: string,
   options: GenerateOptions,
 ): EntryFill | undefined {
-  const song = project.songs.find((s) => s.name === options.song);
+  const song = songNamed(project, options.song);
   if (song === undefined) return undefined;
   for (const track of song.tracks) {
     for (const entry of track.data.inputs) {
@@ -372,7 +372,7 @@ export async function generateVariants(
   if (!isSlug(options.song)) throw new Error(`song "${options.song}" must be a lowercase-slug`);
 
   const project = loadProject(root);
-  if (!project.songs.some((s) => s.name === options.song)) {
+  if (songNamed(project, options.song) === undefined) {
     throw new Error(`no such song "${options.song}"`);
   }
   const songDir = songDirOf(root, options.song);
@@ -408,7 +408,7 @@ export async function generateVariants(
   // write into it — over a legacy flat file's item, potentially over
   // the bytes themselves. check names this collision; generate refuses
   // to act under it.
-  const song = project.songs.find((s) => s.name === request.song)!;
+  const song = songNamed(project, request.song)!;
   if (song.assets?.data.assets.some((a) => a.name === name)) {
     throw new Error(
       `"${name}" is also an asset in ${request.song} — audio/${name}/ is the ` +
@@ -691,7 +691,7 @@ export async function chooseVariant(
   // A gen node (nested-tracks.md §18 step 3): a generative entry minting
   // this name in one of the song's tracks.
   const project = loadProject(root);
-  const song = project.songs.find((s) => s.name === options.song)!;
+  const song = songNamed(project, options.song)!;
   let found = false;
   for (const track of song.tracks) {
     for (const entry of track.data.inputs) {

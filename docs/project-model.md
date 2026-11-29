@@ -105,6 +105,8 @@ to a Mac and copy it into a project's `songs/` as it is. Field reads
 `songs/creek.field/` at once, because both would be the song `creek`.
 Commands that write into a song, such as `field track create` and
 `field import`, write into whichever of the two directories holds it.
+While both exist, `field check` reports the pair, and those commands
+refuse to write into either one until you keep one.
 
 A session can carry files that Field doesn't read:
 

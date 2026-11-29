@@ -4,8 +4,10 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { check } from '../commands/check.js';
 import { createSong, createTrack } from '../commands/create.js';
+import { chooseVariant, generateVariants } from '../commands/generate.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
+import { chooseTake, recordNodeFor } from '../commands/land.js';
 import { buildGraph } from '../graph/graph.js';
 import { loadProject } from './project.js';
 
@@ -63,6 +65,32 @@ describe('session packages', () => {
     expect(result.diagnostics.map((d) => d.message)).toContain(
       'songs/creek and songs/creek.field are both the song "creek" — keep one',
     );
+  });
+
+  it('refuses to write into a song held both as a directory and as a session package', async () => {
+    createSong(root, 'creek');
+    mkdirSync(join(root, 'songs', 'creek.field', 'tracks'), { recursive: true });
+    writeFileSync(join(root, 'songs', 'creek.field', 'song.yaml'), readFileSync(join(root, 'songs', 'creek', 'song.yaml')));
+    const ambiguous = 'songs/creek and songs/creek.field are both the song "creek" — keep one';
+    const source = join(root, '..', `field-session-src-${Date.now()}.wav`);
+    writeFileSync(source, 'not really audio');
+    try {
+      expect(() => createTrack(root, 'creek', 'bass')).toThrow(ambiguous);
+      await expect(importAsset(root, 'creek', source, 'riff')).rejects.toThrow(ambiguous);
+      await expect(
+        generateVariants(root, 'line', { song: 'creek', seed: 1, variants: 1, text: 'hello' }),
+      ).rejects.toThrow(ambiguous);
+      await expect(chooseVariant(root, 'line', { song: 'creek', variant: 1 })).rejects.toThrow(ambiguous);
+      await expect(chooseTake(root, 'creek', 'vox', 'take-1')).rejects.toThrow(ambiguous);
+      expect(() => recordNodeFor(loadProject(root), '//songs/creek/track:main')).toThrow(ambiguous);
+    } finally {
+      rmSync(source, { force: true });
+    }
+    for (const dir of ['songs/creek', 'songs/creek.field']) {
+      expect(existsSync(join(root, dir, 'tracks', 'bass.yaml'))).toBe(false);
+      expect(existsSync(join(root, dir, 'audio', 'line'))).toBe(false);
+      expect(existsSync(join(root, dir, 'assets.yaml'))).toBe(false);
+    }
   });
 
   it("names the package's directory when song.yaml's name doesn't match its slug", async () => {

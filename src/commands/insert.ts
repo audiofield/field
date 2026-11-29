@@ -11,7 +11,7 @@ import { isMap, isSeq, parseDocument } from 'yaml';
 import type { PluginInfo } from '../audio/plugins.js';
 import { readInventory } from '../audio/plugins.js';
 import { resolvePluginName } from './plugins.js';
-import { loadProject, type LoadedProject } from '../model/project.js';
+import { loadProject, songNamed, type LoadedProject } from '../model/project.js';
 import { trackOrder } from '../schema/index.js';
 import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
 import type { PickerItem } from './picker.js';
@@ -110,7 +110,7 @@ function resolveTrack(project: LoadedProject, ref: string): ResolvedTrack {
   if (slash >= 0) {
     const songName = ref.slice(0, slash);
     const trackName = ref.slice(slash + 1);
-    const song = project.songs.find((s) => s.name === songName);
+    const song = songNamed(project, songName);
     if (song === undefined) throw new Error(`no song named "${songName}"`);
     const track = song.tracks.find((t) => t.data.name === trackName);
     if (track === undefined) {

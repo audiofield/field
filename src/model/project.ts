@@ -151,9 +151,40 @@ export function songNameOfDir(dirName: string): string {
 
 // The directory that holds the song <name>, a session package's where one
 // exists, for commands that write into a song they were given by name.
+// When both directories exist, neither is the song: a command that wrote
+// into one would have read its recipe from whichever loaded first.
 export function songDirOf(root: string, name: string): string {
+  const plain = join(root, 'songs', name);
   const session = join(root, 'songs', `${name}${SESSION_EXTENSION}`);
-  return existsSync(session) ? session : join(root, 'songs', name);
+  if (!isDirectory(session)) return plain;
+  if (isDirectory(plain)) {
+    throw new Error(ambiguousSong(name, [projectPath(root, plain), projectPath(root, session)]));
+  }
+  return session;
+}
+
+// The loaded song <name>, refusing the pair songDirOf refuses, for
+// commands that act on a song without first requiring a clean check.
+export function songNamed(project: LoadedProject, name: string): LoadedSong | undefined {
+  return onlySong(project.songs.filter((s) => s.name === name));
+}
+
+// The same for a label's package, songs/<name>.
+export function songOfPkg(project: LoadedProject, pkg: string): LoadedSong | undefined {
+  return onlySong(project.songs.filter((s) => s.pkg === pkg));
+}
+
+function onlySong(songs: LoadedSong[]): LoadedSong | undefined {
+  if (songs.length > 1) throw new Error(ambiguousSong(songs[0]!.name, songs.map((s) => s.dir)));
+  return songs[0];
+}
+
+function ambiguousSong(name: string, dirs: string[]): string {
+  return `${dirs.join(' and ')} are both the song "${name}" — keep one`;
+}
+
+function isDirectory(path: string): boolean {
+  return existsSync(path) && statSync(path).isDirectory();
 }
 
 // The song's image: a JPEG at a fixed name, which no key names.
@@ -528,7 +559,7 @@ function validate(project: LoadedProject): void {
   const dirsByName = new Map<string, string[]>();
   for (const song of project.songs) dirsByName.set(song.name, [...(dirsByName.get(song.name) ?? []), song.dir]);
   for (const [name, dirs] of dirsByName) {
-    if (dirs.length > 1) push(dirs[1]!, `${dirs.join(' and ')} are both the song "${name}" — keep one`);
+    if (dirs.length > 1) push(dirs[1]!, ambiguousSong(name, dirs));
   }
 
   for (const song of project.songs) {
