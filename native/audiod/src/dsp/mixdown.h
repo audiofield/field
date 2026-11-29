@@ -30,6 +30,10 @@ struct PlacedClip
     // a plan means centred: the control plane omits it when zero so that
     // adding pan did not re-key every stem ever rendered.
     double pan = 0.0;
+    // Equal power raised 3 dB instead of the balance (`pan_law:
+    // equal_power`). The control plane sets it only on a clip whose
+    // source is mono, the one case where the law differs.
+    bool equalPower = false;
     // Kept as doubles because they are divisors in the fade ramps, and the
     // reference computes those in floating point. Integer division here
     // would quietly floor every partial ramp to zero.
@@ -45,6 +49,11 @@ std::vector<std::vector<float>> sumClips (const std::vector<std::vector<std::vec
 // Constant-power balance (mix-assembly.md §4): unity at centre, cosine
 // taper of the opposite side toward the edges.
 void balanceGains (double pan, double& left, double& right);
+
+// Each side's gain at `pan` under the placement's law: the balance, or
+// for `pan_law: equal_power` equal power raised 3 dB, √2·cos θ and √2·sin θ
+// for θ = (pan + 1)·π/4, which is unity at centre and +3 dB hard over.
+void panGains (double pan, bool equalPower, double& left, double& right);
 
 // The declared length, applied last — after the master chain, so even a
 // tail the chain grew respects the bar line. With `loop`, the overhang

@@ -68,6 +68,7 @@ interface StemLike {
     read_offset: number;
     gain_db: number;
     pan?: number;
+    pan_law?: 'equal_power';
     fade_in: number;
     fade_out: number;
   }[];
@@ -450,6 +451,7 @@ export async function compileSession(
         read_offset: clip.read_offset,
         gain_db: clip.gain_db,
         ...(clip.pan !== undefined ? { pan: clip.pan } : {}),
+        ...(clip.pan_law !== undefined ? { pan_law: clip.pan_law } : {}),
         fade_in: clip.fade_in,
         fade_out: clip.fade_out,
       };

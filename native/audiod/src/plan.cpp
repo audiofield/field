@@ -405,8 +405,14 @@ void validatePlan (const juce::var& plan)
                            // when centred; a plan that names it must still
                            // name a real balance.
                            { "pan", Kind::number, false, -1.0, 1.0 },
+                           { "pan_law", Kind::string, false },
                            { "fade_in", Kind::integer, true, 0.0 },
                            { "fade_out", Kind::integer, true, 0.0 } });
+            // The balance is the default and is never written, so the one
+            // law a plan can name is the other.
+            const auto panLaw = clips[i].getProperty ("pan_law", juce::var());
+            if (! panLaw.isVoid() && panLaw.toString() != "equal_power")
+                fail (clipPath + ".pan_law", "expected \"equal_power\"");
             // The same fit the control plane checks on the way in
             // (model/project.ts): fades that overlap would each be
             // scaling the other's samples.

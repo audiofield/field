@@ -114,7 +114,7 @@ An entry carries three independent, non-destructive offsets:
    window's boundaries.
 
 Beyond the offsets, an entry can carry `duration`, `fade_in` and
-`fade_out`, `gain_db` and `pan`, `mute`, a `loop:` map, and an optional
+`fade_out`, `gain_db`, `pan` and `pan_law`, `mute`, a `loop:` map, and an optional
 `id` — the handle automation attaches to. Every edit is a diff.
 
 `mute: true` takes the placement out of the mix while leaving it, and
@@ -189,6 +189,28 @@ why `field explain <track>` answers the level question by summing the
 gains along each path to a root and *listing* the pans it passes: a
 track carries no level, so the answer only exists spread across the
 placements above it.
+
+`pan_law` says how a mono source pans. The default, `balance`, is the
+law above. `equal_power` pans a mono source by equal power raised
+3 dB: each side plays at √2 · cos θ and √2 · sin θ, for θ = (pan + 1) ·
+π/4, so the centre stays at unity and a hard pan is 3 dB up on the near
+side. A stereo source always balances, whatever the placement says. A
+source is mono when it is a one-channel file or recorded take, or a
+track whose every placement is mono and whose chain holds only `eq` and
+`limit`. A reverb or a hosted plugin may widen a track, and a cable
+arriving adds a second signal, so either makes the track stereo.
+`field fmt` keeps `pan_law: balance` where you wrote it, and a
+placement that balances renders exactly as one with no `pan_law`. The
+Field app on iOS writes `pan_law: equal_power` on a lane that pans that
+way.
+
+```yaml
+# songs/creek/tracks/main.yaml
+inputs:
+  - track: lead-vocal
+    pan: -0.3
+    pan_law: equal_power
+```
 
 ## Inserts are content
 

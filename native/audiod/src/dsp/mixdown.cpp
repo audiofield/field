@@ -62,7 +62,7 @@ std::vector<std::vector<float>> sumClips (const std::vector<std::vector<std::vec
         // Same law the mix faders use, one function, so a placement and a
         // fader cannot drift into two different centres.
         double balanceL = 1.0, balanceR = 1.0;
-        balanceGains (clip.pan, balanceL, balanceR);
+        panGains (clip.pan, clip.equalPower, balanceL, balanceR);
 
         for (long i = 0; i < clip.duration; ++i)
         {
@@ -91,6 +91,18 @@ void balanceGains (double pan, double& left, double& right)
 {
     left = pan > 0.0 ? std::cos ((pan * std::numbers::pi) / 2.0) : 1.0;
     right = pan < 0.0 ? std::cos ((-pan * std::numbers::pi) / 2.0) : 1.0;
+}
+
+void panGains (double pan, bool equalPower, double& left, double& right)
+{
+    if (! equalPower || pan == 0.0)
+    {
+        balanceGains (pan, left, right);
+        return;
+    }
+    const double angle = (pan + 1.0) * std::numbers::pi / 4.0;
+    left = std::sqrt (2.0) * std::cos (angle);
+    right = std::sqrt (2.0) * std::sin (angle);
 }
 
 void applyDeclaredLength (std::vector<std::vector<float>>& channels, long declared, bool loop)

@@ -7,6 +7,7 @@ import {
   genRef,
   genRefName,
   matchesPattern,
+  recordRefName,
   sharedAssetName,
   SHARED_ASSETS_PKG,
   SONG_OUTPUT_NAME,
@@ -350,6 +351,38 @@ export function buildGraph(project: LoadedProject): Graph {
       return committed === undefined ? undefined : headerRate(committed.base, committed.file);
     };
     const trackByName = new Map(song.tracks.map((f) => [f.data.name, f.data]));
+    // Whether a source is mono, the one case `pan_law: equal_power`
+    // changes: a one-channel file, or a track whose every placement is
+    // mono and whose chain keeps it so. An effect that may widen it, a
+    // hosted plugin or a reverb, or a cable arriving, makes a track
+    // stereo, and so does anything this can't tell, such as a generator.
+    const monoMemo = new Map<string, boolean>();
+    const monoRef = (ref: string): boolean => {
+      const known = monoMemo.get(ref);
+      if (known !== undefined) return known;
+      monoMemo.set(ref, false); // a cycle, which validate refuses, is never mono
+      const shared = sharedAssetName(ref);
+      const placed = trackRefName(ref);
+      const rec = recordRefName(ref);
+      let mono = false;
+      if (shared !== undefined) mono = sharedByName.get(shared)?.channels === 1;
+      else if (assetByName.has(ref)) mono = assetByName.get(ref)!.channels === 1;
+      else if (rec !== undefined) {
+        const take = chosenTake(song.recordTakes.get(rec)?.data);
+        mono = take !== undefined && assetByName.get(take.asset)?.channels === 1;
+      } else if (placed !== undefined) {
+        const child = trackByName.get(placed);
+        const placeable = child?.inputs.filter((e) => e.receive === undefined) ?? [];
+        mono =
+          child !== undefined &&
+          placeable.length > 0 &&
+          !song.cables.some((c) => c.receiver === child.name) &&
+          child.inserts.every((i) => !isHostedInsert(i) && (i.effect === 'eq' || i.effect === 'limit')) &&
+          placeable.every((e) => monoRef(entryRef(e, child.name)));
+      }
+      monoMemo.set(ref, mono);
+      return mono;
+    };
     const rateMemo = new Map<string, number | undefined>();
     const sourceRate = (ref: string): number | undefined => {
       if (rateMemo.has(ref)) return rateMemo.get(ref);
@@ -537,6 +570,12 @@ export function buildGraph(project: LoadedProject): Graph {
           cableIns,
           hosted,
           repetitionRefs,
+          new Set(
+            planned.inputs
+              .filter((e) => e.pan_law === 'equal_power' && e.receive === undefined)
+              .map((e) => entryRef(e, planned.name))
+              .filter(monoRef),
+          ),
         );
       };
       for (const track of renderable) {

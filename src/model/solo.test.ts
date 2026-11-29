@@ -15,6 +15,7 @@ const entry = (fields: Partial<InputEntry>): InputEntry => ({
   slip: 0,
   gain_db: 0,
   pan: 0,
+  pan_law: 'balance',
   mute: false,
   fade_in: 0,
   fade_out: 0,
