@@ -71,9 +71,6 @@ export function createTrack(root: string, song: string, name: string): string {
   if (!existsSync(join(songDir, 'song.yaml'))) {
     throw new Error(`song "${song}" does not exist (field song create ${song})`);
   }
-  if (name === RETIRED_OUTPUT_NAME) {
-    throw new Error(`"${RETIRED_OUTPUT_NAME}" is reserved — the song's output is "${SONG_OUTPUT_NAME}"`);
-  }
   if (packageVersion(songDir) !== undefined) return addPackageTrack(songDir, name);
   const path = join(songDir, 'tracks', `${name}.yaml`);
   if (existsSync(path)) throw new Error(`track "${name}" already exists in "${song}"`);
