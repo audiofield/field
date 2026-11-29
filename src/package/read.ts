@@ -446,6 +446,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       compPlacements.set(compId, { children: children.map((c) => c.p), picks });
     }
 
+    const songEndFrames = Number.isFinite(sourceEnd) ? framesOf(sourceEnd - sourceStart, rate) : Infinity;
     const parts: { raised: [number, string, string]; p: Placement; over: Pick[] }[] = [];
     for (const id of yamlNames(at(`tracks/${trackId}/parts`))) {
       if (winners.get(id) !== `tracks/${trackId}/parts/${id}.yaml`) continue;
@@ -482,7 +483,15 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         over: list(data['over'])
           .map(map)
           .filter((o) => int(o['from']) !== undefined && int(o['to']) !== undefined && int(o['from'])! < int(o['to'])!)
-          .map((o) => ({ from: toFrames(o['from']), to: toFrames(o['to']), id })),
+          // On the part's source, like its position: song frames are the
+          // source less where the song's stretch of it starts, and nothing
+          // past the stretch plays.
+          .map((o) => ({
+            from: Math.max(0, toFrames(int(o['from'])! - sourceStart)),
+            to: Math.min(songEndFrames, toFrames(int(o['to'])! - sourceStart)),
+            id,
+          }))
+          .filter((o) => o.from < o.to),
       });
     }
     parts.sort((a, b) => {
@@ -501,7 +510,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       parts.flatMap((p) => p.over),
       { comps: compPlacements, audio, missing, capped },
       Math.round(0.005 * rate),
-      Number.isFinite(sourceEnd) ? framesOf(sourceEnd - sourceStart, rate) : Infinity,
+      songEndFrames,
     );
     for (const id of capped) {
       warn(`tracks/${trackId}`, `loops "${id}" more than 4096 times, past what the Field app plays — it plays the first 4096`);

@@ -309,6 +309,26 @@ describe('reading a song package', () => {
     expect(audio('track-1').map((e) => [e.at ?? 0, e.duration])).toEqual([[0, 2000]]);
   });
 
+  it("places a part's over range on the song, as its position is, after a source trim", () => {
+    write('time/a.yaml', `source: s1\nrange: [${f(1000)}, ${f(3000)}]\nat: start\ntempo: 120\n`);
+    take('take-1', 6000, () => 0.25);
+    take('take-2', 6000, () => 0.75);
+    write('tracks/track-1/track.yaml', 'name: track-1\n');
+    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(6000)}\n`);
+    write('comps/c2.yaml', `inputs:\n  - audio: take-2\n    duration: ${f(6000)}\n`);
+    // The lower part claims source frames 1500 to 2500, song frames 500 to 1500.
+    write('tracks/track-1/parts/low.yaml', `comp: c1\nduration: ${f(4000)}\nover:\n  - { from: ${f(1500)}, to: ${f(2500)} }\n`);
+    write('tracks/track-1/parts/high.yaml', `comp: c2\nduration: ${f(4000)}\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
+    lane('master', 'track-1');
+    const played = audio('track-1').map((e) => [e.audio, e.at ?? 0]);
+    // The higher part plays until its claim, which begins at song frame
+    // 500, and plays on past it into the crossfade.
+    expect(played.slice(0, 2)).toEqual([
+      ['take-2', 0],
+      ['take-1', 500],
+    ]);
+  });
+
   it('warns of a loop past the 4096 repetitions the app plays, and plays those', async () => {
     take('take-1', 100, () => 0.25);
     write('tracks/track-1/track.yaml', 'name: track-1\n');
