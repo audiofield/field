@@ -511,7 +511,7 @@ under it, `field keys` lists them and stops, and you name the ones you
 mean.
 
 A track you name plays through its effects and the effects of every
-track above it, up to `main`'s, as the song would play it. `field keys`
+track above it, up to `master`'s, as the song would play it. `field keys`
 opens an input for the track in `field-audiod`, loads the song's live
 session with it, and the voice host writes the track's voice into that
 input through FieldOut, a SuperCollider plugin that ships with Field
@@ -533,7 +533,7 @@ close with `field keys`, even when it is killed.
 
 When a track's voice cannot go through the daemon, it plays straight to
 the device, and the instrument's line says why, and which effects on its
-way to the speakers, from `main` down, you are not hearing:
+way to the speakers, from `master` down, you are not hearing:
 
 ```console
 keys (juno) live at 48000 Hz on MacBook Pro Speakers · dry: the effects on main, keys-bus are not heard (FieldOut is not built: run field upgrade audiod)

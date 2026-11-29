@@ -656,9 +656,9 @@ describe('track stems in the build graph', () => {
     // output track — and moving it re-sums the parent without touching
     // this stem, which is what the run count asserts.
     writeFileSync(
-      join(root, 'songs/creek/tracks/main.yaml'),
+      join(root, 'songs/creek/tracks/master.yaml'),
       [
-        'name: main',
+        'name: master',
         'inputs:',
         '  - track: drums',
         '    at: 0',
@@ -731,7 +731,7 @@ describe('track stems in the build graph', () => {
     createTrack(root, 'creek', 'spare');
     expect(queryDeps(root, '//songs/creek/track:all')).toEqual([
       '//songs/creek/track:drums',
-      '//songs/creek/track:main',
+      '//songs/creek/track:master',
       '//songs/creek/track:spare',
     ]);
   });
@@ -1418,16 +1418,16 @@ describe('a track as the song output (nested-tracks.md §7 chunk 2)', () => {
 
   it('renders exactly the declared length, truncating the overhang', async () => {
     declareSong(['length: 1920']);
-    placeInnerLate('main');
-    const out = await render('//songs/creek/track:main');
+    placeInnerLate('master');
+    const out = await render('//songs/creek/track:master');
     expect(out).toHaveLength(48000); // 48007 without the declared length
     expect(out[48000 - 1 + 4]).toBeUndefined();
   });
 
   it('folds the overhang back onto the start when the song loops', async () => {
     declareSong(['length: 1920', 'loop: true']);
-    placeInnerLate('main');
-    const out = await render('//songs/creek/track:main');
+    placeInnerLate('master');
+    const out = await render('//songs/creek/track:master');
     expect(out).toHaveLength(48000);
     // The kick sat at 48003, three samples past the bar line; looping
     // wraps it to sample 3 rather than cutting it.
@@ -1437,26 +1437,26 @@ describe('a track as the song output (nested-tracks.md §7 chunk 2)', () => {
 
   it('pads a song longer than its content, so the extent is authored', async () => {
     declareSong(['length: 3840']); // two seconds
-    placeInnerLate('main');
-    const out = await render('//songs/creek/track:main');
+    placeInnerLate('master');
+    const out = await render('//songs/creek/track:master');
     expect(out).toHaveLength(96000);
     expect(out[48003]).toBeCloseTo(1, 4); // content still where it was
   });
 
   it('leaves every other track alone: only the output track claims the extent', async () => {
     declareSong(['length: 1920']);
-    placeInnerLate('main');
+    placeInnerLate('master');
     placeInnerLate('other');
     const other = await render('//songs/creek/track:other');
     expect(other).toHaveLength(48007); // its own content, unbounded
-    const main = await render('//songs/creek/track:main');
+    const main = await render('//songs/creek/track:master');
     expect(main).toHaveLength(48000);
   });
 
   it('adds nothing to the plan when the song declares no length', async () => {
     declareSong([]);
-    placeInnerLate('main');
-    const out = await render('//songs/creek/track:main');
+    placeInnerLate('master');
+    const out = await render('//songs/creek/track:master');
     // No length, no padding, no truncation — and no key movement for
     // every project that has never declared one.
     expect(out).toHaveLength(48007);

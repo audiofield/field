@@ -25,7 +25,7 @@ import {
   type StateBlob,
 } from '../audio/plugins.js';
 import { sha256File } from '../hash.js';
-import { genRefName, recordRefName, sharedAssetName, SONG_OUTPUT_NAME } from '../labels.js';
+import { genRefName, recordRefName, RETIRED_OUTPUT_NAME, sharedAssetName, SONG_OUTPUT_NAME } from '../labels.js';
 import type { SourceNames } from '../generators/types.js';
 import {
   assetsFileOrder,
@@ -761,6 +761,12 @@ function validate(project: LoadedProject): void {
       const expected = song.package === undefined ? basename(track.path, '.yaml') : track.data.name;
       if (track.data.name !== expected) {
         push(track.path, `name "${track.data.name}" must match filename "${expected}"`);
+      }
+      if (track.data.name === RETIRED_OUTPUT_NAME) {
+        push(
+          track.path,
+          `"${RETIRED_OUTPUT_NAME}" is reserved — the song's output is "${SONG_OUTPUT_NAME}", so rename the file tracks/${SONG_OUTPUT_NAME}.yaml and its name`,
+        );
       }
       // The output track is the song, and the song's rate is song.yaml's
       // `rate:` (falling back to project.yaml's `sample_rate`) — a

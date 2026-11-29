@@ -67,7 +67,7 @@ audio track with `monitor`, a name, and the daemon opens a *capture
 input* under it that reads that track's armed channel. The song is
 loaded again with an input window on the track naming it, so the input
 travels the same way a [live input](#live-inputs) does: through the
-track's inserts, each bus above it, and `main`, beside the rendered
+track's inserts, each bus above it, and `master`, beside the rendered
 song, playing or stopped. The capture tap still takes the dry channel.
 Disarming closes the capture inputs, and `field record` loads the song
 again without them, while the daemon still plays it and no other take
@@ -110,11 +110,11 @@ sides.
 
 The song still renders as before. The input travels beside it: its
 track and each track above it run a second instance of their chain on
-what the input carries, and `main` adds the result to its own mix before
+what the input carries, and `master` adds the result to its own mix before
 its own chain. The input reaches each track once, however many times
 the arrangement places its track. Where it reaches a track along paths
 of unequal latency, the shorter ones are delayed to match the longest,
-and it reaches `main` late by that longest path's limiters and hosted
+and it reaches `master` late by that longest path's limiters and hosted
 plugins.
 [live-supercollider.md](projects/live-supercollider/readme.md) §9
 describes the overlay and what it gives up.

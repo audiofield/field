@@ -7,21 +7,21 @@ cached outputs, and queries — without Bazel syntax or its vocabulary
 the engine speaks nodes, generators, and action keys).
 
 ```bash
-field build //songs/opener/track:main
+field build //songs/opener/track:master
 field build opener/...
-field export opener/track:main
-field query 'deps(opener/track:main)'
-field explain opener/track:main
+field export opener/track:master
+field query 'deps(opener/track:master)'
+field explain opener/track:master
 ```
 
 Labels address songs and shared material alike: an entry in one song
 plays `//shared/asset:rain` exactly as it plays the song's own audio.
 
 The absolute form is canonical, but the CLI accepts songs-relative
-shorthand for all of the above — `field build opener/track:main`,
+shorthand for all of the above — `field build opener/track:master`,
 `field explain opener/...` — and a bare song name means the song's
-output track: `field play opener` is `//songs/opener/track:main`
-(project-core.md §3.4, amended 2026-08-08; `main` is a convention, and a
+output track: `field play opener` is `//songs/opener/track:master`
+(project-core.md §3.4, amended 2026-08-08; `master` is a convention, and a
 song with no track by that name gets a no-such-label error).
 `//shared/...` material uses the full form.
 
@@ -46,7 +46,7 @@ for the action key before the rule runs, and a hit lands in the same
 CAS and index as a local render would, verified against the entry's
 hash on the way in. The build reports it as `fetched`. Every failure
 falls through to the render; a build never uploads. `field clone`
-warms the cache the same way for every song's `main` and the nodes
+warms the cache the same way for every song's `master` and the nodes
 beneath it, so the first build on a fresh clone is hits all the way
 down. See [remote.md](remote.md).
 
@@ -88,7 +88,7 @@ label with its punctuation flattened, minus the `songs/` prefix:
 
 ```console
 $ field export creek
-exported //songs/creek/track:main → ~/Desktop/creek-track-main-v1.wav
+exported //songs/creek/track:master → ~/Desktop/creek-track-master-v1.wav
 ```
 
 Shared material keeps its shelf (`shared-asset-water-v1.wav`). Export
@@ -111,7 +111,7 @@ always is: you cannot predict the file you are about to get.
   float source (everything Field renders) has no integer depth of its
   own, so `--rate` alone on a stem refuses and asks for `--bit-depth`.
 - The effective pair joins the name after a dot
-  (`creek-track-main.44100-16-v1.wav`) — a character no label can
+  (`creek-track-master.44100-16-v1.wav`) — a character no label can
   carry — so a converted family never versions an unconverted one, nor a
   label that happens to end in digits. A CD deliverable is an
   invocation, not a node in the song.

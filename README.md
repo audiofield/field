@@ -32,8 +32,8 @@ The song's structure is tracks placing tracks — creek is three passes
 of a four-bar phrase, and the file says so:
 
 ```yaml
-# songs/creek/tracks/main.yaml (abridged)
-name: main
+# songs/creek/tracks/master.yaml (abridged)
+name: master
 inputs:
   - track: phrase
     at: [1]
@@ -50,13 +50,13 @@ from the tree, and refuses wirings where they would be ambiguous:
 ```console
 $ field explain creek/track:space
 ...
-reaches: track:main -3.0 dB
+reaches: track:master -3.0 dB
 cable: receive "keys-verb" ← track:keys, -14.0 dB (tap post), 3 arrivals at samples 0, 480000, 960000
 cable: receive "vocal-verb" ← track:lead-vocal, -10.0 dB (tap post), arrives at sample 0
 ```
 
 Edits rebuild exactly what they change. Nudge that send from `-14` to
-`-13` and `field build creek` re-renders `space` and `main` — every
+`-13` and `field build creek` re-renders `space` and `master` — every
 other stem is a cache hit, and the sender never re-renders. A fader
 move re-runs one sum. A comment edit rebuilds nothing. Freezing *is*
 caching: there is no separate freeze machinery to manage.

@@ -733,7 +733,7 @@ program
       // A bare song name plays live (realtime.md decision 8: since the
       // freeze, live evaluation is what playing a song *is* — clean
       // subgraphs arrive as cached stems, only dirt costs). An explicit
-      // label — `creek/track:main`, an asset, several patterns — stays
+      // label — `creek/track:master`, an asset, several patterns — stays
       // file playback of the built artifact.
       const liveSong =
         patterns.length === 1 && project.songs.find((s) => s.name === patterns[0])

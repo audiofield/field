@@ -69,19 +69,19 @@ describe('trackOrigin', () => {
   it('sums the placements down the first path, in seconds', () => {
     createTrack(root, 'creek', 'verse');
     createTrack(root, 'creek', 'vox');
-    writeTrack('main', ['inputs:', '  - track: verse', '    at: [5]']); // bar 5 = 8 s
+    writeTrack('master', ['inputs:', '  - track: verse', '    at: [5]']); // bar 5 = 8 s
     writeTrack('verse', ['inputs:', '  - track: vox', '    at: [1, 3]']); // beat 3 = 1 s in
     writeTrack('vox', ['inputs:', '  - record:']);
     const project = loadProject(root);
     const song = project.songs[0]!;
     expect(trackOrigin(project, song, 'vox')).toEqual({ seconds: 9, placements: 1 });
     expect(trackOrigin(project, song, 'verse')).toEqual({ seconds: 8, placements: 1 });
-    expect(trackOrigin(project, song, 'main')).toEqual({ seconds: 0, placements: 1 });
+    expect(trackOrigin(project, song, 'master')).toEqual({ seconds: 0, placements: 1 });
   });
 
   it('a track placed twice counts from the earliest, and says how many', () => {
     createTrack(root, 'creek', 'phrase');
-    writeTrack('main', [
+    writeTrack('master', [
       'inputs:',
       '  - track: phrase',
       '    at: [9]',
@@ -98,7 +98,7 @@ describe('trackOrigin', () => {
 
   it('a track the song never places keeps its own timeline from zero', () => {
     createTrack(root, 'creek', 'scratch'); // which places it in main — undone below
-    writeTrack('main', ['inputs: []']);
+    writeTrack('master', ['inputs: []']);
     writeTrack('scratch', ['inputs:', '  - record:']);
     const project = loadProject(root);
     expect(trackOrigin(project, project.songs[0]!, 'scratch')).toEqual({ seconds: 0, placements: 0 });
@@ -114,7 +114,7 @@ describe('recordNodeFor', () => {
       trackName: 'vox',
       node: 'vox-v2',
     });
-    expect(() => recordNodeFor(project, '//songs/creek/track:main')).toThrow('main has no `record:` entry');
+    expect(() => recordNodeFor(project, '//songs/creek/track:master')).toThrow('master has no `record:` entry');
     writeTrack('vox', ['inputs:', '  - id: a', '    record:', '  - id: b', '    record:']);
     project = loadProject(root);
     expect(() => recordNodeFor(project, '//songs/creek/track:vox')).toThrow('carries 2 record entries');
@@ -127,7 +127,7 @@ describe('landTake', () => {
     // vox sits at bar 5 of the song (8 s = 384000 samples), so a take the
     // daemon started at song sample 432000 (9 s) begins one second into
     // the track; the device's 142 + 128 samples of latency pull it back.
-    writeTrack('main', ['inputs:', '  - track: vox', '    at: [5]']);
+    writeTrack('master', ['inputs:', '  - track: vox', '    at: [5]']);
     writeTrack('vox', ['inputs:', '  - record:']);
     const manifest = writeTransaction('take-20260907-100000', {
       track: '//songs/creek/track:vox',
@@ -200,7 +200,7 @@ describe('landTake', () => {
 
   it('a take that started before the track reads into itself by the difference', async () => {
     createTrack(root, 'creek', 'vox');
-    writeTrack('main', ['inputs:', '  - track: vox', '    anchor: absolute', '    at: 1000']);
+    writeTrack('master', ['inputs:', '  - track: vox', '    anchor: absolute', '    at: 1000']);
     writeTrack('vox', ['inputs:', '  - record:']);
     const manifest = writeTransaction('take-20260907-100100', {
       track: '//songs/creek/track:vox',
@@ -225,7 +225,7 @@ describe('landTake', () => {
     // which is what minjudd's finding on #167 caught the writer and the
     // reader disagreeing about (a bare entry hid it: window start 0).
     createTrack(root, 'creek', 'vox');
-    writeTrack('main', ['inputs:', '  - track: vox']);
+    writeTrack('master', ['inputs:', '  - track: vox']);
     writeTrack('vox', ['inputs:', '  - record:', '    at: [3]']);
     const first = writeTransaction('take-20260907-120000', {
       track: '//songs/creek/track:vox',
@@ -263,7 +263,7 @@ describe('landTake', () => {
 
   it('reads the musical position off a song artifact bed too, but not off a foreign file', async () => {
     createTrack(root, 'creek', 'vox');
-    writeTrack('main', ['inputs:', '  - track: vox']);
+    writeTrack('master', ['inputs:', '  - track: vox']);
     writeTrack('vox', ['inputs:', '  - record:']);
     // The bed was a file under songs/creek/ — a stem or another take —
     // so the song's map applies; a file from elsewhere says nothing.
@@ -285,7 +285,7 @@ describe('landTake', () => {
 
   it("reads the musical position off a session package's rendered bed and its own audio", async () => {
     createTrack(root, 'creek', 'vox');
-    writeTrack('main', ['inputs:', '  - track: vox']);
+    writeTrack('master', ['inputs:', '  - track: vox']);
     writeTrack('vox', ['inputs:', '  - record:']);
     // A session package keeps its files under songs/creek.field/ and its
     // renders under .field/out/songs/creek/, the label package's path.
@@ -293,7 +293,7 @@ describe('landTake', () => {
     const renderedBed = writeTransaction('take-20260907-140000', {
       track: '//songs/creek/track:vox',
       song: undefined,
-      source: join(root, '.field/out/songs/creek/track/main.wav'),
+      source: join(root, '.field/out/songs/creek/track/master.wav'),
       started_at_samples: 120000,
     });
     expect((await landTake(root, renderedBed)).row.musical_position).toEqual([2, 2]);
@@ -308,7 +308,7 @@ describe('landTake', () => {
 
   it('converts the daemon\'s rates into the track\'s', async () => {
     createTrack(root, 'creek', 'vox');
-    writeTrack('main', ['inputs:', '  - track: vox']);
+    writeTrack('master', ['inputs:', '  - track: vox']);
     writeTrack('vox', ['rate: 96000', 'inputs:', '  - record:']);
     // The bed ran at 48 kHz and the device at 44.1 kHz; the track is at 96.
     const manifest = writeTransaction('take-20260907-100200', {
@@ -361,8 +361,8 @@ describe('chooseTake', () => {
     await expect(chooseTake(root, 'creek', 'vox', 'take-20260907-999999')).rejects.toThrow(
       'no take "take-20260907-999999" in audio/vox/',
     );
-    await expect(chooseTake(root, 'creek', 'main', 'take-20260907-110000')).rejects.toThrow(
-      'no record entry "main"',
+    await expect(chooseTake(root, 'creek', 'master', 'take-20260907-110000')).rejects.toThrow(
+      'no record entry "master"',
     );
     expect((await check(root)).diagnostics).toEqual([]);
   });
@@ -404,7 +404,7 @@ describe('landMidiTake', () => {
     // keys sits at bar 5 (384000 samples), so a take started at song
     // sample 432000 begins one second into the track: beat 3 of keys' own
     // bar 1, and 1920 ticks at 120 bpm.
-    writeTrack('main', ['inputs:', '  - track: keys', '    at: [5]']);
+    writeTrack('master', ['inputs:', '  - track: keys', '    at: [5]']);
     writeTrack('keys', ['instrument: pad', 'inputs:', '  - record:']);
     const manifest = writeMidiTransaction(
       'take-20261010-100000',
@@ -510,7 +510,7 @@ describe('landMidiTake', () => {
     createTrack(root, 'creek', 'keys');
     // keys sits at bar 5, 384000 samples into the song, and the take starts
     // 96000 samples before that.
-    writeTrack('main', ['inputs:', '  - track: keys', '    at: [5]']);
+    writeTrack('master', ['inputs:', '  - track: keys', '    at: [5]']);
     writeTrack('keys', ['instrument: pad', 'inputs:', '  - record:']);
     const landed = await landAnyTake(
       root,

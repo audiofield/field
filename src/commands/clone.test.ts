@@ -86,7 +86,7 @@ beforeEach(async () => {
     join(source, 'songs/creek/tracks/pad-eq.yaml'),
     'name: pad-eq\ninserts:\n  - effect: eq\n    bands:\n      - type: lowpass\n        frequency: 700\ninputs:\n  - audio: pad\n',
   );
-  writeFileSync(join(source, 'songs/creek/tracks/main.yaml'), 'name: main\ninputs:\n  - track: pad-eq\n');
+  writeFileSync(join(source, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: pad-eq\n');
   // A recipe-only song beside it (bloom-in-tree.md §7): its takes are
   // not committed, so nothing above the request can be keyed.
   createSong(source, 'tall-grass');
@@ -94,11 +94,11 @@ beforeEach(async () => {
     join(source, 'songs/tall-grass/tracks/topline.yaml'),
     'name: topline\ninputs:\n  - generative:\n      text: the water knows the way\n',
   );
-  writeFileSync(join(source, 'songs/tall-grass/tracks/main.yaml'), 'name: main\ninputs:\n  - track: topline\n');
+  writeFileSync(join(source, 'songs/tall-grass/tracks/master.yaml'), 'name: master\ninputs:\n  - track: topline\n');
 
   // The author built creek, committed, and pushed — including LFS
   // objects when LFS is here to push them.
-  await buildLabels(source, ['//songs/creek/track:main'], copyingRunner);
+  await buildLabels(source, ['//songs/creek/track:master'], copyingRunner);
   git(['add', '-A'], { cwd: source });
   git(['-c', 'user.name=field-test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', 'chemicals'], {
     cwd: source,
@@ -181,7 +181,7 @@ describe('field clone', { timeout: GIT_HEAVY_MS }, () => {
 
     // The whole point: a build on the fresh clone, with a runner that
     // refuses to render, is hits all the way down.
-    const outcomes = await buildLabels(dir, ['//songs/creek/track:main'], refusingRunner);
+    const outcomes = await buildLabels(dir, ['//songs/creek/track:master'], refusingRunner);
     expect(outcomes.filter((o) => o.committed !== true).every((o) => o.cached)).toBe(true);
 
     // The recipe-only song is reported rather than crashed on, in the

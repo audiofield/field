@@ -238,8 +238,8 @@ describe.skipIf(!binary)('several armed tracks through the daemon', () => {
     await importAsset(root, 'creek', src, 'bed');
     rmSync(src);
     writeFileSync(
-      join(root, 'songs/creek/tracks/main.yaml'),
-      ['name: main', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
+      join(root, 'songs/creek/tracks/master.yaml'),
+      ['name: master', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
     );
     const daemon = await connect();
     await daemon.session((await compileSession(root, 'creek')).session);
@@ -310,8 +310,8 @@ describe.skipIf(!binary)('several armed tracks through the daemon', () => {
       writeFileSync(join(root, 'songs/creek/tracks/vox.yaml'), 'name: vox\ninputs:\n  - record:\n');
       writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'name: keys\ninstrument: pad\ninputs:\n  - record:\n');
       writeFileSync(
-        join(root, 'songs/creek/tracks/main.yaml'),
-        ['name: main', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
+        join(root, 'songs/creek/tracks/master.yaml'),
+        ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
       );
       // The source must be in the daemon's list before field record arms.
       const daemon = await connect();

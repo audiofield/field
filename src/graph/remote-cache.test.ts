@@ -70,7 +70,7 @@ beforeEach(async () => {
     'pad-eq',
     'name: pad-eq\ninserts:\n  - effect: eq\n    bands:\n      - type: lowpass\n        frequency: 700\ninputs:\n  - audio: pad\n',
   );
-  writeTrack('main', 'name: main\ninputs:\n  - track: pad-eq\n');
+  writeTrack('master', 'name: master\ninputs:\n  - track: pad-eq\n');
 });
 
 afterEach(async () => {
@@ -94,7 +94,7 @@ const countingRunner = () => {
   return { state, runner };
 };
 
-const MAIN = '//songs/creek/track:main';
+const MAIN = '//songs/creek/track:master';
 const STEM = '//songs/creek/track:pad-eq';
 const casPath = (sha256: string) => join(root, '.field', 'cache', 'cas', sha256);
 const actionsDir = () => join(root, '.field', 'cache', 'actions');

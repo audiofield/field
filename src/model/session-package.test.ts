@@ -43,7 +43,7 @@ describe('session packages', () => {
 
     const project = loadProject(root);
     expect(project.songs.map((s) => [s.name, s.dir, s.pkg])).toEqual([['creek', 'songs/creek.field', 'songs/creek']]);
-    expect(buildGraph(project).nodes.has('//songs/creek/track:main')).toBe(true);
+    expect(buildGraph(project).nodes.has('//songs/creek/track:master')).toBe(true);
   });
 
   it("ignores the app's own state: app.yaml and the undo history in .history/", async () => {
@@ -82,7 +82,7 @@ describe('session packages', () => {
       ).rejects.toThrow(ambiguous);
       await expect(chooseVariant(root, 'line', { song: 'creek', variant: 1 })).rejects.toThrow(ambiguous);
       await expect(chooseTake(root, 'creek', 'vox', 'take-1')).rejects.toThrow(ambiguous);
-      expect(() => recordNodeFor(loadProject(root), '//songs/creek/track:main')).toThrow(ambiguous);
+      expect(() => recordNodeFor(loadProject(root), '//songs/creek/track:master')).toThrow(ambiguous);
     } finally {
       rmSync(source, { force: true });
     }

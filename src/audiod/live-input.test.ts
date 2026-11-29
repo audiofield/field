@@ -102,8 +102,8 @@ async function scaffold(root: string): Promise<void> {
     ['name: voice', ...VOICE_INSERTS, 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
   );
   writeFileSync(
-    join(root, 'songs/opener/tracks/main.yaml'),
-    ['name: main', ...MAIN_INSERTS, 'inputs:', '  - track: voice', '    anchor: absolute', '    at: 0', ''].join('\n'),
+    join(root, 'songs/opener/tracks/master.yaml'),
+    ['name: master', ...MAIN_INSERTS, 'inputs:', '  - track: voice', '    anchor: absolute', '    at: 0', ''].join('\n'),
   );
   writeFileSync(join(root, 'songs/opener/song.yaml'), SONG('opener', '[1]'));
 
@@ -111,9 +111,9 @@ async function scaffold(root: string): Promise<void> {
   createTrack(root, 'monitor', 'voice');
   writeFileSync(join(root, 'songs/monitor/tracks/voice.yaml'), ['name: voice', ...VOICE_INSERTS, 'inputs: []', ''].join('\n'));
   writeFileSync(
-    join(root, 'songs/monitor/tracks/main.yaml'),
+    join(root, 'songs/monitor/tracks/master.yaml'),
     [
-      'name: main',
+      'name: master',
       ...MAIN_INSERTS,
       'inputs:',
       '  - track: voice',
@@ -190,9 +190,9 @@ async function splitScaffold(root: string): Promise<void> {
       ].join('\n'),
     );
     writeFileSync(
-      join(root, `songs/${song}/tracks/main.yaml`),
+      join(root, `songs/${song}/tracks/master.yaml`),
       [
-        'name: main',
+        'name: master',
         ...MAIN_INSERTS,
         'inputs:',
         '  - track: voice',
@@ -224,8 +224,8 @@ describe.skipIf(!binary)('live inputs through --render-live (live-supercollider.
 
   it("plays an input through its track's chain and main's, as the offline render of the same signal, late by the track's latency", async () => {
     await scaffold(root);
-    const offline = await buildLabels(root, ['//songs/opener/track:main']);
-    const stem = readWav(offline.find((o) => o.label.endsWith('track:main'))!.outputPath!).channels;
+    const offline = await buildLabels(root, ['//songs/opener/track:master']);
+    const stem = readWav(offline.find((o) => o.label.endsWith('track:master'))!.outputPath!).channels;
 
     const { session } = await compileSession(root, 'monitor', { inputs: [{ track: 'voice', input: 'mic' }] });
     const voice = session.tracks.find((t) => t.name === 'voice')!;
@@ -255,13 +255,13 @@ describe.skipIf(!binary)('live inputs through --render-live (live-supercollider.
   it('aligns every path into a track to the longest, so an input never meets itself offset', async () => {
     await splitScaffold(root);
     const offline = await buildLabels(root, [
-      '//songs/split-offline/track:main',
+      '//songs/split-offline/track:master',
       '//songs/split-offline/track:voice',
       '//songs/split-offline/track:crush',
     ]);
     const stemOf = (name: string) =>
       readWav(offline.find((o) => o.label.endsWith(`track:${name}`))!.outputPath!).channels;
-    const stem = stemOf('main');
+    const stem = stemOf('master');
     // Every limiter on the way reduces gain: voice's output, which is
     // what reaches crush, goes past crush's −6 dB ceiling, and crush's
     // output stays under it.
@@ -338,7 +338,7 @@ describe('compiling a session with inputs (live-supercollider.md chunk 1)', () =
     );
     writeFileSync(join(root, 'songs/creek/tracks/pad.yaml'), 'name: pad\ninputs:\n  - audio: tone\n    anchor: absolute\n    at: 0\n');
     writeFileSync(join(root, 'songs/creek/tracks/stray.yaml'), 'name: stray\ninputs: []\n');
-    writeFileSync(join(root, 'songs/creek/tracks/main.yaml'), 'name: main\ninputs:\n  - track: keys-bus\n  - track: pad\n');
+    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: keys-bus\n  - track: pad\n');
     await buildLabels(root, ['//songs/creek/track:keys-bus', '//songs/creek/track:pad']);
   }
 
@@ -368,7 +368,7 @@ describe('compiling a session with inputs (live-supercollider.md chunk 1)', () =
       'input "mic" names "organ", which is not a track in song "creek"',
     );
     await expect(compileSession(root, 'creek', { inputs: [{ track: 'stray', input: 'mic' }] })).rejects.toThrow(
-      '"stray" is not under main, so input "mic" would not be heard',
+      '"stray" is not under master, so input "mic" would not be heard',
     );
     await expect(
       compileSession(root, 'creek', {

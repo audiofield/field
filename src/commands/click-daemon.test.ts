@@ -66,8 +66,8 @@ describe.skipIf(!binary)('the engine click', () => {
     await importAsset(root, 'creek', src, 'bed');
     rmSync(src);
     writeFileSync(
-      join(root, 'songs/creek/tracks/main.yaml'),
-      ['name: main', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
+      join(root, 'songs/creek/tracks/master.yaml'),
+      ['name: master', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
     );
   });
 
@@ -150,7 +150,7 @@ describe.skipIf(!binary)('the engine click', () => {
     const client = await AudiodClient.connect(root, { nullOutput: true });
     try {
       await client.load(join(root, 'songs/creek/audio/bed/bed.wav'));
-      await client.arm('//songs/creek/track:main', 1);
+      await client.arm('//songs/creek/track:master', 1);
       // Pre-roll from beat 2 into beat 3: half a second of count-in, then
       // the take latches mid-block at 48000, not at the block after it.
       const started = await client.record(48000, 24000);

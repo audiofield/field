@@ -225,9 +225,9 @@ describe('composition is offset addition, not map arithmetic', () => {
       ].join('\n'),
     );
     writeFileSync(
-      join(root, 'songs/creek/tracks/main.yaml'),
+      join(root, 'songs/creek/tracks/master.yaml'),
       [
-        'name: main',
+        'name: master',
         'inserts: []',
         'inputs:',
         '  - track: figure',
@@ -246,7 +246,7 @@ describe('composition is offset addition, not map arithmetic', () => {
     // The parent's placement: bar 2 of 4/4 at 120 bpm is 2.000 s. The two
     // maps are never reconciled — each side resolved to samples under its
     // own, and the daemon sums at this offset.
-    const parent = await explainLabel(root, '//songs/creek/track:main');
+    const parent = await explainLabel(root, '//songs/creek/track:master');
     const placed = (parent.parameters as { clips: { start: number }[] }).clips;
     expect(placed[0]!.start).toBe(96000);
   });

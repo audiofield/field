@@ -52,9 +52,9 @@ function creek(): void {
   );
   const passes = ['  - track: phrase', '    at: [1]', '  - track: phrase', '    at: [5]', '  - track: phrase', '    at: [9]'];
   track(
-    'main',
+    'master',
     [
-      'name: main',
+      'name: master',
             'inputs:',
       ...passes,
       '  - track: pad',
@@ -77,7 +77,7 @@ describe('effective levels', () => {
     // about — that is the whole reason the question needs answering.
     expect(reaches(song(), 'keys').map((r) => [r.to, r.gainDb])).toEqual([
       ['bed', -4],
-      ['main', -4],
+      ['master', -4],
     ]);
   });
 
@@ -85,12 +85,12 @@ describe('effective levels', () => {
     creek();
     // phrase is placed in main and in bed; mute it in main only.
     track(
-      'main',
-      ['name: main', 'inputs:', '  - track: phrase', '    at: [1]', '    mute: true', ''].join('\n'),
+      'master',
+      ['name: master', 'inputs:', '  - track: phrase', '    at: [1]', '    mute: true', ''].join('\n'),
     );
     expect(reaches(song(), 'keys').map((r) => [r.to, r.muted])).toEqual([
       ['bed', false],
-      ['main', true],
+      ['master', true],
     ]);
   });
 
@@ -101,9 +101,9 @@ describe('effective levels', () => {
     // level of its own and they stop agreeing — which is the case a
     // deeper tree makes ordinary.
     track(
-      'main',
+      'master',
       [
-        'name: main',
+        'name: master',
                 'inputs:',
         '  - track: phrase',
         '    at: [1]',
@@ -111,7 +111,7 @@ describe('effective levels', () => {
                 '',
       ].join('\n'),
     );
-    expect(reaches(song(), 'keys').find((r) => r.to === 'main')!.gainDb).toBe(-6);
+    expect(reaches(song(), 'keys').find((r) => r.to === 'master')!.gainDb).toBe(-6);
   });
 
   it('an entry with an id and a window is still just a placement on the path', () => {
@@ -119,9 +119,9 @@ describe('effective levels', () => {
     // One list (nested-tracks.md §18): whatever else the entry carries —
     // an id, a window — the level question sees only the edge.
     track(
-      'main',
+      'master',
       [
-        'name: main',
+        'name: master',
         'inputs:',
         '  - id: phrase-take-x1a2b',
         '    track: phrase',
@@ -131,7 +131,7 @@ describe('effective levels', () => {
         '',
       ].join('\n'),
     );
-    const toMain = reaches(song(), 'keys').find((r) => r.to === 'main')!;
+    const toMain = reaches(song(), 'keys').find((r) => r.to === 'master')!;
     expect(toMain.gainDb).toBe(-6);
     expect(toMain.via).toEqual(['phrase']);
     expect(toMain.pans).toEqual([{ in: 'phrase', track: 'keys', pan: 0.2, law: 'balance' }]);
@@ -141,7 +141,7 @@ describe('effective levels', () => {
     creek();
     // `phrase` is placed three times by main at the same level. That is
     // one fact about the level, not three.
-    const toMain = reaches(song(), 'phrase').find((r) => r.to === 'main')!;
+    const toMain = reaches(song(), 'phrase').find((r) => r.to === 'master')!;
     expect(toMain.paths).toBe(3);
     expect(toMain.gainDb).toBe(0);
   });
@@ -151,9 +151,9 @@ describe('effective levels', () => {
     // Collapsing on the destination alone would report one of these and
     // hide the other, which is precisely the surprise this answers.
     track(
-      'main',
+      'master',
       [
-        'name: main',
+        'name: master',
                 'inputs:',
         '  - track: phrase',
         '    at: [1]',
@@ -165,8 +165,8 @@ describe('effective levels', () => {
     );
     expect(reaches(song(), 'phrase').map((r) => [r.to, r.gainDb, r.paths])).toEqual([
       ['bed', 0, 3], // untouched: bed still makes three passes at one level
-      ['main', 0, 1],
-      ['main', -3, 1],
+      ['master', 0, 1],
+      ['master', -3, 1],
     ]);
   });
 
@@ -175,19 +175,19 @@ describe('effective levels', () => {
     // `bed` is a second render target: nothing places it, and
     // `field build creek/track:bed` renders it. A walk that stopped at
     // `main` would say `keys` reaches one place when it reaches two.
-    expect(reaches(song(), 'keys').map((r) => r.to)).toEqual(['bed', 'main']);
+    expect(reaches(song(), 'keys').map((r) => r.to)).toEqual(['bed', 'master']);
   });
 
   it('names the tracks in between, and not the destination', () => {
     creek();
-    expect(reaches(song(), 'keys').find((r) => r.to === 'main')!.via).toEqual(['phrase']);
+    expect(reaches(song(), 'keys').find((r) => r.to === 'master')!.via).toEqual(['phrase']);
     // `pad` is placed directly, so there is nothing in between.
-    expect(reaches(song(), 'pad').find((r) => r.to === 'main')!.via).toEqual([]);
+    expect(reaches(song(), 'pad').find((r) => r.to === 'master')!.via).toEqual([]);
   });
 
   it('is empty for a track nothing places', () => {
     creek();
-    expect(reaches(song(), 'main')).toEqual([]);
+    expect(reaches(song(), 'master')).toEqual([]);
     expect(reaches(song(), 'bed')).toEqual([]);
   });
 
@@ -199,9 +199,9 @@ describe('effective levels', () => {
     // second copy of that law in TypeScript to drift against the one the
     // audio goes through.
     track(
-      'main',
+      'master',
       [
-        'name: main',
+        'name: master',
                 'inputs:',
         '  - track: phrase',
         '    at: [1]',
@@ -209,22 +209,22 @@ describe('effective levels', () => {
                 '',
       ].join('\n'),
     );
-    const toMain = reaches(song(), 'keys').find((r) => r.to === 'main')!;
+    const toMain = reaches(song(), 'keys').find((r) => r.to === 'master')!;
     expect(toMain.pans).toEqual([
       { in: 'phrase', track: 'keys', pan: 0.2, law: 'balance' },
-      { in: 'main', track: 'phrase', pan: -0.5, law: 'balance' },
+      { in: 'master', track: 'phrase', pan: -0.5, law: 'balance' },
     ]);
     // The route keeps its position on every line, so the caveat comes
     // after it — two parenthetical groups back to back read as one.
     expect(formatReach(toMain)).toBe(
-      'track:main -4.0 dB, pan 0.2 in track:phrase, then -0.5 in track:main (via track:phrase) — balances compose per channel, not into one pan',
+      'track:master -4.0 dB, pan 0.2 in track:phrase, then -0.5 in track:master (via track:phrase) — balances compose per channel, not into one pan',
     );
   });
 });
 
 describe('formatting a reach', () => {
   const reach = (over: Partial<Reach> = {}): Reach => ({
-    to: 'main',
+    to: 'master',
     gainDb: 0,
     pans: [],
     via: [],
@@ -234,31 +234,31 @@ describe('formatting a reach', () => {
   });
 
   it('signs the level and keeps one decimal', () => {
-    expect(formatReach(reach({ gainDb: 3 }))).toBe('track:main +3.0 dB');
-    expect(formatReach(reach({ gainDb: -4 }))).toBe('track:main -4.0 dB');
+    expect(formatReach(reach({ gainDb: 3 }))).toBe('track:master +3.0 dB');
+    expect(formatReach(reach({ gainDb: -4 }))).toBe('track:master -4.0 dB');
     // Levels are authored in tenths; -0.0 dB is a rounding artifact that
     // reads as an attenuation nobody wrote.
-    expect(formatReach(reach({ gainDb: -0.04 }))).toBe('track:main 0.0 dB');
+    expect(formatReach(reach({ gainDb: -0.04 }))).toBe('track:master 0.0 dB');
   });
 
   it('says a muted path is silent, ahead of the other notes', () => {
     expect(formatReach(reach({ gainDb: -4, via: ['phrase'], muted: true }))).toBe(
-      'track:main -4.0 dB (via track:phrase) — muted on this path, so it is silent here',
+      'track:master -4.0 dB (via track:phrase) — muted on this path, so it is silent here',
     );
   });
 
   it('says the route only when there is one', () => {
     expect(formatReach(reach({ via: ['phrase'], paths: 3 }))).toBe(
-      'track:main 0.0 dB (via track:phrase, 3 placements)',
+      'track:master 0.0 dB (via track:phrase, 3 placements)',
     );
-    expect(formatReach(reach({ paths: 3 }))).toBe('track:main 0.0 dB (3 placements)');
-    expect(formatReach(reach())).toBe('track:main 0.0 dB');
+    expect(formatReach(reach({ paths: 3 }))).toBe('track:master 0.0 dB (3 placements)');
+    expect(formatReach(reach())).toBe('track:master 0.0 dB');
   });
 
   it('distinguishes the song output from a track nothing consumes', () => {
     // Same graph fact, very different news: one is the mix, the other is
     // what a typo in an `inputs:` entry leaves behind.
-    expect(rootNote('main')).toContain("song's output");
+    expect(rootNote('master')).toContain("song's output");
     expect(rootNote('bed')).toContain('build it directly');
   });
 });
@@ -270,12 +270,12 @@ describe('explain', () => {
     expect(keys.levels?.track).toBe('keys');
     expect(keys.levels?.reaches.map((r) => formatReach(r))).toEqual([
       'track:bed -4.0 dB, pan 0.2 (via track:phrase, 3 placements)',
-      'track:main -4.0 dB, pan 0.2 (via track:phrase, 3 placements)',
+      'track:master -4.0 dB, pan 0.2 (via track:phrase, 3 placements)',
     ]);
     // A root track still reports — an empty list is the answer, and the
     // CLI turns it into rootNote.
-    expect((await explainLabel(root, '//songs/creek/track:main')).levels).toEqual({
-      track: 'main',
+    expect((await explainLabel(root, '//songs/creek/track:master')).levels).toEqual({
+      track: 'master',
       reaches: [],
       cables: [],
     });

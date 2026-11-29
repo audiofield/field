@@ -7,6 +7,7 @@ import { barTicks, MeterMap, TempoMap } from '../time/tempo.js';
 import { sha256Text } from '../hash.js';
 import type { InputEntry, TrackTime } from '../schema/index.js';
 import type { UiInsert, UiMark, UiTimeline, UiTimelineLane } from './ui-protocol.js';
+import { SONG_OUTPUT_NAME } from '../labels.js';
 
 // The song seen in time: a pure projection from the loaded project to
 // lanes with absolute sample windows, plus the bar marks the ruler
@@ -158,7 +159,7 @@ export function projectTimeline(
     const row = song.assets?.data.assets.find((a) => a.name === name);
     return row === undefined ? undefined : join(root, song.dir, row.file);
   };
-  const main = byName.get('main');
+  const main = byName.get(SONG_OUTPUT_NAME);
   const songTempo = new TempoMap(song.time?.tempo ?? [{ at: 0, bpm: 120 }], sessionRate);
   const songMeter = new MeterMap(song.time?.meter ?? [{ at: 0, numerator: 4, denominator: 4 }]);
 
@@ -272,7 +273,7 @@ export function projectTimeline(
   };
 
   const lanes = placements(main?.data.inputs ?? []).map(([entry, i]) =>
-    laneFor(main!, entry, i, 0, 0, new Set(['main'])),
+    laneFor(main!, entry, i, 0, 0, new Set([SONG_OUTPUT_NAME])),
   );
 
   return {

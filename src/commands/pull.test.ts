@@ -73,8 +73,8 @@ beforeEach(async () => {
     join(source, 'songs/creek/tracks/pad-eq.yaml'),
     'name: pad-eq\ninserts:\n  - effect: eq\n    bands:\n      - type: lowpass\n        frequency: 700\ninputs:\n  - audio: pad\n',
   );
-  writeFileSync(join(source, 'songs/creek/tracks/main.yaml'), 'name: main\ninputs:\n  - track: pad-eq\n');
-  await buildLabels(source, ['//songs/creek/track:main'], copyingRunner);
+  writeFileSync(join(source, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: pad-eq\n');
+  await buildLabels(source, ['//songs/creek/track:master'], copyingRunner);
   git(['add', '-A'], { cwd: source });
   git(['-c', 'user.name=field-test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', 'chemicals'], {
     cwd: source,
@@ -127,7 +127,7 @@ describe('field pull', { timeout: GIT_HEAVY_MS }, () => {
     expect(out).toContainEqual(expect.stringMatching(/^creek: fetched 2 artifacts/));
     expect(readdirSync(join(work, '.field', 'cache', 'actions'))).toHaveLength(2);
 
-    const outcomes = await buildLabels(work, ['//songs/creek/track:main'], refusingRunner);
+    const outcomes = await buildLabels(work, ['//songs/creek/track:master'], refusingRunner);
     expect(outcomes.filter((o) => o.committed !== true).every((o) => o.cached)).toBe(true);
     // The warm writes only under .field/, so the checkout stays clean.
     expect(git(['status', '--porcelain'], { cwd: work })).toBe('');

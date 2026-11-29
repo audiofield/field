@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseDocument, isSeq } from 'yaml';
 import { isSlug } from '../ids.js';
-import { RESERVED_LABEL_NAME, SONG_OUTPUT_NAME } from '../labels.js';
+import { RESERVED_LABEL_NAME, RETIRED_OUTPUT_NAME, SONG_OUTPUT_NAME } from '../labels.js';
 import { songOrder, songSchema, trackOrder, trackSchema } from '../schema/index.js';
 import { canonicalizeDocument, stringifyCanonical, stringifyDocument } from '../yaml/emit.js';
 import { songDirOf } from '../model/project.js';
@@ -20,7 +20,7 @@ export function createSong(root: string, name: string): string {
   writeFileSync(join(dir, 'audio', '.gitkeep'), '');
 
   // Every song has an output from birth, and it is a track now: the bare
-  // song name resolves to //songs/<name>/track:main (labels.ts
+  // song name resolves to //songs/<name>/track:master (labels.ts
   // SONG_OUTPUT_NAME), so the thing that label points at has to be what
   // the tool creates. Scaffolding a mix here instead would leave every new
   // song unreachable by its own name.
@@ -62,6 +62,9 @@ export function createTrack(root: string, song: string, name: string): string {
   if (!isSlug(name)) throw new Error(`track name "${name}" must be a lowercase-slug`);
   if (name === RESERVED_LABEL_NAME) {
     throw new Error(`"${RESERVED_LABEL_NAME}" is reserved by the label grammar`);
+  }
+  if (name === RETIRED_OUTPUT_NAME) {
+    throw new Error(`"${RETIRED_OUTPUT_NAME}" is reserved — the song's output is "${SONG_OUTPUT_NAME}"`);
   }
   const songDir = songDirOf(root, song);
   if (!existsSync(join(songDir, 'song.yaml'))) {

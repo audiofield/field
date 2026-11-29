@@ -72,8 +72,8 @@ tall-grass: not warmed — //songs/tall-grass/gen:topline has no takes yet
 cloned into chemicals
 ```
 
-The warm fetches, for every song's `main`, the action entry and outputs
-of `main` and of every rule node beneath it, so the first `field build`
+The warm fetches, for every song's `master`, the action entry and outputs
+of `master` and of every rule node beneath it, so the first `field build`
 is hits all the way down. It writes only under `.field/`, which is
 gitignored, so a warmed checkout is a clean one. A song whose generative
 requests have no committed takes cannot be keyed and is reported in the
@@ -117,7 +117,7 @@ local hit says `cached`:
 ```console
 $ field build creek
 fetched  //songs/creek/track:pad-eq → .field/out/songs/creek/track/pad-eq.wav
-fetched  //songs/creek/track:main → .field/out/songs/creek/track/main.wav
+fetched  //songs/creek/track:master → .field/out/songs/creek/track/master.wav
 ```
 
 `field explain <label>` reads through the same way and reports
@@ -190,7 +190,7 @@ that does not exist.
 
 `field push [git args]` is `git push` with everything after the verb
 handed to Git, then the artifact offer: every rule entry this machine
-holds beneath each song's `main`, sent with the commit at `HEAD` and the
+holds beneath each song's `master`, sent with the commit at `HEAD` and the
 label it satisfies. The remote asks for the outputs it lacks, those are
 uploaded, and a completion call registers the entry:
 
@@ -202,7 +202,7 @@ tall-grass: not offered — //songs/tall-grass/gen:topline has no takes yet
 ```
 
 Nothing renders on push: an artifact you never built is simply not
-offered. Every entry beneath `main` is offered, not only the new ones,
+offered. Every entry beneath `master` is offered, not only the new ones,
 because the site plays by commit and label and an unchanged mix at a
 new commit still needs to be named at that commit; the remote asks for
 no upload when it already holds the bytes, so a second push of the same

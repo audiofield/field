@@ -242,12 +242,12 @@ describe('build', () => {
   it('expands wildcards, including the everything pattern', async () => {
     const { state, runner } = countingRunner();
     const outcomes = await buildLabels(root, ['//songs/...'], runner);
-    // `track:main` is the scaffolded output track — empty, and a stem of
+    // `track:master` is the scaffolded output track — empty, and a stem of
     // silence rather than no stem, so it is a buildable label like any
     // other.
     expect(outcomes.map((o) => o.label).sort()).toEqual([
       '//songs/creek/asset:pad',
-      '//songs/creek/track:main',
+      '//songs/creek/track:master',
       '//songs/creek/track:pad-eq',
     ]);
     expect(state.runs).toBe(2);
@@ -313,9 +313,9 @@ describe('build', () => {
     // play at a time means generating, waiting, and being told about
     // the next one (#118-era session finding).
     writeFileSync(
-      join(root, 'songs/tall-grass/tracks/main.yaml'),
+      join(root, 'songs/tall-grass/tracks/master.yaml'),
       [
-        'name: main',
+        'name: master',
         'inputs:',
         '  - track: topline',
         '  - track: bridge',
@@ -323,7 +323,7 @@ describe('build', () => {
         '',
       ].join('\n'),
     );
-    await expect(buildLabels(root, ['//songs/tall-grass/track:main'])).rejects.toThrow(
+    await expect(buildLabels(root, ['//songs/tall-grass/track:master'])).rejects.toThrow(
       /2 generative requests have no takes yet\n\n# Use these commands to generate\.[\s\S]*\nfield generate tall-grass\/bridge\nfield generate tall-grass\/topline/,
     );
 

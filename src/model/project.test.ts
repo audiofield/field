@@ -76,6 +76,12 @@ describe('song and track creation', () => {
     expect(project.songs[0]!.tracks[0]!.data.name).toBe('lead-vocal');
   });
 
+  it("refuses a track named main, which the output's name was, before writing anything", () => {
+    createSong(root, 'opener');
+    expect(() => createTrack(root, 'opener', 'main')).toThrow('"main" is reserved — the song\'s output is "master"');
+    expect(existsSync(join(root, 'songs/opener/tracks/main.yaml'))).toBe(false);
+  });
+
   it('rejects non-slug names', () => {
     expect(() => createSong(root, 'My Song')).toThrow('slug');
     createSong(root, 'opener');
@@ -111,7 +117,7 @@ describe('song and track creation', () => {
     // The scaffolded output track plus lead-vocal — and not the dotfile,
     // which is what this is about.
     const names = loadProject(root).songs[0]!.tracks.map((t) => t.data.name).sort();
-    expect(names).toEqual(['lead-vocal', 'main']);
+    expect(names).toEqual(['lead-vocal', 'master']);
   });
 });
 
@@ -268,12 +274,12 @@ describe('loadProject with an override', () => {
       ['name: keys', 'sends:', '  verb:', '    gain_db: -6', 'inputs: []', ''].join('\n'),
     );
     writeFileSync(join(root, 'songs/opener/tracks/room.yaml'), ['name: room', 'inputs:', '  - receive: verb', ''].join('\n'));
-    const main = join(root, 'songs/opener/tracks/main.yaml');
-    const valid = ['name: main', 'inputs:', '  - track: keys', '  - track: room', ''].join('\n');
+    const main = join(root, 'songs/opener/tracks/master.yaml');
+    const valid = ['name: master', 'inputs:', '  - track: keys', '  - track: room', ''].join('\n');
     writeFileSync(main, valid);
     expect(loadProject(root).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
 
-    const moved = ['name: main', 'inputs:', '  - track: keys', '  - track: room', '    at: 960', ''].join('\n');
+    const moved = ['name: master', 'inputs:', '  - track: keys', '  - track: room', '    at: 960', ''].join('\n');
     const errors = loadProject(root, { override: { path: main, text: moved } }).diagnostics.filter(
       (d) => d.severity !== 'warning',
     );
@@ -1103,8 +1109,8 @@ describe("a song's output (nested-tracks.md §7 chunk 2)", () => {
 
   function writeOutputTrack(): void {
     writeFileSync(
-      join(root, 'songs/opener/tracks/main.yaml'),
-      'name: main\ninputs:\n  - track: verse\n    at: 0\n',
+      join(root, 'songs/opener/tracks/master.yaml'),
+      'name: master\ninputs:\n  - track: verse\n    at: 0\n',
     );
   }
 
@@ -1120,8 +1126,8 @@ describe("a song's output (nested-tracks.md §7 chunk 2)", () => {
     // carries the song's extent — starting empty is exactly how `field
     // song create` writes it.
     writeFileSync(
-      join(root, 'songs/opener/tracks/main.yaml'),
-      'name: main\n',
+      join(root, 'songs/opener/tracks/master.yaml'),
+      'name: master\n',
     );
     expect(await messages()).toBe('');
   });

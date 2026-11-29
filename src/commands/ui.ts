@@ -14,7 +14,7 @@ import type { CompiledSession } from '../graph/live.js';
 import { compileSession } from '../graph/live.js';
 import { readWavHeader } from '../audio/wav.js';
 import { sha256Text } from '../hash.js';
-import { sharedAssetName } from '../labels.js';
+import { sharedAssetName, SONG_OUTPUT_NAME } from '../labels.js';
 import { formatDiagnostic, loadProject, type Diagnostic, type LoadedProject } from '../model/project.js';
 import {
   applyEdit,
@@ -244,7 +244,7 @@ export async function runUi(root: string, songName: string, options: UiOptions =
   const mainFile = () => {
     const project = loadProject(root);
     const song = project.songs.find((s) => s.name === songName);
-    const main = song?.tracks.find((t) => t.data.name === 'main');
+    const main = song?.tracks.find((t) => t.data.name === SONG_OUTPUT_NAME);
     if (!song || !main) throw new Error(`song "${songName}" lost its main track`);
     return { project, song, main };
   };

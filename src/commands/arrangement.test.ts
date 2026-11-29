@@ -34,9 +34,9 @@ function threePasses(): void {
   track('phrase', 'name: phrase\n');
   track('vox', 'name: vox\n');
   track(
-    'main',
+    'master',
     [
-      'name: main',
+      'name: master',
       'inserts: []',
       'inputs:',
       '  - track: phrase',
@@ -73,8 +73,8 @@ describe('field arrangement', () => {
   it('says which placements are muted, since they are placed but silent', () => {
     threePasses();
     writeFileSync(
-      join(root, 'songs/creek/tracks/main.yaml'),
-      readFileSync(join(root, 'songs/creek/tracks/main.yaml'), 'utf8').replace(
+      join(root, 'songs/creek/tracks/master.yaml'),
+      readFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'utf8').replace(
         '    gain_db: 3\n',
         '    gain_db: 3\n    mute: true\n',
       ),
@@ -98,8 +98,8 @@ describe('field arrangement', () => {
     const before = arrangement(root, 'creek');
     expect(before).toContain('9.1.1');
     writeFileSync(
-      join(root, 'songs/creek/tracks/main.yaml'),
-      readFileSync(join(root, 'songs/creek/tracks/main.yaml'), 'utf8').replace(
+      join(root, 'songs/creek/tracks/master.yaml'),
+      readFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'utf8').replace(
         '    at: [9]',
         '    at: [11]',
       ),
@@ -117,9 +117,9 @@ describe('field arrangement', () => {
     writeFileSync(join(root, 'songs/creek/song.yaml'), 'name: creek\nlength: [8]\nloop: true\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: 0\n      numerator: 4\n      denominator: 4\n');
     track('child', 'name: child\n');
     track(
-      'main',
+      'master',
       [
-        'name: main',
+        'name: master',
         'inserts: []',
         'inputs:',
         '  - track: child',
@@ -181,8 +181,8 @@ describe('field arrangement', () => {
   });
 
   it('refuses a song that has no output track, naming the rule', () => {
-    rmSync(join(root, 'songs/creek/tracks/main.yaml'));
-    expect(() => arrangement(root, 'creek')).toThrow('has no track named "main"');
+    rmSync(join(root, 'songs/creek/tracks/master.yaml'));
+    expect(() => arrangement(root, 'creek')).toThrow('has no track named "master"');
     expect(() => arrangement(root, 'ghost')).toThrow('no such song');
   });
 });

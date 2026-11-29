@@ -96,8 +96,8 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
     await importAsset(root, 'creek', src, 'bed');
     rmSync(src);
     writeFileSync(
-      join(root, 'songs/creek/tracks/main.yaml'),
-      ['name: main', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
+      join(root, 'songs/creek/tracks/master.yaml'),
+      ['name: master', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
     );
   });
 
@@ -129,7 +129,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
       const { session } = await compileSession(root, 'creek');
       for (const load of [() => client.session(session), () => client.load(join(root, 'songs/creek/audio/bed/bed.wav'))]) {
         await load();
-        await client.arm('//songs/creek/track:main', 1);
+        await client.arm('//songs/creek/track:master', 1);
         for (let i = 0; i < 4; i++) {
           await client.locate(NULL_RATE * 3);
           await client.play();
@@ -155,7 +155,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
     const client = await AudiodClient.connect(root, { nullOutput: true });
     try {
       await client.session((await compileSession(root, 'creek')).session);
-      await client.arm('//songs/creek/track:main', 1);
+      await client.arm('//songs/creek/track:master', 1);
       // The region fits, so record sets it, and the pre-roll before zero
       // is refused at the jump, once the transactions are open.
       await expect(client.record(24000, -100, 48000, true)).rejects.toThrow('locate out of range');
@@ -220,7 +220,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
       // song is the bed every record flow chooses.
       const { session } = await compileSession(root, 'creek');
       await client.session(session);
-      await client.arm('//songs/creek/track:main', 1);
+      await client.arm('//songs/creek/track:master', 1);
       await expect(client.record(48000, undefined, 24000)).rejects.toThrow('until must be after at');
       await expect(client.record(undefined, undefined, 24000)).rejects.toThrow('needs at');
       await client.record(48000, undefined, 72000); // half a second, beat 3 to beat 4
@@ -249,11 +249,11 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
     });
     try {
       await client.load(join(root, 'songs/creek/audio/bed/bed.wav'));
-      await client.arm('//songs/creek/track:main', 1);
+      await client.arm('//songs/creek/track:master', 1);
       await expect(client.record(24000, undefined, 48000, true)).rejects.toThrow('need a live session');
       const { session } = await compileSession(root, 'creek');
       await client.session(session);
-      await client.arm('//songs/creek/track:main', 1);
+      await client.arm('//songs/creek/track:master', 1);
       await expect(client.record(24000, undefined, undefined, true)).rejects.toThrow('needs until');
       // Beat 2 to beat 3, looping: every half second a take.
       await client.record(24000, undefined, 48000, true);
@@ -307,7 +307,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
     try {
       const { session } = await compileSession(root, 'creek');
       await client.session(session);
-      await client.arm('//songs/creek/track:main', 1);
+      await client.arm('//songs/creek/track:master', 1);
       await client.record(24000, undefined, 24000 + 48 * 512, true); // 48 null-clock blocks
       await followLoop(client, takes, 3, 8000);
       const passes = [...takes];
@@ -336,7 +336,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
     try {
       const { session } = await compileSession(root, 'creek');
       await client.session(session);
-      await client.arm('//songs/creek/track:main', 1);
+      await client.arm('//songs/creek/track:master', 1);
       // A tenth of a second from beat 2. The heartbeat ticks every 250
       // ms, so at least two wraps fall between any two ticks.
       await client.record(24000, undefined, 28800, true);
@@ -372,7 +372,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
     try {
       const { session } = await compileSession(root, 'creek');
       await client.session(session);
-      await client.arm('//songs/creek/track:main', 1);
+      await client.arm('//songs/creek/track:master', 1);
       await client.record(24000, undefined, 48000, true);
       await followLoop(client, takes, 3, 20_000);
       await client.stop();
@@ -401,8 +401,8 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
     await importAsset(root, 'rill', src, 'bed');
     rmSync(src);
     writeFileSync(
-      join(root, 'songs/rill/tracks/main.yaml'),
-      ['name: main', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
+      join(root, 'songs/rill/tracks/master.yaml'),
+      ['name: master', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
     );
     const client = await AudiodClient.connect(root, { nullOutput: true });
     const takes: AnyTake[] = [];
@@ -413,7 +413,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
       const { session } = await compileSession(root, 'creek');
       const { session: short } = await compileSession(root, 'rill');
       await client.session(session);
-      await client.arm('//songs/creek/track:main', 1);
+      await client.arm('//songs/creek/track:master', 1);
       await client.record(24000, undefined, 48000, true);
       await followLoop(client, takes, 1, 6000);
       await expect(client.session(short)).rejects.toThrow('does not fit');

@@ -76,7 +76,7 @@ describe.skipIf(!binary || !sclang || !fieldOut || process.platform === 'win32')
       createSong(root, 'creek');
       createTrack(root, 'creek', 'bass');
       writeFileSync(join(root, 'songs/creek/tracks/bass.yaml'), 'name: bass\ninstrument: pad\ninputs:\n  - record:\n');
-      writeFileSync(join(root, 'songs/creek/tracks/main.yaml'), 'name: main\ninputs:\n  - track: bass\n');
+      writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: bass\n');
     });
     afterEach(async () => {
       for (const source of published.splice(0)) source.kill('SIGKILL');
@@ -134,7 +134,7 @@ describe.skipIf(!binary || !sclang || !fieldOut || process.platform === 'win32')
       const two = await publish(second);
       createTrack(root, 'creek', 'lead');
       writeFileSync(join(root, 'songs/creek/tracks/lead.yaml'), 'name: lead\ninstrument: pad\ninputs:\n  - record:\n');
-      writeFileSync(join(root, 'songs/creek/tracks/main.yaml'), 'name: main\ninputs:\n  - track: bass\n  - track: lead\n');
+      writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: bass\n  - track: lead\n');
 
       const program = join(root, 'shared/instruments/pad.scd');
       routing = (await routeVoices(

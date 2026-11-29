@@ -107,7 +107,7 @@ describe('checkCables: arrival derivation', () => {
     const keys = trackData('keys', { sends: { verb: { gain_db: -6, tap: 'post' } } });
     const verse = trackData('verse', { inputs: [entry({ track: 'keys', at: 3840 })] });
     const space = trackData('space', { inputs: [entry({ receive: 'verb' })] });
-    const main = trackData('main', {
+    const main = trackData('master', {
       inputs: [
         entry({ track: 'verse' }),
         entry({ track: 'verse', at: 7680 }),
@@ -136,7 +136,7 @@ describe('checkCables: arrival derivation', () => {
     const verse = trackData('verse', { inputs: [entry({ track: 'keys', at: 3840 })] });
     const space = trackData('space', { inputs: [entry({ receive: 'verb' })] });
     const main = (mute: [boolean, boolean]) =>
-      trackData('main', {
+      trackData('master', {
         inputs: [
           entry({ track: 'verse', mute: mute[0] }),
           entry({ track: 'verse', at: 7680, mute: mute[1] }),
@@ -154,7 +154,7 @@ describe('checkCables: arrival derivation', () => {
 
   it('a looped sender placement arrives once per repetition', () => {
     const kick = trackData('kick', { sends: { verb: { gain_db: 0, tap: 'post' } } });
-    const main = trackData('main', {
+    const main = trackData('master', {
       inputs: [
         entry({
           track: 'kick',
@@ -175,7 +175,7 @@ describe('checkCables: arrival derivation', () => {
     // read_offset = source_offset − slip = −4800: the content plays
     // 4800 samples later than its window, so its zero arrives at +4800.
     const keys = trackData('keys', { sends: { verb: { gain_db: 0, tap: 'post' } } });
-    const main = trackData('main', {
+    const main = trackData('master', {
       inputs: [entry({ track: 'keys', slip: 4800 }), entry({ track: 'space' })],
     });
     const space = trackData('space', { inputs: [entry({ receive: 'verb' })] });
@@ -188,7 +188,7 @@ describe('checkCables: arrival derivation', () => {
     // planned in the parent's clock, so the arrival is bar 1 in the
     // receiver's 48 kHz samples regardless of the sender's rate.
     const keys = trackData('keys', { sends: { verb: { gain_db: 0, tap: 'post' } } });
-    const main = trackData('main', {
+    const main = trackData('master', {
       inputs: [entry({ track: 'keys', at: 3840 }), entry({ track: 'space' })],
     });
     const space = trackData('space', { inputs: [entry({ receive: 'verb' })] });
@@ -199,7 +199,7 @@ describe('checkCables: arrival derivation', () => {
 
   it('a receiver at its own rate hears arrivals in its own samples', () => {
     const keys = trackData('keys', { sends: { verb: { gain_db: 0, tap: 'post' } } });
-    const main = trackData('main', {
+    const main = trackData('master', {
       inputs: [entry({ track: 'keys', at: 3840 }), entry({ track: 'space' })],
     });
     const space = trackData('space', { inputs: [entry({ receive: 'verb' })] });
@@ -218,7 +218,7 @@ describe('checkCables: arrival derivation', () => {
     const verse = trackData('verse', {
       inputs: [entry({ track: 'kick', at: 960 }), entry({ track: 'space' })],
     });
-    const main = trackData('main', {
+    const main = trackData('master', {
       inputs: [entry({ track: 'verse' }), entry({ track: 'verse', at: 7680 })],
     });
     const { cables, pushed } = run([kick, space, verse, main]);
@@ -250,7 +250,7 @@ describe('checkCables: arrival derivation', () => {
       inputs: [entry({ receive: 'verb' }), entry({ track: 'keys' })],
     });
     const verse = trackData('verse', { inputs: [entry({ track: 'keys', at: 3840 })] });
-    const main = trackData('main', {
+    const main = trackData('master', {
       inputs: [entry({ track: 'verse' }), entry({ track: 'space' })],
     });
     const { cables, pushed } = run([keys, space, verse, main]);
@@ -301,7 +301,7 @@ describe('checkCables: arrival derivation', () => {
     const verse = trackData('verse', { inputs: [entry({ track: 'keys' })] });
     const space = trackData('space', { inputs: [entry({ receive: 'verb' })] });
     const both = [entry({ track: 'verse', at: 3840 }), entry({ track: 'space' })];
-    const main = trackData('main', { inputs: both });
+    const main = trackData('master', { inputs: both });
     const bed = trackData('bed', { inputs: [...both] });
     const { cables, pushed } = run([keys, verse, space, main, bed]);
     expect(pushed).toEqual([]);
@@ -314,7 +314,7 @@ describe('cables end to end (field check)', () => {
     track('keys', ['sends:', '  verb:', '    gain_db: -6']);
     track('verse', ['inputs:', '  - track: keys']);
     track('space', ['inputs:', '  - receive: verb']);
-    track('main', [
+    track('master', [
       'inputs:',
       '  - track: verse',
       '  - track: verse',
@@ -330,14 +330,14 @@ describe('cables end to end (field check)', () => {
   it('a bare label is a unity post-insert send', async () => {
     track('keys', ['sends:', '  verb:']);
     track('space', ['inputs:', '  - receive: verb']);
-    track('main', ['inputs:', '  - track: keys', '  - track: space']);
+    track('master', ['inputs:', '  - track: keys', '  - track: space']);
     const { result } = await messages();
     expect(result.ok).toBe(true);
   });
 
   it('a dangling send warns without failing check (§19 decision 3)', async () => {
     track('keys', ['sends:', '  verb:']);
-    track('main', ['inputs:', '  - track: keys']);
+    track('master', ['inputs:', '  - track: keys']);
     const { result, errors, warnings } = await messages();
     expect(errors).toEqual([]);
     expect(warnings.join()).toContain('send "verb" has no receive');
@@ -346,7 +346,7 @@ describe('cables end to end (field check)', () => {
 
   it('a dangling receive warns without failing check', async () => {
     track('space', ['inputs:', '  - receive: verb']);
-    track('main', ['inputs:', '  - track: space']);
+    track('master', ['inputs:', '  - track: space']);
     const { result, warnings } = await messages();
     expect(warnings.join()).toContain('receive "verb" has no send');
     expect(result.ok).toBe(true);
@@ -356,7 +356,7 @@ describe('cables end to end (field check)', () => {
     track('keys', ['sends:', '  verb:']);
     track('pad', ['sends:', '  verb:']);
     track('space', ['inputs:', '  - receive: verb']);
-    track('main', ['inputs:', '  - track: keys', '  - track: pad', '  - track: space']);
+    track('master', ['inputs:', '  - track: keys', '  - track: pad', '  - track: space']);
     const { result, errors } = await messages();
     expect(errors.join()).toContain('send "verb" is also declared in');
     expect(result.ok).toBe(false);
@@ -365,7 +365,7 @@ describe('cables end to end (field check)', () => {
   it('a receive declared twice in one file says so, not "also declared in <this file>" (#125 review)', async () => {
     track('keys', ['sends:', '  verb:']);
     track('space', ['inputs:', '  - receive: verb', '  - receive: verb']);
-    track('main', ['inputs:', '  - track: keys', '  - track: space']);
+    track('master', ['inputs:', '  - track: keys', '  - track: space']);
     const { errors } = await messages();
     expect(errors.join()).toContain('receive "verb" is declared twice in this file');
     expect(errors.join()).not.toContain('also declared in');
@@ -373,7 +373,7 @@ describe('cables end to end (field check)', () => {
 
   it('a track sending to its own receive gets its own sentence (#125 review)', async () => {
     track('verse', ['sends:', '  verb:', 'inputs:', '  - receive: verb']);
-    track('main', ['inputs:', '  - track: verse']);
+    track('master', ['inputs:', '  - track: verse']);
     const { errors } = await messages();
     expect(errors.join()).toContain('"verse" both sends and receives "verb"');
     expect(errors.join()).toContain('not a destination');
@@ -387,7 +387,7 @@ describe('cables end to end (field check)', () => {
     // set and must still be compared, not skipped.
     track('keys', ['sends:', '  verb:']);
     track('space', ['inputs:', '  - receive: verb']);
-    track('main', ['inputs:', '  - track: keys', '  - track: space']);
+    track('master', ['inputs:', '  - track: keys', '  - track: space']);
     track('bed', ['inputs:', '  - track: space', '    at: 3840']);
     const { result, errors } = await messages();
     expect(errors.join()).toContain('hears different arrivals');
@@ -398,7 +398,7 @@ describe('cables end to end (field check)', () => {
     track('keys', ['sends:', '  verb:']);
     track('space', ['inputs:', '  - receive: verb']);
     track('hall', ['inputs:', '  - receive: verb']);
-    track('main', ['inputs:', '  - track: keys', '  - track: space', '  - track: hall']);
+    track('master', ['inputs:', '  - track: keys', '  - track: space', '  - track: hall']);
     const { errors } = await messages();
     expect(errors.join()).toContain('receive "verb" is also declared in');
   });
@@ -406,7 +406,7 @@ describe('cables end to end (field check)', () => {
   it('a displaced receive path names the entry that carries the offset (§19 decision 4)', async () => {
     track('keys', ['sends:', '  verb:']);
     track('space', ['inputs:', '  - receive: verb']);
-    track('main', [
+    track('master', [
       'inputs:',
       '  - track: keys',
       '  - track: space',
@@ -420,7 +420,7 @@ describe('cables end to end (field check)', () => {
   it('duration and fades stay legal on the receive path — non-displacing', async () => {
     track('keys', ['sends:', '  verb:']);
     track('space', ['inputs:', '  - receive: verb']);
-    track('main', [
+    track('master', [
       'inputs:',
       '  - track: keys',
       '  - track: space',
@@ -435,7 +435,7 @@ describe('cables end to end (field check)', () => {
   it('a send cannot reach into itself (§1.7, its own message)', async () => {
     track('verse', ['sends:', '  verb:', 'inputs:', '  - track: space']);
     track('space', ['inputs:', '  - receive: verb']);
-    track('main', ['inputs:', '  - track: verse']);
+    track('master', ['inputs:', '  - track: verse']);
     const { errors } = await messages();
     expect(errors.join()).toContain('a send cannot reach into itself');
     expect(errors.join()).toContain('"space" is inside "verse"');
@@ -444,7 +444,7 @@ describe('cables end to end (field check)', () => {
   it('two cables closing a loop is a send cycle on the combined graph (§19 decision 8)', async () => {
     track('a', ['sends:', '  x:', 'inputs:', '  - receive: y']);
     track('b', ['sends:', '  y:', 'inputs:', '  - receive: x']);
-    track('main', ['inputs:', '  - track: a', '  - track: b']);
+    track('master', ['inputs:', '  - track: a', '  - track: b']);
     const { errors } = await messages();
     expect(errors.join()).toContain('send cycle:');
   });
@@ -452,7 +452,7 @@ describe('cables end to end (field check)', () => {
   it('a cable whose ends share no ancestor is an error, not silence', async () => {
     track('keys', ['sends:', '  verb:']);
     track('space', ['inputs:', '  - receive: verb']);
-    track('main', ['inputs:', '  - track: keys']);
+    track('master', ['inputs:', '  - track: keys']);
     // space is placed nowhere: no track contains both ends.
     const { errors } = await messages();
     expect(errors.join()).toContain('no track contains both');
@@ -462,7 +462,7 @@ describe('cables end to end (field check)', () => {
     track('keys', ['sends:', '  verb:']);
     track('verse', ['inputs:', '  - track: keys']);
     track('space', ['inputs:', '  - receive: verb']);
-    track('main', ['inputs:', '  - track: verse', '  - track: space']);
+    track('master', ['inputs:', '  - track: verse', '  - track: space']);
     track('alt', ['inputs:', '  - track: verse', '    at: 3840', '  - track: space']);
     const { errors } = await messages();
     expect(errors.join()).toContain('hears different arrivals');
@@ -521,7 +521,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
     track('keys', ['sends:', '  verb:', '    gain_db: -6']);
     track('verse', ['inputs:', '  - track: keys']);
     track('space', ['inputs:', '  - receive: verb']);
-    track('main', [
+    track('master', [
       'inputs:',
       '  - track: verse',
       '  - track: verse',
@@ -547,7 +547,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
     track('keys', ['sends:', '  verb:', '    gain_db: -6']);
     track('verse', ['inputs:', '  - track: keys']);
     track('space', ['inputs:', '  - receive: verb']);
-    track('main', [
+    track('master', [
       'inputs:',
       '  - track: verse',
       '    mute: true',
@@ -563,7 +563,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
     ]);
     // Both muted: the cable is joined but silent — no error, and the
     // receiver no longer depends on the sender at all.
-    track('main', [
+    track('master', [
       'inputs:',
       '  - track: verse',
       '    mute: true',
@@ -588,7 +588,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
       '    tap: pre',
     ]);
     track('space', ['inputs:', '  - receive: verb']);
-    track('main', ['inputs:', '  - track: keys', '  - track: space']);
+    track('master', ['inputs:', '  - track: keys', '  - track: space']);
     const deps = queryDeps(root, 'deps(//songs/opener/track:space)');
     expect(deps).toContain('//songs/opener/tap:keys');
     expect(deps).not.toContain('//songs/opener/track:keys');
@@ -610,7 +610,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
       join(root, 'songs/opener/tracks/keys.yaml'),
       ['name: keys', 'rate: 44100', 'sends:', '  verb:', ''].join('\n'),
     );
-    track('main', ['inputs:', '  - track: keys', '  - track: space']);
+    track('master', ['inputs:', '  - track: keys', '  - track: space']);
     const deps = queryDeps(root, 'deps(//songs/opener/track:space)');
     expect(deps).toContain('//songs/opener/convert:track-keys-48000');
   });
@@ -618,7 +618,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
   it('a gain tweak re-keys the receiver and only the receiver', async () => {
     track('keys', ['sends:', '  verb:', '    gain_db: -6']);
     track('space', ['inputs:', '  - receive: verb']);
-    track('main', ['inputs:', '  - track: keys', '  - track: space']);
+    track('master', ['inputs:', '  - track: keys', '  - track: space']);
     const ran: string[] = [];
     const runner: GeneratorRunner = async (node, _inputs, outputPath) => {
       ran.push(formatLabel(node.label));
@@ -645,7 +645,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
     rmSync(src);
     track('kick', ['sends:', '  verb:', '    gain_db: -6', 'inputs:', '  - audio: hit']);
     track('space', ['inputs:', '  - receive: verb']);
-    track('main', ['inputs:', '  - track: kick', '    at: 3840', '  - track: space']);
+    track('master', ['inputs:', '  - track: kick', '    at: 3840', '  - track: space']);
     const outcomes = await buildLabels(root, ['//songs/opener/track:space']);
     const out = outcomes.find((o) => o.label === '//songs/opener/track:space')!;
     const audio = readWav(out.outputPath!);
@@ -674,7 +674,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
         '',
       ].join('\n'),
     );
-    track('main', [
+    track('master', [
       'sends:',
       '  verb:',
       '    tap: pre',
@@ -682,10 +682,10 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
       '  - effect: limit',
     ]);
     track('space', ['inputs:', '  - receive: verb']);
-    track('album', ['inputs:', '  - track: main', '  - track: space']);
+    track('album', ['inputs:', '  - track: master', '  - track: space']);
     const specs: Record<string, unknown> = {};
     await buildLabels(root, ['//songs/opener/track:space'], captureRunner(specs));
-    const tap = specs['//songs/opener/tap:main'] as StemSpec;
+    const tap = specs['//songs/opener/tap:master'] as StemSpec;
     expect(tap.inserts).toBeUndefined();
     expect(tap.length_samples).toBe(96000);
   });
@@ -702,7 +702,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
       '    tap: pre',
     ]);
     track('space', ['inputs:', '  - receive: verb']);
-    track('main', ['inputs:', '  - track: keys', '  - track: space']);
+    track('master', ['inputs:', '  - track: keys', '  - track: space']);
     // A tap travels nowhere but its cable; the sender's placement path
     // is the stem's answer, and repeating it here would be confidently
     // wrong about where the pre signal goes.
@@ -715,7 +715,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
   it('explain shows the cable from either end', async () => {
     track('keys', ['sends:', '  verb:', '    gain_db: -6']);
     track('space', ['inputs:', '  - receive: verb']);
-    track('main', ['inputs:', '  - track: keys', '  - track: space']);
+    track('master', ['inputs:', '  - track: keys', '  - track: space']);
     const sender = await explainLabel(root, '//songs/opener/track:keys');
     const receiver = await explainLabel(root, '//songs/opener/track:space');
     expect(sender.levels?.cables).toHaveLength(1);
@@ -729,7 +729,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
   it('explain says a cable is silent when every sender placement is muted', async () => {
     track('keys', ['sends:', '  verb:', '    gain_db: -6']);
     track('space', ['inputs:', '  - receive: verb']);
-    track('main', ['inputs:', '  - track: keys', '    mute: true', '  - track: space']);
+    track('master', ['inputs:', '  - track: keys', '    mute: true', '  - track: space']);
     const cable = (await explainLabel(root, '//songs/opener/track:space')).levels!.cables[0]!;
     expect(formatCable(cable, 'space')).toBe(
       'receive "verb" ← track:keys, -6.0 dB (tap post), silent: every placement of track:keys that reaches here is muted',
@@ -743,11 +743,11 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
 describe('warnings hold no gate', () => {
   it('build proceeds under a warning and surfaces it (§19 chunk 4)', async () => {
     track('keys', ['sends:', '  verb:']);
-    track('main', ['inputs:', '  - track: keys']);
+    track('master', ['inputs:', '  - track: keys']);
     const warned: string[] = [];
     const outcomes = await buildLabels(
       root,
-      ['//songs/opener/track:main'],
+      ['//songs/opener/track:master'],
       undefined,
       (line) => warned.push(line),
     );

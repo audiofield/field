@@ -417,8 +417,8 @@ describe.skipIf(!binary || !haveFixture)('hosted chains live (plugin-hosting.md 
       ].join('\n'),
     );
     writeFileSync(
-      join(root, 'songs/opener/tracks/main.yaml'),
-      'name: main\ninputs:\n  - track: lead\n',
+      join(root, 'songs/opener/tracks/master.yaml'),
+      'name: master\ninputs:\n  - track: lead\n',
     );
   });
 
@@ -451,8 +451,8 @@ describe.skipIf(!binary || !haveFixture)('hosted chains live (plugin-hosting.md 
     await run(binary!, ['--render-live', sessionPath, livePath], { cwd: root });
 
     const { buildLabels } = await import('../commands/build.js');
-    const offline = await buildLabels(root, ['//songs/opener/track:main']);
-    const artifact = offline.find((o) => o.label.endsWith('track:main'))!.outputPath!;
+    const offline = await buildLabels(root, ['//songs/opener/track:master']);
+    const artifact = offline.find((o) => o.label.endsWith('track:master'))!.outputPath!;
 
     const dataOf = (path: string): Buffer => {
       const bytes = readFileSync(path);
@@ -484,9 +484,9 @@ describe.skipIf(!binary || !haveFixture)('hosted chains live (plugin-hosting.md 
     // drain: the load consumes the latency window off the callback,
     // and the rendered bytes must still equal the offline stem.
     writeFileSync(
-      join(root, 'songs/opener/tracks/main.yaml'),
+      join(root, 'songs/opener/tracks/master.yaml'),
       [
-        'name: main',
+        'name: master',
         'inserts:',
         '  - plugin: Field Fixture',
         `    vst3: ${fixture.identifier}`,
@@ -506,7 +506,7 @@ describe.skipIf(!binary || !haveFixture)('hosted chains live (plugin-hosting.md 
     const run = promisify(execFile);
     const compiled = await compileSession(root, 'opener');
     const main = (compiled.session as { tracks: { name: string; chain: { effect: string }[] }[] }).tracks.find(
-      (t) => t.name === 'main',
+      (t) => t.name === 'master',
     );
     expect(main?.chain.some((c) => c.effect === 'plugin')).toBe(true);
 
@@ -516,8 +516,8 @@ describe.skipIf(!binary || !haveFixture)('hosted chains live (plugin-hosting.md 
     await run(binary!, ['--render-live', sessionPath, livePath], { cwd: root });
 
     const { buildLabels } = await import('../commands/build.js');
-    const offline = await buildLabels(root, ['//songs/opener/track:main']);
-    const artifact = offline.find((o) => o.label.endsWith('track:main'))!.outputPath!;
+    const offline = await buildLabels(root, ['//songs/opener/track:master']);
+    const artifact = offline.find((o) => o.label.endsWith('track:master'))!.outputPath!;
     const dataOf = (path: string): Buffer => {
       const bytes = readFileSync(path);
       const at = bytes.indexOf('data');
