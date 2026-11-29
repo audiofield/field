@@ -1,0 +1,158 @@
+{
+ "version": 1,
+ "name": "One song package format",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 255,
+  "title": "Write a song as a song package: field song convert, and read back the keys Field keeps beside the app's",
+  "head": "75248357fa5db7859ed9134e3db36cdd85db8517",
+  "headRef": "one-format",
+  "base": "9777162122b4be69412072b5da41fca2e3efb184",
+  "baseRef": "master-rename",
+  "basePr": 254
+ },
+ "overview": {
+  "summary": [
+   "Field stores an editable song as track files and an audio ledger. The app opens a different layout: a <code>.field</code> folder with a file for each track, connection, insert, and piece of arranged audio. This change adds <code>field song convert</code> to write that layout from a supported existing song.",
+   "The writer preserves Field-only playback keys beside the app’s keys, and the reader now reads them back. Conversion refuses generators, recorded or written parts, cables, local time maps, and unsupported audio placements before writing. Later layers add package editing and the remaining source kinds.",
+   "Four verified findings remain: interruption and retry can delete audio, invalid source tracks can be erased, direct output audio disappears, and differing sample rates change playback timing."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Package terms",
+    "html": "<ul class=\"tight\"><li><b>Lane:</b> a parent track’s connection to a child track.</li><li><b>Comp:</b> an arrangement of imported audio.</li><li><b>Part:</b> a window that places a comp on a track.</li><li><b>Flick:</b> the package’s time unit, independent of sample rate.</li></ul>"
+   },
+   {
+    "id": "validation",
+    "title": "What was verified",
+    "html": "<ul class=\"tight\"><li>Build, typecheck, and project-plan validation passed.</li><li>All 329 focused tests passed without skips, including native rendering with identical native/build inputs.</li><li>Temporary projects reproduced all four findings, including a killed conversion followed by retry.</li><li>The full suite, hardware audio, Linux, and Windows were not exercised.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "readback",
+   "title": "Read Field’s playback keys from packages",
+   "kicker": "Keep the existing model behind both file layouts",
+   "intro": [
+    "The package reader turns files into the same song model that rendering and live playback already consume. It now keeps a lane’s window and loop, explicit part fades, the song’s extent, and Field’s insert kinds, so those values survive a conversion.",
+    "The app’s EQ files describe fixed banks of bands. The reader accepts Field’s explicit <code>normalize: false</code> key so a converted EQ retains its loudness behavior."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/read.ts",
+     "note": "Reads the writer’s extra lane, part, song, and insert keys back into the existing model.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The package/read and conversion tests pass with real native rendering, including window, fade, insert-order, and output-extent behavior."
+      }
+     ]
+    },
+    {
+     "path": "src/package/eq.ts",
+     "note": "Exports the app’s channel-band defaults and preserves the explicit EQ compensation switch.",
+     "checks": []
+    }
+   ]
+  },
+  {
+   "id": "writer",
+   "title": "Translate a loaded song into package files",
+   "kicker": "Encode supported material and refuse the rest",
+   "intro": [
+    "<code>packageFiles</code> creates the package’s text files before the command changes the filesystem. Each track becomes a folder, each child connection becomes a lane, and each audio placement becomes an import, a comp, and a part. Unplaced imports remain pinned in the audio ledger.",
+    "The writer also chooses package version 16 or 17, preserves inserts and markers, and collects named refusals for source kinds or overlapping audio that this layer cannot represent. The new round-trip tests compare the loaded tracks and rendered audio."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "note": "Serializes the loaded song and checks that every supported placement has a package representation.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 195,
+       "text": "Mixed-rate inputs change timing: a one-second 44.1 kHz file in a 48 kHz song shrinks from 48,000 to 44,100 rendered frames, and a 96 kHz track’s musical placement moves to half its original time. Project musical time at the track rate and convert source-frame lengths and slip before encoding flicks."
+      },
+      {
+       "kind": "flag",
+       "line": 226,
+       "text": "Direct audio on master is written to output parts that the reader never loads. A valid 48,000-frame output renders zero frames after conversion. Preserve these inputs through a child track or make the output reader consume its parts."
+      }
+     ]
+    },
+    {
+     "path": "src/package/write.test.ts",
+     "note": "Checks track/insert round trips, placement timing, unplaced imports, refusal behavior, and native output equivalence.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All five new conversion tests pass, including the native render comparison; additional probes expose the uncovered output, rate, and failure cases."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "command",
+   "title": "Expose the song conversion command",
+   "kicker": "Stage package files and switch the song directory",
+   "intro": [
+    "<code>field song convert &lt;name&gt;</code> loads the song, generates the package files, stages them under the project cache, carries over audio and artwork, and replaces the old song directory with the package. Existing packages and existing target directories are rejected.",
+    "The filesystem sequence is destructive before publication, and the command also accepts the loader’s partial model after a source error. Both paths need guards before the command can promise preservation."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/convert.ts",
+     "note": "Implements the directory conversion and carries the original audio and artwork into the package.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 12,
+       "text": "Loading errors do not stop conversion. A malformed track is omitted from the model, then its source file and output connection are deleted by a successful conversion. Reject source loading and reference errors before changing files."
+      },
+      {
+       "kind": "flag",
+       "line": 35,
+       "text": "The source audio moves into staging before the package is published. A SIGKILL leaves the old song missing its audio; retry removes the staging tree and destroys the only copy. Preserve source bytes until a recoverable commit succeeds."
+      }
+     ]
+    },
+    {
+     "path": "src/cli.ts",
+     "note": "Adds the song convert subcommand and reports its package directory and version.",
+     "checks": []
+    }
+   ]
+  },
+  {
+   "id": "rollout",
+   "title": "Record the move to one song format",
+   "kicker": "Document the command and stage later writers",
+   "intro": [
+    "The living documentation describes what conversion accepts and what package editing still refuses. The plan records the decision to move every song to the package layout and separates the remaining writer layers.",
+    "The plan stays in progress. Its questions about musical positions, unknown effects, and generated material are explicitly deferred until the corresponding writer layer; the reverb naming choice is implemented as <code>freeverb</code>."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "docs/cli.md",
+     "note": "Lists the song conversion command among the public CLI verbs."
+    },
+    {
+     "path": "docs/project-model.md",
+     "note": "Describes the supported conversion surface, preserved Field keys, and package write refusals."
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Section 9 records the single-format decision, deferred questions, and the writer rollout."
+    }
+   ]
+  }
+ ]
+}
