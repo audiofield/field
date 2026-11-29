@@ -471,8 +471,11 @@ source stays connected. A replacement with new events sends them from
 the transport's position, as an output opened there would, so one
 inside the lead the last block already took leaves at the next block's
 start. A loop wrap in that stretch still ends the notes they start,
-while the clock moves the gear at the wrap only once. The daemon
-refuses a replacement that names
+while the clock moves the gear at the wrap only once. A replacement
+that also shortens the lead sends each later new event in the block
+whose window holds it, as an output opened with that lead would, and
+the clock sends only the pulses past where its last window ended. The
+daemon refuses a replacement that names
 another port, a second output on a source or destination already in
 use, and a 65th output. `midi_out_close` with the `name` closes an
 output, and an output closes on its own when the connection that opened
