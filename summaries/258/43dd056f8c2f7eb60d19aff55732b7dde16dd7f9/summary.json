@@ -1,0 +1,142 @@
+{
+ "version": 1,
+ "name": "Song package recording",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 258,
+  "title": "Record into a song package: any track arms, and each take lands as its own audio, comp, and part on top",
+  "head": "43dd056f8c2f7eb60d19aff55732b7dde16dd7f9",
+  "headRef": "package-record",
+  "base": "1bda11ed754e10a227542281bddb380b9f5cd863",
+  "baseRef": "package-edits",
+  "basePr": 257
+ },
+ "overview": {
+  "summary": [
+   "Recording produces a temporary transaction until its audio and placement become part of the song. This change lets non-output audio tracks in a song package accept those takes without an authored <code>record:</code> entry.",
+   "Each take becomes a pinned audio file, a comp that selects the file, and a part that places the comp on its track. A raised timestamp makes the newest overlapping part play on top. Positions use flicks, the package's unit of time.",
+   "The recording changes are unchanged by the rebase. Six earlier findings are verified fixed, but the existing P1 remains: completed audio can be retained without any current part reference. The guard still mistakes that retained-take state for a retry of a partial landing."
+  ],
+  "cards": [
+   {
+    "id": "verification",
+    "title": "Validation and review result",
+    "html": "<ul class=\"tight\"><li>Current-head CLI build, typecheck, project validation, and whitespace checks passed.</li><li>86 affected package, landing, preflight, and model tests passed with no skips, using a native daemon whose inputs match the current head.</li><li>The copied-part and malformed-input cases pass. The separate no-part-reference case still overwrites completed retained audio while check passes.</li><li>Physical recording hardware, the full suite, Linux, and Windows were not exercised.</li></ul>"
+   },
+   {
+    "id": "record-files",
+    "title": "What each file does",
+    "html": "<ul class=\"tight\"><li><b>Audio record:</b> the file hash, WAV facts, device, input, and source position beside the WAV.</li><li><b>Comp:</b> the recording window and any file offset needed to skip audio before the song begins.</li><li><b>Part:</b> the source and position on the track, with the timestamp that decides which overlapping take plays.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "source",
+   "title": "Share the package source origin",
+   "kicker": "Convert song time back to source time",
+   "intro": [
+    "A package's time addition names a source and the position where the song begins on it. The reader and recording writer share that origin, so a new take uses the same coordinates as existing parts."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/read.ts",
+     "note": "Exposes the source and start of the same plain addition the package reader selects.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 122,
+       "text": "Temporary packages on source s2, and on s1 or s7 with nonzero range starts, now load a take at its expected song frame 47880."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "files",
+   "title": "Write the take before its references",
+   "kicker": "Audio record, comp, then part",
+   "intro": [
+    "A package keeps each take's metadata beside its audio. The writer adds a comp, which selects that audio, before adding the part that places the comp. Existing parts stay on disk; the new part receives the highest raised timestamp."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "note": "Exports the existing YAML serializer so recording files use the package's flow-map formatting."
+    },
+    {
+     "path": "src/package/edit.ts",
+     "note": "Writes the audio metadata, comp, and topmost part without rewriting surrounding package files."
+    }
+   ]
+  },
+  {
+   "id": "landing",
+   "title": "Preflight the target and guard take ownership",
+   "kicker": "Reject unsupported targets and distinguish recovery from collision",
+   "intro": [
+    "The arming lookup supplies a synthetic record entry for a package audio track. Output and instrument tracks refuse before capture. Landing retries partial writes while scanning parts, nested comps, and original recording-track metadata for completed ownership. Absence of references does not prove a partial write: a completed take may remain in the audio library after its part is erased."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/land.ts",
+     "note": "Selects the package recording path, validates its target, and converts a finalized transaction into package files.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 61,
+       "text": "Output and instrument targets still refuse before capture; the documentation names both exceptions."
+      },
+      {
+       "kind": "flag",
+       "line": 421,
+       "text": "No part or other comp needs to reference a completed retained take. With its original recording track matching, a different same-ID transaction reaches the final false result and overwrites that audio. The copied-part guard does not cover this no-reference state."
+      },
+      {
+       "kind": "verify",
+       "line": 417,
+       "text": "The direct, moved-part, and reused-comp collision probes now refuse while preserving audio; a comp with non-list inputs no longer blocks landing."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "coverage",
+   "title": "Describe and test package recording",
+   "kicker": "Happy paths, refusal boundaries, and recovery",
+   "intro": [
+    "The package tests cover latency, overlap priority, source positions, preflight restrictions, retry, and several referenced-take collision boundaries. The living documentation states the restrictions. The remaining P1 concerns completed audio retained after its part is erased, with no copied part or other incoming reference."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/record.test.ts",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All ten package-recording tests passed, including reused-comp and malformed-record regressions. A separate erased-part/retained-audio probe exposes the remaining P1."
+      }
+     ]
+    },
+    {
+     "path": "docs/project-model.md",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 244,
+       "text": "The documentation now names the output and instrument-track exceptions and says both refuse before capture, matching preflight behavior."
+      }
+     ]
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md"
+    }
+   ]
+  }
+ ]
+}

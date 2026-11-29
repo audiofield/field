@@ -1,0 +1,351 @@
+---
+status: in-progress
+priority: now
+---
+
+# Song packages
+
+**Status:** Layer 1 of §6, the reader for songs of one segment and the
+refusal to write, is built. Every song now moves to the package layout
+(§9): the writer and `field song convert` are built (§9.4 step 1), and
+`field track create`, `field import`, `field insert`, and `field record`
+write a package in place (step 3). `field choose`, `field generate`, and
+`field ui` are next. Every session on the author's devices, ten
+at versions 16 and 17, passes `field check` and builds, and three tracks
+match the app's frame counts exactly (§8).
+
+**Goal:** a session the Field app on iPhone or iPad saves opens in Field
+as it is: `field check` passes, and `field build` and `field play` play
+each track as the app plays it. A song Field makes opens in the app the
+same way, because Field can write a song in the app's package layout.
+
+## 1 Problem
+
+The Field app saves each song as a session package, `songs/<slug>.field/`,
+in a layout of its own: a folder for each track, a file for each insert,
+lane, part, comp, piece of audio, marker, and segment of time. The app
+chose that layout so that two devices editing one song offline write
+different files, which iCloud can sync without losing either edit. The
+app stamps the package with a format version, 16 today, or 17 once a
+channel holds more than one EQ.
+
+Field reads only its own layout, one YAML file for each track in
+`tracks/` with a version 3 meaning in the app's terms. So the two
+programs can't share songs either way:
+
+- **The app's sessions don't open in Field.** `field check` finds no
+  track files, because each track is a folder, and finds no time,
+  because tempo and meter live in `time/` rather than in `song.yaml`.
+- **Field's songs open in the app only in part.** The app still reads
+  Field's layout, and converts it on its next save, but it reads only
+  tracks named `main`, `track-N`, and `group-N`, only the first `audio:`
+  entry of a track, played whole from the start, and no `record:` takes,
+  `notes:` parts, generated audio, or `mute`. A song with a track named
+  `lead-vocal` shows that track as missing.
+
+## 2 Solution
+
+Field learns the package layout as a second way a song can be stored,
+beside its own. A song's directory says which one it uses: a `song.yaml`
+whose `version` is 5 or more is a package, and a `song.yaml` without one
+is Field's own layout. Field then does three things with a package:
+
+1. **It reads it.** A reader turns the package's files into the same
+   song Field loads from its own files: tracks with inserts and inputs,
+   placed audio, tempo and meter, and levels. Everything downstream, from
+   `field check` to the build graph and the engine, works on that song
+   without knowing which layout it came from. Diagnostics name the
+   package's own files.
+2. **It refuses to write it, until it can.** A command that writes a song,
+   such as `field insert` or `field record`, refuses a package with a
+   message saying so, so Field never writes its own layout into a
+   package, which the app would ignore.
+3. **It writes it.** `field song package <song>` writes one of Field's
+   songs as a session package the app opens, and the commands that edit
+   a song learn to edit a package in place, one at a time.
+
+### 2.1 Where the package's files go
+
+| Package | Field's song |
+| --- | --- |
+| `song.yaml`: `name`, `title`, `rate`, `version` | `song.yaml`'s `name`, `title`, and `rate`. The identity keys (`id`, `created_at`, `position`, `has_custom_name`, `forked_from`) are the app's and play no part |
+| `time/<id>.yaml`: sources, additions, and removals | The song's `time:`: each stretch the additions make becomes a tempo and meter event at its start (§2.3) |
+| `tracks/master/` | The output track, `master` |
+| `tracks/<id>/track.yaml` | A track named by its id. `type: group`, or any `inputs/` file, makes it a group. `title`, `color`, and `lanes` are the app's display and play no part |
+| `tracks/<parent>/inputs/<child>.yaml` | A `track: <child>` input on the parent, in `position` order, with `gain_db`, `pan`, `pan_law`, and `mute` |
+| `tracks/<id>/input.yaml` | Nothing: it is the app's recording gain, which plays no part in a mix |
+| `tracks/<id>/inserts/<id>.yaml` | An insert, in `position` order (§2.4) |
+| `tracks/<id>/parts/`, `comps/`, `audio/<id>/audio.yaml` | `audio:` inputs on the track, each placing a window of one file in samples, with the audio's pins as the song's ledger (§2.5) |
+| `part-deletions/` | Which copy of a part plays where two devices moved one part (§2.5) |
+| `markers/<id>.yaml` | The song's markers. A `loop` or `skip` is the app's and plays no part |
+| `app.yaml`, `.history/`, `renders/` | Nothing. A render the package carries is a cache Field can make again |
+
+A track's id is already a slug, such as `track-20261121-191403-5c595342`
+or `group-1`, so labels name it as they name any track:
+`field play creek/track:group-1`.
+
+### 2.2 Reading is lenient where the app is
+
+The app reads every file leniently: a key it doesn't know is ignored, and
+a value it can't use reads as absent. Field reads a package the same way,
+so a session the app opens is a session Field opens. Where the app opens
+a song read-only, for example a version newer than 17, Field reads what
+it can and refuses to write it. Where the app plays a value Field can't
+play yet, Field warns and names the file, and the song still builds
+without it (§2.4).
+
+### 2.3 Time
+
+A package keeps time as segments over sources, so an edit that doubles
+four bars or cuts a chorus writes one small file rather than moving every
+part after it. The song is the order the additions and removals give,
+laid out as stretches, each at one tempo, meter, and speed. A position on
+a source is in flicks, 705,600,000 to a second, and a sample at any rate
+Field allows is a whole number of flicks.
+
+The first layer reads a song whose time is plain additions in a row with
+no replacements or removals, which every session the app writes today
+is: each stretch's tempo and meter become events in the song's `time:`.
+A later layer ports the full order, with replacements, removals, and
+splices, so a part on a source plays wherever its segment plays.
+
+### 2.4 Inserts
+
+| `effect` | What Field plays |
+| --- | --- |
+| `eq` | Field's `eq`, from the selected bank's enabled bands, with loudness compensation on, as each of the app's EQs does. An EQ whose power is off plays nothing. Several EQs play in order |
+| `fader`, `pan` with `control: lane` | The lane's level and pan, which the input already carries |
+| `gain`, `fader` | A gain stage |
+| `mastering` | The master section: its EQ, then the output fader, then the limiter at `ceiling_db`. The band dynamics and the bus compressor play through the Fyra Mastering Audio Unit once Field hosts it, and until then `field check` warns that they don't play |
+| `filter`, `compressor`, `delay`, `reverb`, `pan` with width, `send` | Nothing yet, with a warning naming the file |
+
+The app's own effects are plugins Field reaches through its Audio Unit
+hosting rather than code Field copies, so the mastering section and any
+other effect the app ships as an Audio Unit play through that unit.
+Effects the app has no Audio Unit for wait for one, or for a built-in
+Field effect that plays the same.
+
+### 2.5 Audio
+
+A track plays its parts. A part places a comp on a source, a comp places
+audio and other parts in its own time, and where parts or a comp's
+inputs overlap, one of them plays: the part raised most recently, and in
+a comp the input listed last, unless a pick names another. The reader
+resolves that, so each track becomes a row of windows that don't
+overlap, each an `audio:` input on the track in samples at the track's
+rate, with a short fade where one take meets another.
+
+The first layer reads parts and comps with windows, slips, gains, mutes,
+picks, nested parts, and loops. A part that plays at another speed or
+backwards warns and plays nothing until a later layer.
+
+### 2.6 Writing
+
+Writing comes in layers after reading. The first is
+`field song package <song>`, which converts one of Field's songs into a
+session package: each track a folder, each placed file an import, a comp,
+and a part, each insert a file, each input a lane. Material the package
+has no key for, such as a `generative:` request or a `notes:` part,
+converts to the audio it renders, so the app plays what Field plays.
+Then the commands that edit a song learn the package, starting with
+`field record`, whose takes the app shows in its take view.
+
+## 3 Why this design
+
+### 3.1 A second layout, not a replacement (SUPERSEDED by §9)
+
+Justin decided on 2026-11-29, after this section was written, that every
+song moves to the package layout, because Field is in alpha with no
+songs to keep and one layout is the one both programs edit. §9 records
+the decision and what it changes. What follows is the reasoning it
+replaced.
+
+Field reads and writes both layouts, and a song stays in the layout it
+has. The package is the layout the app syncs through iCloud, and Field's
+own layout is the one a Git project reads and merges best. Rejected:
+
+- **Moving every song to the package layout now.** The package has no
+  key yet for most of what makes a Field song, such as generative
+  requests, written parts, sends as cables, and musical time on
+  placements. Converting now would lose them.
+- **A one-way import into Field's layout.** It would leave the app unable
+  to open a song after Field touched it, and break the round trip the
+  work exists for.
+
+### 3.2 The reader produces Field's own song
+
+Translating the package into the song Field already loads keeps the
+build graph, the engine, and every command that reads a song unchanged.
+A rendered track's cache key comes from what it plays, so a package and
+a song in Field's layout that place the same audio render the same
+bytes. Rejected: teaching the build graph a second song shape, which
+would double every rule that reads one.
+
+### 3.3 Resolving what plays, in the reader
+
+The app plays one file for each track, composed from its parts. Field
+places windows of audio and sums them. Resolving which part and take
+plays at each sample in the reader, rather than in the engine, keeps the
+engine's one way of placing audio, and makes `field arrangement` show
+what plays. The cost is that Field's fades at a seam are linear where the
+app's are equal power, a difference of a few milliseconds at each seam.
+
+### 3.4 Both programs balance along Field's cosine (DECIDED, 2026-11-29, Justin)
+
+The app's balance lowered the far side linearly, to half at a pan of
+0.5, and Field's lowers it along a cosine, to about 0.71 at the same
+pan, so a panned track sounded different in each. Both use the cosine:
+it moves the image gently across the small pans most tracks sit at, and
+Field's renders, tests, and examples rely on it. The app has since
+moved to the cosine too. Rejected: Field taking the
+app's linear law, which would re-render every panned stem for a law
+chosen only because the mixer the app uses plays it natively.
+
+### 3.5 The output is `master` (DECIDED, 2026-11-29, Justin)
+
+The song's output is the track `master`, as the app names it and as
+music does, and `main` is reserved so no track takes the old name.
+Field is in alpha with no songs to keep, so nothing reads `main` as
+`master`. Rejected: keeping `main` until Field writes packages, so the
+app's reader of Field's own layout, which reads `tracks/main.yaml`,
+would keep finding the output. Field's own layout reaches the app
+through `field song package` instead (§2.6), and the app's reader of
+that layout can learn `tracks/master.yaml`.
+
+## 4 Acceptance criteria
+
+- A session the app saved at version 16, with several tracks, a group,
+  levels, pans, and a master section, passes `field check` and builds
+  with `field build <song>`, every track rendering the audio its parts
+  place, at the place the app plays it.
+- A session at version 17 with two EQs on one track, one of them with
+  `control: own` and one with `mode: fyra`, and an EQ on the master,
+  passes `field check` and plays each EQ in its place in the chain. A
+  track with two EQs that both lack `control: own` fails `field check`.
+- A session at version 15 or older whose output is `tracks/main/` reads
+  as the same song.
+- `field insert`, `field record`, `field import`, `field choose`,
+  `field fmt`, and `field ui` edits refuse a package, naming it.
+- `field song package <song>` writes a song the app opens with every
+  track, level, pan, EQ, and placed file it had, and that Field reads
+  back as the same song.
+
+## 5 Cost
+
+The reader is the bulk of the work: the time order and the part and comp
+resolution are each a few hundred lines with their own tests. Nothing in
+the engine changes for the first layer except a gain stage.
+
+## 6 Rollout
+
+1. The reader for songs of one tempo and meter: tracks, inputs, inserts,
+   parts, comps, audio, markers, and the write refusal.
+2. The full time order: replacements, removals, splices, and segments at
+   other tempos.
+3. `field song package`.
+4. `field record` into a package.
+5. Inserts the app plays that Field doesn't yet: the mastering section's
+   dynamics through the Fyra Mastering Audio Unit, then the channel
+   effects.
+
+## 7 Open questions
+
+- **Channel effects with no Audio Unit.** The app's filter, compressor,
+  delay, and reverb aren't Audio Units. Field can wait for units, or
+  build effects of its own that play the same.
+
+## 8 Layer 1, as built
+
+- **Tested against real sessions.** Ten sessions the app saved, copied
+  from iCloud into a scratch project, pass `field check` with warnings
+  only for the effects §2.4 lists. A track playing one take from its
+  handle renders the take sample for sample until its fade. A comp with a
+  pick between two takes renders 352,800 frames, and a slipped part stays
+  silent for its slip, both as the app's own reading of the files gives.
+- **A track is named by its folder.** Field's own layout requires a
+  track's `name:` to match its file, and a package names a track by its
+  folder, so that check reads the folder's name for a package.
+- **Writes are refused at the file.** Each command that writes a song
+  file asks whether the file lies in a package first, so each refuses
+  before it changes anything.
+
+## 9 Every song is a package
+
+Justin decided on 2026-11-29 that Field saves every song in the package
+layout, not only the app's, and that the format gains keys for what only
+Field has today. This replaces §3.1, which kept Field's own layout for
+Field's own songs, and §2.6's `field song package`, which a single
+layout no longer needs. Field is in alpha with no songs to keep, so
+nothing converts the old layout: the bloom example moves by hand, and
+the loader for one file per track goes once every command writes the
+package.
+
+### 9.1 What the switch means
+
+A song is `songs/<slug>.field/`, at version 16, or 17 where §2.4's EQ
+features need it. `field song create` makes one, and every command that
+edits a song writes the package's files in place: `field track create`,
+`field insert`, `field import`, `field record`, `field choose`,
+`field generate`, `field fmt`, and the edits `field ui` makes. Field
+writes as §2.2 reads: it keeps keys and files it doesn't know, writes a
+file only when its parsed YAML changes, writes each file before any file
+that names it, and leaves `app.yaml`'s keys but `version` alone. The
+app's writing rules for iCloud, write-once ids and stamps, are the
+app's; Field edits in place, since Git covers what they cover.
+
+### 9.2 Where Field's own material goes
+
+The app reads leniently: it ignores a key it doesn't know, skips a part
+with no `comp`, leaves alone a file in a folder it doesn't read, and
+treats a lane whose child doesn't exist as waiting. Field's own material
+goes where those rules let the app open the song and play the rest:
+
+| Field material | In the package | What the app does with it |
+| --- | --- | --- |
+| A track's `rate`, local `time:`, `instrument` | Keys in `track.yaml` | Reads `rate`, ignores the rest |
+| A placed track's window, fades, and loop | `at`, `duration`, `source_offset`, `slip`, `fade_in`, `fade_out`, `loop`, `anchor` in its lane file | Plays the child whole, at 0 |
+| A track placed twice in one parent | A second lane file, `<child>.2.yaml`, saying `track: <child>` | Treats it as a lane that waits, and keeps it |
+| An `audio:` placement | An import, a comp, and a part, with `fade_in` and `fade_out` on the part | Plays it, without the fades |
+| A `record:` entry's takes | Takes in `audio/`, one comp holding them, picks for the chosen take | Shows them in the take view and plays the pick |
+| A MIDI take, a `notes:` part, a `generative:` or `supercollider:` entry | A part holding the entry's key and no `comp`; notes in `notes/`, variants in `audio/<name>/variants.yaml` | Skips the part, so the track plays nothing there |
+| A cable | A `send` insert on the sender and a receive on the receiver, with `tap: pre` where it taps before the chain | Plays a post-fader send; a pre tap plays as post |
+| The song's `length` and `loop` | Keys in `song.yaml` | Ignores them |
+| A tempo or meter change | One plain addition per stretch, in id order | Plays each stretch at its tempo; a ramp plays as its first tempo |
+| `normalize: false` on an EQ | The key on the EQ's file | Plays the EQ compensated |
+| An insert kind the app lacks: `limit`, `plate`, `hall`, a hosted plugin | Its own insert file | Opens the song read-only (§9.3) |
+
+### 9.3 Open questions
+
+These need a decision before the layer that writes each one:
+
+- **Placements in bars.** A part stores its place in flicks, so a tempo
+  change moves it against the bars. Field's placements can hold bars
+  instead (musical-time.md). Either a part keeps `at` in flicks and adds
+  Field's musical position beside it, which Field rewrites into flicks
+  whenever the tempo changes, or Field's musical placements move to
+  flicks and give up following the tempo.
+- **Effects the app doesn't know.** An insert kind the app doesn't play
+  opens the song read-only there, so a song with Field's limiter or a
+  hosted plugin can't be edited on the phone. Either the app learns to
+  pass an unknown insert through, playing the chain without it, or Field
+  stops writing those kinds into songs meant for the phone.
+- **Field's reverb and the app's.** Both are `effect: reverb`, with
+  different algorithms and parameters. One of them needs another name.
+- **What the app plays for generated and written material.** The app
+  plays nothing for a part with no `comp`. Field could write the chosen
+  render beside the part as an import and a comp, which the app plays
+  and Field ignores where the part's own key is present, at the cost of
+  committing audio each time a render changes.
+
+### 9.4 Rollout, replacing §6's steps 3 and 4
+
+1. **The writer.** The song Field loads, written as package files: the
+   inverse of the reader, tested by reading back what it writes.
+2. **`field song create` and `field track create`** write packages, and
+   bloom moves.
+3. **Every other command** that writes a song writes the package, one or
+   two to a layer, starting with `field import`, `field insert`, and
+   `field record`.
+4. **Field's own material** of §9.2, a kind to a layer, once §9.3 is
+   settled for it.
+5. **The old layout's loader goes.**
