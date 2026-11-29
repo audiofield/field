@@ -186,8 +186,13 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   // through the song's one tempo and meter.
   const barTempo = new TempoMap([{ at: 0, bpm: tempo }], FLICKS_PER_SECOND);
   const barMeter = new MeterMap([{ at: 0, ...meter } as MeterEvent]);
-  const barFlicks = (position: number[]) =>
-    Math.round(barTempo.ticksToSamples(barMeter.positionTicks(position[0]!, position[1] ?? 1, position[2] ?? 1)));
+  const barFlicks = (position: number[]): number | undefined => {
+    try {
+      return Math.round(barTempo.ticksToSamples(barMeter.positionTicks(position[0]!, position[1] ?? 1, position[2] ?? 1)));
+    } catch {
+      return undefined;
+    }
+  };
 
   const song: Yaml = {
     name: songFile['name'],
@@ -502,7 +507,13 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       // the addition starts its bars, and its `at` is only kept in step.
       if ((str(data['source']) ?? 's1') !== source) continue;
       const bar = data['anchor'] === 'bar' ? barPosition(data['bar']) : undefined;
-      const onSong = bar !== undefined ? barFlicks(bar) : (int(data['at']) ?? 0) - sourceStart;
+      const atBar = bar !== undefined ? barFlicks(bar) : undefined;
+      // A bar the song's meter doesn't have, say beat 4 after the meter
+      // became 3/4, places nothing, and the part's `at` still does.
+      if (bar !== undefined && atBar === undefined) {
+        warn(file, `is anchored to bar ${bar.join('.')}, which the song's meter doesn't have, so it plays at its \`at\``);
+      }
+      const onSong = atBar ?? (int(data['at']) ?? 0) - sourceStart;
       const raised = map(data['raised']);
       const stamp = Date.parse(String(raised['at']));
       parts.push({

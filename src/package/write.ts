@@ -1,6 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
-import { Document, isPair, isScalar, visit } from 'yaml';
+import { Document, isCollection, isPair, isScalar, Scalar, stringify, visit } from 'yaml';
 import { SONG_OUTPUT_NAME } from '../labels.js';
 import type { LoadedProject, LoadedSong } from '../model/project.js';
 import { isHostedInsert, type Asset, type EqBand, type InputEntry, type Insert, type Track } from '../schema/index.js';
@@ -37,8 +37,22 @@ export function yamlText(value: Record<string, unknown>): string {
     },
   });
   // The app pads a flow map, `{ source: s1, at: 0 }`, and not a flow
-  // list, `[0]`.
-  return doc.toString({ lineWidth: 0 }).replace(/\[ ([^[\]\n]*?) \]/g, '[$1]');
+  // list, `[0]`, which the stringifier can't tell apart. So each flow list
+  // of scalars stands in the document as a token no text can hold, and is
+  // written unpadded where its token lands.
+  const lists = new Map<string, string>();
+  visit(doc, {
+    Seq(_, seq, path) {
+      const flow = seq.flow === true || path.some((node) => isCollection(node) && node.flow === true);
+      if (!flow || !seq.items.every(isScalar)) return undefined;
+      const token = `list-${randomUUID()}`;
+      lists.set(token, `[${seq.items.map((item) => stringify(item, { lineWidth: 0 }).trimEnd()).join(', ')}]`);
+      return new Scalar(token);
+    },
+  });
+  let text = doc.toString({ lineWidth: 0 });
+  for (const [token, list] of lists) text = text.replace(token, list);
+  return text;
 }
 
 // The UUID the app gives a song with no identity of its own, made from

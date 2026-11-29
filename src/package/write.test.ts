@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { yamlText } from './write.js';
 import { daemonBinary } from '../audiod/client.js';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels } from '../commands/build.js';
@@ -270,5 +271,29 @@ describe('field song convert', () => {
       }
       expect(worst).toBeLessThan(1e-6);
     });
+  });
+});
+
+describe('yamlText', () => {
+  it("pads a flow map and not a flow list, and leaves text that looks like either as it is", () => {
+    const text = yamlText({
+      title: 'Echo [ far ] { near }',
+      range: [0, 100],
+      raised: { at: '2026-11-04T14:31:00.000Z', device: 'field' },
+      loop: { range: [0, 48000] },
+      tags: ['[ a ]', 'b'],
+    });
+    expect(text).toBe(
+      [
+        'title: Echo [ far ] { near }',
+        'range: [0, 100]',
+        'raised: { at: 2026-11-04T14:31:00.000Z, device: field }',
+        'loop: { range: [0, 48000] }',
+        'tags:',
+        '  - "[ a ]"',
+        '  - b',
+        '',
+      ].join('\n'),
+    );
   });
 });

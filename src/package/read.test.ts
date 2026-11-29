@@ -424,6 +424,20 @@ describe('reading a song package', () => {
     expect(audio('track-1')[0]).toMatchObject({ at: 288000, duration: 4000 });
   });
 
+  it("warns of a bar the song's meter doesn't have, and plays the part at its at", async () => {
+    write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 120\nmeter: { numerator: 3, denominator: 4 }\n');
+    take('take-1', 6000, () => 0.25);
+    write('tracks/track-1/track.yaml', 'name: track-1\n');
+    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(6000)}\n`);
+    // Beat 4 was in bar 2 while the meter was 4/4; in 3/4 there's none.
+    write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [2, 4]\nat: ${f(100)}\nduration: ${f(4000)}\n`);
+    lane('master', 'track-1');
+    expect(audio('track-1')[0]).toMatchObject({ at: 100, duration: 4000 });
+    expect(await messages()).toContain(
+      "songs/creek.field/tracks/track-1/parts/p1.yaml: warning: is anchored to bar 2.4, which the song's meter doesn't have, so it plays at its `at`",
+    );
+  });
+
   it('warns of a loop past the 4096 repetitions the app plays, and plays those', async () => {
     take('take-1', 100, () => 0.25);
     write('tracks/track-1/track.yaml', 'name: track-1\n');
