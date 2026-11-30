@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse, parseDocument } from 'yaml';
 import { bounceRenders } from './renders.js';
 import { packageFiles, yamlText } from './write.js';
-import { writeWavFloat32 } from '../audio/wav.js';
+import { daemonBinary } from '../audiod/client.js';
+import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels, explainLabel } from '../commands/build.js';
 import { check } from '../commands/check.js';
 import { createSong } from '../commands/create.js';
@@ -18,6 +19,15 @@ import { compactSong, writeCompactSong, type CompactTexts } from '../testing/com
 import { TempoMap } from '../time/tempo.js';
 import type { Track } from '../schema/index.js';
 import { stableSongId } from './write.js';
+
+// The daemon a rendered test builds through, where one is built.
+const binary = (() => {
+  try {
+    return daemonBinary();
+  } catch {
+    return undefined;
+  }
+})();
 
 // The package writer, packageFiles, which the tests' compact songs are
 // written through (src/testing/compact-song.ts): a song described in the

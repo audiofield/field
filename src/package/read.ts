@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, join, posix, relative, sep } from 'node:path';
+import { basename, dirname, join, posix, relative, sep } from 'node:path';
 import { parseDocument } from 'yaml';
 import { readWavHeader } from '../audio/wav.js';
 import { isSlug } from '../ids.js';
