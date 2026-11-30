@@ -189,7 +189,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   // of song time. A song of one plain addition plays its one stretch as it
   // always has.
   const order = additions.length > 1 || additions.some((a) => a.data['type'] === 'removal' || a.data['replaces'] !== undefined)
-    ? timeOrder(at, additions, warn)
+    ? timeOrder(at, additions, songRate, warn)
     : undefined;
   const songTime =
     order !== undefined ? songTimeOf(order, { tempo, meter }, warn) : { tempo: [{ at: 0, bpm: tempo }], meter: [{ at: 0, ...meter }] };
@@ -414,7 +414,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         }
         // The span its first piece skips counts the render's own frames,
         // as its offset into it does.
-        const fileRate = renderFacts(at, trackId, entry).rate ?? rate;
+        const fileRate = renderFacts(at, trackId, data, rate).rate ?? rate;
         const skipped = Math.round(((Number(first.sourceStart) - start) * fileRate) / rate) + (int(offset) ?? 0);
         const open = length === undefined && pieces.length === 1 && first.sourceEnd >= BigInt(end);
         return [
@@ -736,33 +736,48 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
 const isOne = (f: { numerator: bigint; denominator: bigint }) => f.numerator === f.denominator;
 
 // What a generated entry's render is, where the package says: a chosen
-// variant's file, at its own rate and length, or a SuperCollider render's
-// declared length, at its track's rate. A notes render's length is only
-// known once it renders.
-function renderFacts(at: (rel: string) => string, track: string, entry: Yaml): { rate?: number; flicks?: number } {
+// variant's file, the render a build bounced for the part, or a
+// SuperCollider render's declared length, each at its own rate, and, for
+// a part with no window of its own, how long it plays: what's left of the
+// render after the entry's read, in flicks.
+function renderFacts(
+  at: (rel: string) => string,
+  track: string,
+  part: Yaml,
+  trackRate: number,
+): { rate?: number; flicks?: number } {
+  const entry = map(part['entry']);
   const id = str(entry['id']);
   const name = id !== undefined ? `${track}-${id}` : track;
+  const header = (rel: string): { frames: number; rate: number } | undefined => {
+    try {
+      const h = readWavHeader(at(rel));
+      return { frames: h.frames, rate: h.sampleRate };
+    } catch {
+      return undefined;
+    }
+  };
+  let render: { frames: number; rate: number } | undefined;
   if (entry['generative'] !== undefined) {
     const record = readYaml(at(`audio/${name}/variants.yaml`)) ?? {};
     const chosen = int(record['chosen']);
-    const variant = chosen !== undefined ? map(list(record['variants'])[chosen - 1]) : {};
-    const file = str(variant['file']);
-    if (file === undefined) return {};
-    try {
-      const header = readWavHeader(at(file));
-      return { rate: header.sampleRate, flicks: Math.round((header.frames * FLICKS_PER_SECOND) / header.sampleRate) };
-    } catch {
-      return {};
-    }
+    const file = str(chosen !== undefined ? map(list(record['variants'])[chosen - 1])['file'] : undefined);
+    if (file !== undefined) render = header(file);
   }
+  const key = str(part['render']);
+  // A key names a file in renders/, and nothing outside it.
+  if (render === undefined && key !== undefined && /^[A-Za-z0-9_-]+$/.test(key)) render = header(`renders/${key}.wav`);
   const seconds = num(map(entry['supercollider'])['duration']);
-  return seconds !== undefined ? { flicks: Math.round(seconds * FLICKS_PER_SECOND) } : {};
+  if (render === undefined && seconds !== undefined) render = { frames: Math.round(seconds * trackRate), rate: trackRate };
+  if (render === undefined) return {};
+  const read = (int(entry['source_offset']) ?? 0) - (int(entry['slip']) ?? 0);
+  return { rate: render.rate, flicks: Math.round((Math.max(0, render.frames - read) * FLICKS_PER_SECOND) / render.rate) };
 }
 
 // The song's time order from its records, with the extent each source
 // plays to when an addition's range names no end: the furthest end of a
 // part or a marker on it, as the app finds it.
-function timeOrder(at: (rel: string) => string, additions: { id: string; data: Yaml }[], warn: Report): SongOrder {
+function timeOrder(at: (rel: string) => string, additions: { id: string; data: Yaml }[], songRate: number, warn: Report): SongOrder {
   const records: TimeRecord[] = [];
   for (const { id, data } of additions) {
     const record = parseTimeRecord(id, data);
@@ -784,7 +799,9 @@ function timeOrder(at: (rel: string) => string, additions: { id: string; data: Y
       const part = readYaml(at(`tracks/${track}/parts/${id}.yaml`)) ?? {};
       const start = int(part['at']) ?? 0;
       // A generated part with no window of its own plays its whole render.
-      const length = int(part['duration']) ?? (part['comp'] === undefined ? renderFacts(at, track, map(part['entry'])).flicks : undefined);
+      const own = num(readYaml(at(`tracks/${track}/track.yaml`))?.['rate']);
+      const trackRate = own !== undefined && RATES.has(own) ? own : songRate;
+      const length = int(part['duration']) ?? (part['comp'] === undefined ? renderFacts(at, track, part, trackRate).flicks : undefined);
       reach(str(part['source']) ?? 's1', start + (length ?? 0));
     }
   }

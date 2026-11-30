@@ -443,6 +443,23 @@ describe('reading a song package', () => {
         `at: ${f(4 * BAR)}\nentry:\n  generative: { prompt: pad, duration_seconds: 10 }\n  anchor: absolute\n  at: ${4 * BAR}\n`,
       );
       expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, 480000]]);
+      // Read from 1 s in, 44100 of its own frames, it plays the 9 s left.
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `at: ${f(4 * BAR)}\nentry:\n  generative: { prompt: pad, duration_seconds: 10 }\n  anchor: absolute\n  at: ${4 * BAR}\n  source_offset: 44100\n`,
+      );
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration, e.source_offset])).toEqual([[3 * BAR, 432000, 44100]]);
+      // A notes part with no window of its own reaches as far as the render
+      // a build bounced for it, here 2 s.
+      mkdirSync(join(pkg, 'renders'), { recursive: true });
+      writeWavFloat32(join(pkg, 'renders/notes-key.wav'), 48000, [new Float32Array(96000)]);
+      write('tracks/track-2/track.yaml', 'name: track-2\ninstrument: pad\n');
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `render: notes-key\nat: ${f(4 * BAR)}\nentry:\n  notes: riff\n  anchor: absolute\n  at: ${4 * BAR}\n`,
+      );
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, 96000]]);
+      write('tracks/track-2/track.yaml', 'name: track-2\n');
       // Wholly in the cut, it plays nothing and still claims its takes.
       write(
         'tracks/track-2/parts/track-2.yaml',
