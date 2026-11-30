@@ -289,6 +289,8 @@ void validateInsert (const juce::var& insert, const std::string& path)
             const auto value = entry.getProperty ("value", juce::var());
             if (! (value.isDouble() || value.isInt() || value.isInt64() || value.isString()))
                 fail (paramPath + ".value", "must be a number or a string");
+            if (const auto bound = entry.getProperty ("bound", juce::var()); ! (bound.isVoid() || bound.isBool()))
+                fail (paramPath + ".bound", "must be a boolean");
         }
         const auto segments =
             insert.getProperty ("transport", juce::var()).getProperty ("segments", juce::var());

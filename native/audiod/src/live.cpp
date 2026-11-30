@@ -14,7 +14,7 @@ namespace field
 {
 namespace
 {
-constexpr int liveSessionVersion = 5; // session.ts SESSION_VERSION
+constexpr int liveSessionVersion = 6; // session.ts SESSION_VERSION
 constexpr int engineBlock = 512; // internal granularity; output is block-size invariant
 
 double requireNumber (const juce::var& object, const char* key, const char* what)

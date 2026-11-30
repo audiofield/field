@@ -302,11 +302,44 @@ describe.skipIf(!binary || !haveFixture)('hosted plugin renders (plugin-hosting.
     expect(readWavData(silent).frames).toBe(4800);
   });
 
-  it('refuses a Name#<id> whose name disagrees with the id (Codex)', async () => {
+  it('sets a Name#<id> by its id when the plugin names that id otherwise (decision 15)', async () => {
     const gainId = fixture.params.find((p) => p.name === 'Gain')!.id;
+    const input = inputWav();
+    const renamed = readWavData(
+      await render(pluginInsert({ params: [{ name: `Verstärkung#${gainId}`, value: 6 }] }), input),
+    ).channels[0]!;
+    const named = readWavData(
+      await render(pluginInsert({ params: [{ name: 'Gain', value: 6 }] }), input),
+    ).channels[0]!;
+    const flat = readWavData(await render(pluginInsert(), input)).channels[0]!;
+    expect(renamed[55]! / flat[55]!).toBeCloseTo(Math.pow(10, 6 / 20), 3);
+    expect(renamed[55]).toBe(named[55]);
+  });
+
+  it('sets a bound key by its id whatever its name, and skips one whose id the plugin lacks (decision 14)', async () => {
+    const gainId = fixture.params.find((p) => p.name === 'Gain')!.id;
+    const input = inputWav();
+    const bound = readWavData(
+      await render(
+        pluginInsert({
+          params: [
+            { name: `Gain#${gainId}`, value: 6, bound: true },
+            { name: 'Gain#0~mix', value: 0.4, bound: true },
+            { name: 'Mix', value: 0.4, bound: true },
+          ],
+        }),
+        input,
+      ),
+    ).channels[0]!;
+    const named = readWavData(
+      await render(pluginInsert({ params: [{ name: 'Gain', value: 6 }] }), input),
+    ).channels[0]!;
+    expect(bound[55]).toBe(named[55]);
+
+    // Unbound, the same key is still a refusal.
     await expect(
-      render(pluginInsert({ params: [{ name: `Trim#${gainId}`, value: 1 }] })),
-    ).rejects.toThrow(/is named "Gain", not "Trim"/);
+      render(pluginInsert({ params: [{ name: 'Gain#0~mix', value: 0.4 }] })),
+    ).rejects.toThrow(/has no parameter "Gain#0~mix"/);
   });
 
   it('labeled params take their label; unrecognized spellings refuse (Codex)', async () => {

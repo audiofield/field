@@ -1284,6 +1284,12 @@ export function validateProject(project: LoadedProject): void {
           }
         }
 
+        for (const key of Object.keys(insert.param_paths ?? {})) {
+          if (!Object.hasOwn(insert.params ?? {}, key)) {
+            push(trackFile.path, `"${insert.plugin}" binds "${key}" in param_paths:, but params: has no such key`, 'warning');
+          }
+        }
+
         if (validateInventory === null) validateInventory = readInventory(root);
         const installed =
           format !== undefined && validateInventory !== undefined
@@ -1300,13 +1306,27 @@ export function validateProject(project: LoadedProject): void {
           );
         }
         for (const key of Object.keys(insert.params ?? {})) {
+          const path = Object.hasOwn(insert.param_paths ?? {}, key) ? insert.param_paths![key] : undefined;
           const hash = key.lastIndexOf('#');
           const name = hash >= 0 ? key.slice(0, hash) : key;
           const paramId = hash >= 0 ? key.slice(hash + 1) : undefined;
+          // A bound key is found by its id alone, and its name is never
+          // read (decision 14).
           const matches = installed.params.filter((p) =>
-            paramId !== undefined ? p.id === paramId : p.name === name,
+            paramId !== undefined ? p.id === paramId : path === undefined && p.name === name,
           );
-          if (matches.length === 0) {
+          if (path !== undefined) {
+            if (matches.length === 0) {
+              push(
+                trackFile.path,
+                `param "${key}" is bound to key path ${path}, which field-cli can't resolve, and ` +
+                  `"${insert.plugin}" has no parameter with its id — the render skips it ` +
+                  `(plugin-hosting.md decision 14)`,
+                'warning',
+              );
+              continue;
+            }
+          } else if (matches.length === 0) {
             push(trackFile.path, `"${insert.plugin}" has no parameter "${key}"`);
           } else if (matches.length > 1) {
             push(
@@ -1318,7 +1338,9 @@ export function validateProject(project: LoadedProject): void {
           } else if (paramId !== undefined && matches[0]!.name !== name) {
             push(
               trackFile.path,
-              `param "${key}": id ${paramId} is named "${matches[0]!.name}", not "${name}"`,
+              `param "${key}": id ${paramId} is named "${matches[0]!.name}", not "${name}" — ` +
+                `the render sets it by id (plugin-hosting.md decision 15)`,
+              'warning',
             );
           }
           // Decision 3's split, enforced where the scan can judge it: a

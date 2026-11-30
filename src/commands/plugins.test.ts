@@ -12,7 +12,8 @@ import { init } from './init.js';
 import { pinProject, pinBeforeCheck } from './plugins.js';
 import { sha256Text } from '../hash.js';
 import { loadProject, verifyAssetHashes } from '../model/project.js';
-import type { PluginInventory } from '../audio/plugins.js';
+import { toPluginSpec, type PluginInventory } from '../audio/plugins.js';
+import type { PluginInsert } from '../schema/index.js';
 import { compactSong, writeCompactSong } from '../testing/compact-song.js';
 
 let root: string;
@@ -335,6 +336,131 @@ describe('hosted-insert check rules', () => {
       'name: lead\ninserts:\n  - plugin: Field Fixture\n    vst3: 1beeb215\n    version: 1.0.0\n    params:\n      Ratio: 4:1\ninputs: []\n',
     );
     expect(onDisk().diagnostics).toEqual([]);
+  });
+
+  it('reads and writes param_paths: unchanged, and finds a bound key by its id or skips it (decision 14)', () => {
+    writeInventory();
+    // A bound key's name is never read, so `Mix#110628959` sets the
+    // first Trim without a warning; `0~mix` is no id the plugin has, so
+    // that key is skipped with a warning, never refused.
+    track(
+      [
+        'name: lead',
+        'inserts:',
+        '  - plugin: Field Fixture',
+        '    vst3: 1beeb215',
+        '    version: 1.0.0',
+        '    params:',
+        '      Gain: 3',
+        '      Mix#110628959: 2',
+        '      Gain#0~mix: 0.4',
+        '    param_paths:',
+        '      Mix#110628959: left.trim',
+        '      Gain#0~mix: right.gain',
+        'inputs: []',
+        '',
+      ].join('\n'),
+    );
+    const project = onDisk();
+    expect(project.diagnostics).toEqual([
+      expect.objectContaining({
+        severity: 'warning',
+        message:
+          'param "Gain#0~mix" is bound to key path right.gain, which field-cli can\'t resolve, and ' +
+          '"Field Fixture" has no parameter with its id — the render skips it (plugin-hosting.md decision 14)',
+      }),
+    ]);
+    const lead = project.songs[0]!.tracks.find((t) => t.data.name === 'lead')!.data;
+    const insert = lead.inserts[0]!;
+    expect(insert).toMatchObject({
+      params: { Gain: 3, 'Mix#110628959': 2, 'Gain#0~mix': 0.4 },
+      param_paths: { 'Mix#110628959': 'left.trim', 'Gain#0~mix': 'right.gain' },
+    });
+    const dir = join(root, 'songs/opener.field/tracks/lead/inserts');
+    const file = readdirSync(dir).find((f) => readFileSync(join(dir, f), 'utf8').includes('plugin:'))!;
+    expect(readFileSync(join(dir, file), 'utf8')).toContain(
+      'param_paths:\n  Mix#110628959: left.trim\n  Gain#0~mix: right.gain\n',
+    );
+
+    const spec = toPluginSpec(insert as PluginInsert, 'lead', { transport: [], stateBlobs: [] });
+    expect(spec.params).toEqual([
+      { name: 'Gain', value: 3 },
+      { name: 'Gain#0~mix', value: 0.4, bound: true },
+      { name: 'Mix#110628959', value: 2, bound: true },
+    ]);
+  });
+
+  it('binds only the keys param_paths: holds, never a name every object inherits (decision 14)', () => {
+    const insert = {
+      plugin: 'Field Fixture',
+      vst3: '1beeb215',
+      version: '1.0.0',
+      params: { constructor: 6 },
+      param_paths: {},
+    } as PluginInsert;
+    expect(toPluginSpec(insert, 'lead', { transport: [], stateBlobs: [] }).params).toEqual([
+      { name: 'constructor', value: 6 },
+    ]);
+
+    writeInventory();
+    track(
+      [
+        'name: lead',
+        'inserts:',
+        '  - plugin: Field Fixture',
+        '    vst3: 1beeb215',
+        '    version: 1.0.0',
+        '    params:',
+        '      constructor: 6',
+        '    param_paths:',
+        '      toString: gain',
+        'inputs: []',
+        '',
+      ].join('\n'),
+    );
+    expect(inMemory().diagnostics.map((d) => [d.severity ?? 'error', d.message])).toEqual([
+      ['warning', '"Field Fixture" binds "toString" in param_paths:, but params: has no such key'],
+      ['error', '"Field Fixture" has no parameter "constructor"'],
+    ]);
+  });
+
+  it('warns, without failing the gate, on a Name#<id> the plugin names otherwise (decision 15)', () => {
+    writeInventory();
+    track(
+      'name: lead\ninserts:\n  - plugin: Field Fixture\n    vst3: 1beeb215\n    version: 1.0.0\n    params:\n      Verstärkung#3165055: 3\ninputs: []\n',
+    );
+    expect(onDisk().diagnostics).toEqual([
+      expect.objectContaining({
+        severity: 'warning',
+        message:
+          'param "Verstärkung#3165055": id 3165055 is named "Gain", not "Verstärkung" — ' +
+          'the render sets it by id (plugin-hosting.md decision 15)',
+      }),
+    ]);
+  });
+
+  it('warns on a param_paths: key that params: does not hold (decision 14)', () => {
+    track(
+      [
+        'name: lead',
+        'inserts:',
+        '  - plugin: Field Fixture',
+        '    vst3: 1beeb215',
+        '    version: 1.0.0',
+        '    params:',
+        '      Gain: 3',
+        '    param_paths:',
+        '      Trim#110628959: trim',
+        'inputs: []',
+        '',
+      ].join('\n'),
+    );
+    expect(onDisk().diagnostics).toEqual([
+      expect.objectContaining({
+        severity: 'warning',
+        message: '"Field Fixture" binds "Trim#110628959" in param_paths:, but params: has no such key',
+      }),
+    ]);
   });
 
   it('warns on version drift against the inventory without failing the gate (decision 9)', () => {

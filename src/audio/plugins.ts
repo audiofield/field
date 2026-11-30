@@ -221,7 +221,10 @@ export interface PluginInsertSpec {
   latency: number;
   tail?: number;
   state_sha256?: string;
-  params: { name: string; value: number | string }[];
+  // `bound` marks a key bound in `param_paths:`, which the daemon sets by
+  // its `#<id>` when the plugin has that id and skips otherwise
+  // (decision 14).
+  params: { name: string; value: number | string; bound?: true }[];
   transport: { segments: TransportSegment[] };
 }
 
@@ -269,7 +272,7 @@ export function toPluginSpec(
     ...(stateSha256 !== undefined ? { state_sha256: stateSha256 } : {}),
     params: Object.entries(insert.params ?? {})
       .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([name, value]) => ({ name, value })),
+      .map(([name, value]) => ({ name, value, ...(Object.hasOwn(insert.param_paths ?? {}, name) ? { bound: true as const } : {}) })),
     transport: { segments: hosted.transport },
   };
 }

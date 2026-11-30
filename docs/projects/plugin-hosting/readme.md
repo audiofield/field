@@ -301,6 +301,47 @@ Decided elsewhere, restated here as constraints:
     renders as one linear pass, and that is the timeline contract
     both paths share. The fixture plugin includes a tempo-reading
     behavior so CI owns this rather than hoping.
+14. **A `params:` key bound to a key path sets the parameter its
+    `#<id>` names, and is skipped when the plugin has no such id**
+    (2026-11-30). The Field app writes a `Name#<address>` key for each
+    Audio Unit parameter it sets, and binds every such key to the
+    parameter's key path in a `param_paths:` map beside `params:`,
+    because an address can change between versions of a plugin and
+    Apple's `AUParameters.h` asks hosts to bind by key path. Where two
+    key paths would otherwise spell the same `Name#<address>`, the app
+    disambiguates the key, as `Gain#0~mix`, so a bound key's text after
+    its last `#` need not be an id. JUCE 8 hosts Audio Units through
+    the v2 API, whose parameters have an address and no key path, so
+    the daemon cannot find a parameter by its path. It sets a bound key
+    by the id after its last `#` when the plugin has a parameter with
+    that id, and never reads the name, since the render already refuses
+    a plugin whose installed version differs from the pinned one, so
+    the address is valid for the version it renders. Otherwise it skips
+    the key, where an unbound key would refuse, and `check` warns where
+    a scan can judge it. Skipping every bound key would drop every knob
+    edit the app writes, because the app binds them all. The render
+    spec marks each bound key, so the action key sees the binding but
+    not the path. `check` keeps the map as written, and also warns
+    about a binding for a key `params:` doesn't hold. Resolving by key
+    path needs a v3 host (`AUAudioUnit` and its parameter tree); when
+    one exists, a bound key resolves by its path alone, and a path no
+    parameter has sets nothing.
+15. **A `Name#<id>` key sets its parameter by id, and the name is a
+    label** (2026-11-30). Chunk 1 refused a key whose name no longer
+    matched the id's parameter, both in `check` and at render (a
+    Codex finding: a mistyped id on a machine without a scan would
+    otherwise move a different knob). That held while only the tool
+    wrote `#<id>` keys, and only for duplicate names. The Field app
+    writes one for every parameter it sets, and an Audio Unit's
+    display names follow the system language and can change between
+    versions, so a song saved on one machine refused to render on
+    another for a name that carries nothing. The id is the identity,
+    as the pin is for `plugin:` under decision 2, so the render sets
+    the parameter with that id whatever it is named now, and `check`
+    reports the mismatch as a warning where a scan exists, as it does
+    for a renamed plugin. The typo guard that remains is an id no
+    parameter has, which is still an error in `check` and a refusal
+    at render.
 
 ## 4 The YAML, concretely
 

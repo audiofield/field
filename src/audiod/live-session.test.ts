@@ -642,3 +642,25 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     expect(last.tracks.find((t) => t.name === 'voice')!.chain.length).toBeGreaterThan(0);
   });
 });
+
+describe('a hosted insert in a live session', () => {
+  // A key bound in `param_paths:` reaches the engine marked `bound`, which
+  // decides whether the engine skips or refuses a key it can't find
+  // (plugin-hosting.md decision 14).
+  it('carries a bound param through the session schema', () => {
+    const insert = {
+      effect: 'plugin',
+      format: 'au',
+      identifier: 'aufx/Ffx1/Fldf',
+      name: 'Field Fixture',
+      version: '1.0.0',
+      latency: 0,
+      params: [
+        { name: 'Gain#0~mix', value: 0.4, bound: true },
+        { name: 'Gain', value: 6 },
+      ],
+      transport: { segments: [{ sample: 0, ppq: 0, bpm: 120, numerator: 4, denominator: 4 }] },
+    };
+    expect(sessionInsertSchema.parse(insert)).toEqual(insert);
+  });
+});
