@@ -757,6 +757,17 @@ describe('reading a song package', () => {
       expect(windows()).toEqual(heard);
     });
 
+    it('keeps apart two loops of one take at one frame in different comps', () => {
+      // A comp's audio loops in the file's own frames.
+      write('comps/plain.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(300)}\n    loop: { every: 100 }\n`);
+      write('comps/faded.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(300)}\n    loop: { every: 100, fade: 10 }\n`);
+      write('tracks/track-1/parts/heard.yaml', `comp: plain\nduration: ${f(300)}\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
+      const heard = windows();
+      // The same loop with a fade, muted and under it, is heard nowhere.
+      write('tracks/track-1/parts/hidden.yaml', `comp: faded\nduration: ${f(300)}\nmuted: true\nraised: { at: 2026-11-04T14:30:00.000Z }\n`);
+      expect(windows()).toEqual(heard);
+    });
+
     it("crossfades each seam for the loop's fade, reading on into the file", () => {
       write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(300)}\nloop: { every: ${f(100)}, fade: ${f(10)} }\n`);
       expect(windows()).toEqual([

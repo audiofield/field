@@ -104,6 +104,7 @@ export interface Lowering {
   // one side of it, so a loop another part hides changes nothing heard.
   loopSeams?: Map<number, Map<string, number>>;
   loopJoins?: Map<number, Set<string>>;
+  loops?: number; // looped placements expanded so far, which number each
 }
 
 // The most repetitions one placement plays, as the app counts them; past
@@ -188,9 +189,10 @@ function expand(
   loop?: string,
 ): Node[] {
   const duration = windowLength(p, low);
-  // A looped placement names its loop by where it sits, so two placements
-  // of one comp loop apart.
-  const under = p.loop !== undefined ? `${p.id}@${shift + p.at}` : loop;
+  // Each looped placement as the tree expands it is a loop of its own, even
+  // where two comps place one take at one frame, so one's seams never
+  // stand for the other's.
+  const under = p.loop !== undefined ? `${p.id}#${(low.loops = (low.loops ?? 0) + 1)}` : loop;
   if (duration === undefined) {
     low.missing.add('audio' in p.child ? p.child.audio : p.child.comp);
     return [];
