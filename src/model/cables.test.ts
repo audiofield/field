@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -16,7 +16,7 @@ import { TempoMap } from '../time/tempo.js';
 import { trackOrder, type InputEntry, type Track } from '../schema/index.js';
 import { cableName } from '../package/cable.js';
 import { compactSong, writeCompactSong } from '../testing/compact-song.js';
-import type { LoadedFile } from './project.js';
+import { loadProject, type LoadedFile } from './project.js';
 import { checkCables, formatCable, type TrackClock } from './cables.js';
 
 // The cable model (nested-tracks.md §19): resolution and 1:1 checks,
@@ -836,16 +836,21 @@ describe('warnings hold no gate', () => {
   });
 
   it('fmt formats a project whose only diagnostics are warnings', async () => {
-    // fmt formats a track file, which only the old layout has.
-    oldLayout();
-    oldTrack('keys', ['sends:', '  verb:', 'inputs: []']);
-    // Not canonical: inputs before sends after fmt? Write misordered keys.
-    writeFileSync(
-      join(root, 'songs/opener/tracks/keys.yaml'),
-      ['name: keys', 'inputs: []', 'sends:', '  verb:', ''].join('\n'),
-    );
+    // A cable the package can only warn about: a send moved between its
+    // track's two inserts, which field-cli taps after them. fmt formats
+    // the files field-cli keeps in a package, such as a part in notes/,
+    // here written with its keys out of order.
+    track('keys', ['inserts:', '  - effect: gain', '    gain_db: -3', '  - effect: gain', '    gain_db: -2', 'sends:', '  verb:']);
+    track('space', ['inputs:', '  - receive: verb']);
+    const dir = save();
+    const send = join(dir, 'tracks/keys/inserts/verb.yaml');
+    writeFileSync(send, readFileSync(send, 'utf8').replace(/^position: .*$/m, 'position: 1.5'));
+    mkdirSync(join(dir, 'notes'), { recursive: true });
+    writeFileSync(join(dir, 'notes/hum.yaml'), ['bends: []', 'controls: []', 'notes: []', ''].join('\n'));
+    const { warnings } = split(loadProject(root).diagnostics);
+    expect(warnings.join()).toContain("taps between its track's inserts");
     const { formatted, errors } = fmt(root);
     expect(errors).toEqual([]);
-    expect(formatted).toContain('songs/opener/tracks/keys.yaml');
+    expect(formatted).toEqual(['songs/opener.field/notes/hum.yaml']);
   });
 });

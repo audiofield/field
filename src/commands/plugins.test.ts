@@ -3,11 +3,11 @@
 // validation runs everywhere; the inventory here is synthetic, so these
 // tests need no plugin installed and no daemon built.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createSong, scaffoldSong } from './create.js';
+import { createSong } from './create.js';
 import { init } from './init.js';
 import { pinProject, pinBeforeCheck } from './plugins.js';
 import { sha256Text } from '../hash.js';
@@ -49,12 +49,15 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-// pinProject writes a pin into a track file's inserts, which a package
-// keeps in files of their own, so its tests run on a song directory.
+// pinProject writes a pin into the file a package keeps each insert in
+// (song-packages.md §9.16). The track is written as the package, errors
+// and all, since an unpinned insert is an error until it's pinned, and
+// this answers the file of its first hosted insert.
 function writeTrack(yaml: string, name = 'lead'): string {
-  const path = join(root, 'songs/opener/tracks', `${name}.yaml`);
-  writeFileSync(path, yaml);
-  return path;
+  writeCompactSong(root, 'opener', { tracks: { [name]: yaml } }, { allowErrors: true });
+  const dir = join(root, 'songs/opener.field/tracks', name, 'inserts');
+  const file = readdirSync(dir).find((f) => readFileSync(join(dir, f), 'utf8').includes('plugin:'));
+  return join(dir, file!);
 }
 
 // The package's tracks so far. `inMemory` reads them as the package
@@ -84,17 +87,11 @@ function stateBlob(content: string, slugDir = 'field-fixture'): string {
 }
 
 describe('pinProject (decision 2)', () => {
-  beforeEach(() => {
-    rmSync(join(root, 'songs/opener.field'), { recursive: true });
-    scaffoldSong(root, 'opener');
-  });
-
   it('writes identity, version and latency back, keeping comments, and is idempotent', () => {
     const path = writeTrack(
       [
         'name: lead',
         'inserts:',
-        '  # squash before the room',
         '  - plugin: Field Fixture',
         '    params:',
         '      Gain: 4.5',
@@ -102,6 +99,8 @@ describe('pinProject (decision 2)', () => {
         '',
       ].join('\n'),
     );
+    // A comment in the insert's own file, as a hand edit writes one.
+    writeFileSync(path, `# squash before the room\n${readFileSync(path, 'utf8')}`);
 
     const first = pinProject(loadProject(root), inventory);
     expect(first.problems).toEqual([]);

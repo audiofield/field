@@ -127,15 +127,14 @@ describe('generative requests in the project model', () => {
     // The takes file is a schema-validated project file, so it is fmt's
     // to cover — it was invisible to allFiles until the gen-takes fix,
     // valid YAML in the wrong canonical order sailing through as
-    // "already canonical". `field fmt` leaves a package's files alone, so
-    // this is a song directory's.
-    directoryOpener();
+    // "already canonical". In a package it is one of the files field-cli
+    // keeps, which `field fmt` covers (song-packages.md §9.16).
     const raw = readFileSync(takesPath(), 'utf8');
     // Same data with `gen:` moved to the end — valid, non-canonical.
     writeFileSync(takesPath(), raw.replace('gen: keys\n', '') + 'gen: keys\n');
     const result = await check(root);
     expect(result.diagnostics).toEqual([]);
-    expect(result.unformatted).toContain('songs/opener/audio/keys/variants.yaml');
+    expect(result.unformatted).toContain('songs/opener.field/audio/keys/variants.yaml');
   });
 
   it('diagnoses a name/filename mismatch', async () => {
