@@ -668,8 +668,8 @@ A split writes its second half as a file of its own. For a lane, that's
 first's level, pan, and place. For an audio part, it's a part under a
 fresh id that places the same comp, keeps the first's `raised`, so it
 plays over and under what the first does, and drops `relocated`, since
-it never moved. Each half keeps the `over` ranges inside its own window,
-since a range the first kept past the cut would choose it where it no
+it never moved. Each half keeps the `over` ranges inside the window it
+plays, which a part's `slip` moves as it moves the part's audio, since a range the first kept past the cut would choose it where it no
 longer plays, and the parts raised above it would play there instead of
 the second half; a move moves the ranges with the part, and a trim keeps
 those inside what's left. For a generated part, it's a part whose entry has an

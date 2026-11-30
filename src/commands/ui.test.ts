@@ -307,6 +307,54 @@ describe('editing a clip in a song package', () => {
       await clean();
     });
 
+    it('keeps a slipped part chosen where it plays, its slip and all, through a split, a move, and a trim', async () => {
+      // Slipped a beat, the part plays from a bar and a beat for two bars,
+      // and its range says so.
+      audioPart('vox', 'take-2', `comp: take-2\nat: ${f(BAR)}\nduration: ${f(3 * BAR)}\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
+      write(
+        'tracks/vox/parts/take-1.yaml',
+        `comp: take-1\nat: ${f(BAR)}\nduration: ${f(2 * BAR)}\nslip: ${f(BEAT)}\nraised: { at: 2026-11-04T14:30:00.000Z }\n` +
+          `over:\n  - from: ${f(BAR + BEAT)}\n    to: ${f(3 * BAR + BEAT)}\n`,
+      );
+      // The take heard in the middle of each of the twelve beats from bar
+      // 2, clear of the seams' crossfades.
+      const heard = () => {
+        const loaded = song();
+        const owner = loaded.tracks.find((t) => t.data.name === 'vox')!;
+        const { tempo } = ownerClock(owner, loaded, RATE);
+        const windows = owner.data.inputs.filter((e) => e.audio !== undefined).map((e) => ({ audio: e.audio, ...placedWindow(e, tempo) }));
+        return Array.from({ length: 12 }, (_, k) => {
+          const at = BAR + k * BEAT + BEAT / 2;
+          return windows.filter((w) => w.start <= at && at < w.start + w.duration!).map((w) => w.audio).join('+');
+        });
+      };
+      // The input that is take-1's clip starting at `start`.
+      const clip = (start: number) => {
+        const loaded = song();
+        const owner = loaded.tracks.find((t) => t.data.name === 'vox')!;
+        const { tempo } = ownerClock(owner, loaded, RATE);
+        return owner.data.inputs.findIndex((e) => e.audio === 'take-1' && placedWindow(e, tempo).start === start);
+      };
+      const take = (one: number[]) => Array.from({ length: 12 }, (_, k) => (one.includes(k) ? 'take-1' : 'take-2'));
+      const beats = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i);
+      expect(heard()).toEqual(take(beats(1, 9)));
+      expect(edit('vox', clip(BAR + BEAT), { op: 'split', offset: BAR }).ok).toBe(true);
+      expect(read('tracks/vox/parts/take-1.yaml')).toContain(`over:\n  - from: ${f(BAR + BEAT)}\n    to: ${f(2 * BAR + BEAT)}\n`);
+      expect(read('tracks/vox/parts/take-1-2.yaml')).toContain(`over:\n  - from: ${f(2 * BAR + BEAT)}\n    to: ${f(3 * BAR + BEAT)}\n`);
+      expect(heard()).toEqual(take(beats(1, 9)));
+      // The second half moved a beat later is still chosen where it plays
+      // now, and the newer part plays in the beat it left.
+      expect(edit('vox', clip(2 * BAR + BEAT), { op: 'move', delta: BEAT }).ok).toBe(true);
+      expect(read('tracks/vox/parts/take-1-2.yaml')).toContain(`over:\n  - from: ${f(2 * BAR + 2 * BEAT)}\n    to: ${f(3 * BAR + 2 * BEAT)}\n`);
+      expect(heard()).toEqual(take([...beats(1, 5), ...beats(6, 10)]));
+      // The first half trimmed a beat at its front keeps its range where
+      // it still plays.
+      expect(edit('vox', clip(BAR + BEAT), { op: 'stretch', edge: 'start', offset: BEAT }).ok).toBe(true);
+      expect(read('tracks/vox/parts/take-1.yaml')).toContain(`over:\n  - from: ${f(BAR + 2 * BEAT)}\n    to: ${f(2 * BAR + BEAT)}\n`);
+      expect(heard()).toEqual(take([...beats(2, 5), ...beats(6, 10)]));
+      await clean();
+    });
+
     it("refuses a part on a track at another rate than the session's", () => {
       write('tracks/vox/track.yaml', 'name: vox\nrate: 44100\n');
       expect(edit('vox', 0, { op: 'move', delta: BEAT })).toEqual({

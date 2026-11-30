@@ -346,7 +346,9 @@ function editPart(clip: PackageClip, origin: Extract<InputOrigin, { kind: 'part'
   // those inside what's left. A range the first half kept past the cut
   // would choose it where it no longer plays, so the parts above it would
   // play there instead of the second half.
-  const ss = grid.sourceStart;
+  // The ranges are where the part plays, its slip and all, so each half's
+  // are cut to its window moved by the slip, which no edit changes.
+  const ss = grid.sourceStart + int(data['slip']);
   const placed = place(part, first!);
   if (gesture.op === 'move') setOver(part, placed.from - onSong, -Infinity, Infinity);
   else setOver(part, 0, placed.from + ss, placed.end + ss);
