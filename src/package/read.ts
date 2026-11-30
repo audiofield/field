@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, dirname, join, posix, resolve } from 'node:path';
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { parseDocument } from 'yaml';
 import { readWavHeader } from '../audio/wav.js';
 import { isSlug } from '../ids.js';
@@ -95,16 +95,50 @@ export interface PackageSong {
 
 type Yaml = Record<string, unknown>;
 
+// The files readPackage can't use while it reads one package, each by its
+// absolute path, with why. Such a file reads as absent, as everywhere in
+// this reader, and the song reports it, so a broken track.yaml is an
+// error that names the file rather than a track that is quietly gone.
+let unusable: Map<string, string> | undefined;
+
 function readYaml(abs: string): Yaml | undefined {
+  let text: string;
   try {
-    const doc = parseDocument(readFileSync(abs, 'utf8'));
-    if (doc.errors.length > 0) return undefined;
+    text = readFileSync(abs, 'utf8');
+  } catch (err) {
+    // A name that's there but can't be read, such as a link to nowhere.
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT' || isThere(abs)) unusable?.set(abs, `unreadable: ${(err as Error).message}`);
+    return undefined;
+  }
+  try {
+    const doc = parseDocument(text);
+    if (doc.errors.length > 0) {
+      unusable?.set(abs, `invalid YAML: ${doc.errors[0]!.message}`);
+      return undefined;
+    }
     const value: unknown = doc.toJS();
-    return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Yaml) : undefined;
-  } catch {
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) return value as Yaml;
+    if (value !== null && value !== undefined) unusable?.set(abs, 'holds a list or a single value, where a map of keys belongs');
+    return undefined;
+  } catch (err) {
+    unusable?.set(abs, `invalid YAML: ${(err as Error).message}`);
     return undefined;
   }
 }
+
+function isThere(abs: string): boolean {
+  try {
+    lstatSync(abs);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The package files readPackage is the reader of, which it reports when
+// it can't use one. A takes, variants, or notes file is field-cli's own,
+// which the loader parses and reports itself.
+const PACKAGE_FILE = /^(song\.yaml|app\.yaml|(time|comps|markers|part-deletions)\/[^/]+\.yaml|tracks\/.+\.yaml|audio\/[^/]+\/audio\.yaml)$/;
 
 // The version a song directory's files give: the larger of song.yaml's
 // and app.yaml's, as the app reads it, or undefined for a song in Field's
@@ -235,6 +269,23 @@ function firstPlay(additions: { id: string; data: Yaml }[]): { id: string; data:
 }
 
 export function readPackage(songDirAbs: string, songDir: string, version: number): PackageSong {
+  const outer = unusable;
+  const found = new Map<string, string>();
+  unusable = found;
+  let read: PackageSong;
+  try {
+    read = readPackageFiles(songDirAbs, songDir, version);
+  } finally {
+    unusable = outer;
+  }
+  for (const [abs, message] of found) {
+    const rel = relative(songDirAbs, abs).split(sep).join('/');
+    if (PACKAGE_FILE.test(rel)) read.diagnostics.push({ file: `${songDir}/${rel}`, message });
+  }
+  return read;
+}
+
+function readPackageFiles(songDirAbs: string, songDir: string, version: number): PackageSong {
   const diagnostics: PackageDiagnostic[] = [];
   const warn = (file: string, message: string) => diagnostics.push({ file: `${songDir}/${file}`, message, severity: 'warning' });
   const error = (file: string, message: string) => diagnostics.push({ file: `${songDir}/${file}`, message });
@@ -441,11 +492,26 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     const frames = int(rec['frames']) !== undefined && int(rec['frames'])! >= 0 ? int(rec['frames']) : undefined;
     const facts = [rate, positive(rec['bit_depth']), positive(rec['channels']), frames].every((v) => v !== undefined);
     const isWav = /\.wav$/i.test(file);
+    // A record that leaves a fact out, as an import written by hand may,
+    // plays by the WAV's own header, as the song's ledger once did, so
+    // its placements still know its rate and length. Its pin keeps only
+    // what the record says.
+    let header: { rate: number; channels: number; frames: number } | undefined;
+    if (!facts && isWav) {
+      try {
+        const h = readWavHeader(at(file));
+        header = { rate: h.sampleRate, channels: h.channels, frames: h.frames };
+      } catch {
+        header = undefined;
+      }
+    }
+    const channels = positive(rec['channels']) ?? header?.channels;
+    const length = frames ?? header?.frames;
     audioRecords.set(id, {
       file,
-      rate: rate ?? songRate,
-      ...(positive(rec['channels']) !== undefined ? { channels: positive(rec['channels'])! } : {}),
-      ...(frames !== undefined ? { frames } : {}),
+      rate: rate ?? header?.rate ?? songRate,
+      ...(channels !== undefined ? { channels } : {}),
+      ...(length !== undefined ? { frames: length } : {}),
       isImport: type === 'import',
       isWav,
     });
@@ -466,6 +532,44 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   for (const id of yamlNames(at('comps'))) {
     const data = readYaml(at(`comps/${id}.yaml`));
     if (data !== undefined) comps.set(id, data);
+  }
+
+  // A reference a hand edit left dangling: a part playing a comp that
+  // isn't in comps/, or a comp, reached from a part that plays, placing
+  // audio with no record in audio/. The app waits for such a file, which
+  // may still be syncing; field-cli reports it, as it reports a name its
+  // ledger lacks, so nothing builds a song with a hole in it.
+  const knownAudio = new Set(folders(at('audio')).filter((id) => existsSync(at(`audio/${id}/audio.yaml`))));
+  const dangling = new Set<string>();
+  const reached = new Set<string>();
+  const reach = (compId: string, from: string) => {
+    if (!comps.has(compId)) {
+      dangling.add(compId);
+      error(from, `references unknown comp "${compId}", which has no comps/${compId}.yaml`);
+      return;
+    }
+    if (reached.has(compId)) return;
+    reached.add(compId);
+    const data = comps.get(compId)!;
+    for (const input of list(data['inputs']).map(map)) {
+      const audioId = str(input['audio']);
+      if (audioId !== undefined && !knownAudio.has(audioId)) {
+        dangling.add(audioId);
+        error(`comps/${compId}.yaml`, `references unknown audio "${audioId}", which has no audio/${audioId}/audio.yaml`);
+      }
+    }
+    for (const part of list(data['parts']).map(map)) {
+      const inner = str(part['comp']);
+      if (inner !== undefined) reach(inner, `comps/${compId}.yaml`);
+    }
+  };
+  for (const trackId of tracks) {
+    for (const id of yamlNames(at(`tracks/${trackId}/parts`))) {
+      const file = `tracks/${trackId}/parts/${id}.yaml`;
+      if (winners.get(id) !== file) continue;
+      const comp = str(readYaml(at(file))?.['comp']);
+      if (comp !== undefined) reach(comp, file);
+    }
   }
 
   const out: PackageSong['tracks'] = [];
@@ -1065,7 +1169,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       warn(`tracks/${trackId}`, `loops "${id}" more than 4096 times, past what the Field app plays — it plays the first 4096`);
     }
     for (const id of missing) {
-      if (audioRecords.has(id) && !pinned.has(id)) continue;
+      if ((audioRecords.has(id) && !pinned.has(id)) || dangling.has(id)) continue;
       warn(`tracks/${trackId}`, `places "${id}", which isn't in the song yet — it plays nothing there`);
     }
     return placements;
