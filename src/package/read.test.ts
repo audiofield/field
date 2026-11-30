@@ -12,6 +12,7 @@ import { timeHash } from './time.js';
 import { loadProject, type LoadedSong } from '../model/project.js';
 import type { InputEntry, Track } from '../schema/index.js';
 import { bounceRenders } from './renders.js';
+import { timeRecords, yamlText } from './write.js';
 
 // A song package as the Field app saves one: song.yaml at version 16, one
 // addition in time/, the output in tracks/master/, and each track a folder
@@ -653,6 +654,47 @@ describe('reading a song package', () => {
       expect(audio('track-1').map((e) => [e.at, e.duration, e.stretch])).toEqual([[BAR, (2 * BAR) / 3, undefined]]);
     });
 
+    it("counts a part's bar on its source, so a double before it leaves the part on the music it named", () => {
+      // Bar 1 plays twice, so the source's bar 2 plays third, at song bar 3.
+      write('time/b.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: { segment: a, position: ${f(BAR)} }\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`);
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [2]\nat: ${f(BAR)}\nduration: ${f(BAR)}\n`);
+      expect(audio('track-1').map((e) => [e.at, e.duration])).toEqual([[2 * BAR, BAR]]);
+    });
+
+    it("counts a part's bar on its source, so a cut of the first bar renumbers nothing", () => {
+      // With the source's bar 1 cut, its bar 3 plays at song bar 2. The
+      // part's `at` is out of step, so only its bar can place it there, and
+      // a marker past the end lets the song reach that bar.
+      write('time/r.yaml', `type: removal\nsegment: a\nrange: [0, ${f(BAR)}]\n`);
+      write('markers/after.yaml', `start: { source: s1, position: ${f(12 * BAR)} }\n`);
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [3]\nat: ${f(BAR)}\nduration: ${f(BAR)}\n`);
+      expect(audio('track-1').map((e) => [e.at, e.duration])).toEqual([[BAR, BAR]]);
+    });
+
+    // field-cli writes a part's `bar` from the song's bars only where the
+    // song's time has no double or cut, so in a song whose time has one, a
+    // build leaves every bar part's file, and its place, as they were.
+    it.each([
+      ['a double of bar 1', 'time/b.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: { segment: a, position: ${f(BAR)} }\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`],
+      ['a cut of bar 1', 'time/r.yaml', `type: removal\nsegment: a\nrange: [0, ${f(BAR)}]\n`],
+    ])("keeps each bar part's file and place through a build after %s", (_, path, record) => {
+      write(path, record);
+      write('markers/after.yaml', `start: { source: s1, position: ${f(12 * BAR)} }\n`);
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [2]\nat: ${f(BAR)}\nduration: ${f(BAR)}\n`);
+      write('tracks/track-2/track.yaml', 'name: track-2\n');
+      lane('master', 'track-2', 'position: 2\n');
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `anchor: bar\nbar: [3]\nat: ${f(2 * BAR)}\nduration: ${f(BAR)}\nentry:\n  supercollider: { source: tone.scd, seed: 1, duration: 1 }\n  anchor: absolute\n  at: ${2 * BAR}\n  duration: ${BAR}\n`,
+      );
+      const files = ['tracks/track-1/parts/p1.yaml', 'tracks/track-2/parts/track-2.yaml'];
+      const texts = () => files.map((file) => readFileSync(join(pkg, file), 'utf8'));
+      const places = () => [audio('track-1'), track('track-2').inputs].map((inputs) => inputs.map((e) => [e.at, e.duration]));
+      const before = { texts: texts(), places: places() };
+      for (let i = 0; i < 2; i++) bounceRenders(loadProject(root), []);
+      expect({ texts: texts(), places: places() }).toEqual(before);
+    });
+
     it('plays only the part raised last where a stretched part and one anchored to its bar meet', () => {
       // One addition at 3/2: the lower part stretches the take's first bar
       // over song frames 0 to 64000, and the part raised over it, anchored
@@ -1067,6 +1109,43 @@ describe('reading a song package', () => {
       lane('master', 'track-1');
       // Four beats slowing from 120 by 7.5 a beat: 8 ln(4/3) s.
       expect(audio('track-1')[0]).toMatchObject({ at: Math.round(8 * Math.log(4 / 3) * RATE), duration: 4000 });
+    });
+
+    // The package writer's own time records for `time`, which a part's bar
+    // then counts through.
+    const writeTime = (time: Parameters<typeof timeRecords>[0]) => {
+      rmSync(join(pkg, 'time'), { recursive: true, force: true });
+      for (const [path, record] of timeRecords(time)) write(path, yamlText(record));
+    };
+    const barPart = (bar: string) => {
+      take('take-1', 6000, () => 0.25);
+      write('tracks/track-1/track.yaml', 'name: track-1\n');
+      write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(6000)}\n`);
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: ${bar}\nat: ${f(100)}\nduration: ${f(4000)}\n`);
+      // The part's `at` is out of step, so a marker past the end lets the
+      // song's time reach the part's bar.
+      write('markers/after.yaml', `start: { source: s1, position: ${f(12 * RATE)} }\n`);
+      lane('master', 'track-1');
+    };
+
+    it('places a part anchored to its bar through a kept tempo ramp the time records step through', () => {
+      // The ramp's steps are two records, which the kept ramp holds for.
+      writeTime({ tempo: [{ at: 0, bpm: 120 }, { at: 3840, bpm: 60 }], meter: [{ at: 0, numerator: 4, denominator: 4 }] });
+      const hash = timeHash(['a', 'a-0002'].map((id) => readFileSync(join(pkg, `time/${id}.yaml`), 'utf8')));
+      const ramp = { tempo: [{ at: 0, bpm: 120, ramp: 'linear' }, { at: 7680, bpm: 60 }], meter: [{ at: 0, numerator: 4, denominator: 4 }] };
+      write('song.yaml', `name: creek\nversion: 16\nrate: 48000\ntime: ${JSON.stringify(ramp)}\ntime_sha256: ${hash}\n`);
+      barPart('[2]');
+      // Four beats slowing from 120 by 7.5 a beat: 8 ln(4/3) s, not the
+      // 2 s the records' steady 120 gives.
+      expect(audio('track-1')[0]).toMatchObject({ at: Math.round(8 * Math.log(4 / 3) * RATE), duration: 4000 });
+    });
+
+    it('places a beat after a tempo change inside its bar at the tempo that change sets', () => {
+      // 120 for the bar's first two beats, then 60: beat 4 starts 1 s
+      // after beat 3, at 2 s, not at 1.5 s.
+      writeTime({ tempo: [{ at: 0, bpm: 120 }, { at: 1920, bpm: 60 }], meter: [{ at: 0, numerator: 4, denominator: 4 }] });
+      barPart('[1, 4]');
+      expect(audio('track-1')[0]).toMatchObject({ at: 2 * RATE, duration: 4000 });
     });
 
     describe('a MIDI take', () => {
