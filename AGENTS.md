@@ -50,7 +50,7 @@ takes no direct pushes, history stays linear, every review thread must be
 resolved before a merge, and merges are squashed with the PR title and body
 taken as the commit message.
 
-<!-- projector:begin 33 -->
+<!-- projector:begin 34 -->
 ## Projector conventions
 
 Projector generates this section. To change it, change the template in
