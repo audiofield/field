@@ -110,17 +110,18 @@ describe('a track whose instrument field-cli can\'t run', () => {
 
   it("crops a part to the part of its source the song plays, and plays one wholly outside it nowhere", async () => {
     // The song plays its source from 2 s to 6 s. The verse starts a bar
-    // before that, the chorus runs a bar past it, and the outro starts
-    // after it.
+    // before that and reads its render from 1 s in, so the song's start
+    // reads it from 3 s. The chorus runs a bar past the range, and the
+    // outro starts after it.
     write('time/a.yaml', `source: s1\nrange: [${f(BAR)}, ${f(3 * BAR)}]\nat: start\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`);
-    write('tracks/drums/parts/verse.yaml', `source: s1\nat: 0\nduration: ${f(2 * BAR)}\nrender: verse-key\nentry:\n  notes: verse\n`);
+    write('tracks/drums/parts/verse.yaml', `source: s1\nat: 0\nduration: ${f(2 * BAR)}\nrender: verse-key\nentry:\n  notes: verse\n  source_offset: 48000\n`);
     write('tracks/drums/parts/chorus.yaml', `source: s1\nat: ${f(2 * BAR)}\nduration: ${f(2 * BAR)}\nrender: chorus-key\nentry:\n  notes: chorus\n`);
     write('tracks/drums/parts/outro.yaml', `source: s1\nat: ${f(4 * BAR)}\nduration: ${f(BAR)}\nrender: outro-key\nentry:\n  notes: outro\n`);
     const drums = loadProject(root).songs[0]!.tracks.find((t) => t.data.name === 'drums')!.data;
     expect(drums.inputs.map((e) => [e.notes, e.at, e.duration, e.source_offset, e.mute])).toEqual([
       ['chorus', BAR, BAR, 0, false],
       ['outro', 0, undefined, 0, true],
-      ['verse', 0, BAR, BAR, false],
+      ['verse', 0, BAR, 3 * 48000, false],
     ]);
     expect(await messages()).toContain(
       "songs/creek.field/tracks/drums/parts/outro.yaml: warning: sits outside the part of its source the song plays, so it plays nowhere",

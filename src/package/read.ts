@@ -723,13 +723,15 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
               silent = true;
               why = OUTSIDE_THE_SONG;
             } else {
-              const skipped = Math.round(((lo - from) * (facts.rate ?? rate)) / FLICKS_PER_SECOND);
+              // The span cropped from its start counts the render's own
+              // frames, on from where the entry already reads into it.
+              const offset = (int(entry['source_offset']) ?? 0) + Math.round(((lo - from) * (facts.rate ?? rate)) / FLICKS_PER_SECOND);
               entry = {
                 ...entry,
                 anchor: 'absolute',
                 at: framesOf(lo - sourceStart, rate),
                 ...(Number.isFinite(hi) ? { duration: framesOf(hi - sourceStart, rate) - framesOf(lo - sourceStart, rate) } : {}),
-                ...(skipped !== 0 ? { source_offset: skipped } : {}),
+                ...(offset !== 0 ? { source_offset: offset } : {}),
               };
             }
           }
