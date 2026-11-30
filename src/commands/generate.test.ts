@@ -661,8 +661,9 @@ describe('field generate: entry mechanics (nested-tracks.md §18 step 3)', () =>
       seed: 7,
       variants: 2,
     });
-    // A fill names the file of the track the entry is on.
-    expect(result.recipePath).toBe('songs/creek.field/tracks/rain-pad/track.yaml');
+    // A fill names the file that holds the request: in a package, the
+    // part holding the entry.
+    expect(result.recipePath).toBe('songs/creek.field/tracks/rain-pad/parts/rain-pad.yaml');
     // The design constraint, asserted at the byte level: generating
     // changes nothing about the track file.
     expect(readFileSync(trackPath, 'utf8')).toBe(before);

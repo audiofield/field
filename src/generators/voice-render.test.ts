@@ -5,15 +5,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readWav, readWavHeader } from '../audio/wav.js';
 import type { MidiTake } from '../audiod/protocol.js';
 import { buildLabels, explainLabel } from '../commands/build.js';
-import { scaffoldSong, createTrack } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { init } from '../commands/init.js';
-import { appendLedgerRow, openLedger } from '../commands/import.js';
 import { landMidiTake } from '../commands/land.js';
 import type { GeneratorRunner } from '../graph/build.js';
 import { withTakes } from '../graph/graph.js';
 import { sha256Text } from '../hash.js';
 import { genRef } from '../labels.js';
 import { loadProject } from '../model/project.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 import { TempoMap } from '../time/tempo.js';
 import { RELEASE_TAIL_SECONDS } from './voice-render.js';
 
@@ -25,14 +25,28 @@ import { RELEASE_TAIL_SECONDS } from './voice-render.js';
 
 let root: string;
 const GEN = '//songs/creek/gen:keys';
+const PKG = 'songs/creek.field';
+
+// keys as the track file gives it, written as the song's package, whose
+// ledger keeps the takes landed so far.
+function writeKeys(lines = ['instrument: pad', 'inputs:', '  - record:']): void {
+  writeCompactSong(root, 'creek', { tracks: { keys: lines } });
+}
+
+// The song's one tempo, which the package holds in its time record.
+function setTempo(bpm: number): void {
+  const file = join(root, PKG, 'time/a.yaml');
+  const text = readFileSync(file, 'utf8');
+  expect(text).toContain('tempo: 120');
+  writeFileSync(file, text.replace('tempo: 120', `tempo: ${bpm}`));
+}
 
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'field-voice-render-'));
   init({ dir: root, name: 'voices' });
-  scaffoldSong(root, 'creek');
-  createTrack(root, 'creek', 'keys');
+  createSong(root, 'creek');
   writeFileSync(join(root, 'shared/instruments/pad.scd'), VOICE);
-  writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'name: keys\ninstrument: pad\ninputs:\n  - record:\n');
+  writeKeys();
   await landMidiTake(root, midiTransaction());
 });
 
@@ -115,8 +129,7 @@ describe('voice-render in the graph', () => {
     expect(await events()).toMatchObject({ sample_rate: 48000, notes: [{ at: 0, length: 12000 - 125, note: 69 }, { at: 12000 - 125 }] });
 
     // At 60 bpm beat 2 is a second in, and every note is twice as long.
-    const songYaml = join(root, 'songs/creek/song.yaml');
-    writeFileSync(songYaml, readFileSync(songYaml, 'utf8').replace('bpm: 120', 'bpm: 60'));
+    setTempo(60);
     expect(placedAt()).toEqual([expect.objectContaining({ at: 48000 })]);
     expect(await events()).toMatchObject({ notes: [{ at: 0, length: 24000 - 250, note: 69 }, { at: 24000 - 250 }] });
   });
@@ -129,13 +142,12 @@ describe('voice-render in the graph', () => {
     const before = await events();
 
     // Two bars later, the take starts on beat 2 of bar 3, and plays as it did.
-    writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'name: keys\ninstrument: pad\ninputs:\n  - record:\n    at: [3]\n');
+    writeKeys(['instrument: pad', 'inputs:', '  - record:', '    at: [3]']);
     expect(placedAt()).toEqual([expect.objectContaining({ audio: genRef('keys'), at: 2 * 96000 + 24000 })]);
     expect(await events()).toEqual(before);
 
     // At 60 bpm a bar is four seconds, and beat 2 is a second into it.
-    const songYaml = join(root, 'songs/creek/song.yaml');
-    writeFileSync(songYaml, readFileSync(songYaml, 'utf8').replace('bpm: 120', 'bpm: 60'));
+    setTempo(60);
     expect(placedAt()).toEqual([expect.objectContaining({ at: 2 * 4 * 48000 + 48000 })]);
     expect(await events()).toMatchObject({ notes: [{ at: 0, length: 24000, note: 69 }, { at: 24000 }] });
   });
@@ -143,13 +155,17 @@ describe('voice-render in the graph', () => {
   it('plays a take recorded in samples as it was recorded, wherever the tempo goes', async () => {
     // A take written before takes landed in ticks: samples at its rate,
     // placed by its row, less the output latency, as an audio take is.
+    // Its record is the app's take of kind midi, pinning its notes.
     const name = 'take-20261010-110000';
     const file = `audio/keys/${name}.notes.yaml`;
     const text = 'sample_rate: 48000\nlength: 24000\nnotes:\n  - { at: 0, length: 12000, note: 69, velocity: 100 }\ncontrols: []\nbends: []\n';
-    writeFileSync(join(root, 'songs/creek', file), text);
-    const songDir = join(root, 'songs/creek');
-    const { doc } = openLedger(songDir);
-    appendLedgerRow(songDir, doc, { name, file, sha256: sha256Text(text), bytes: Buffer.byteLength(text) });
+    const songDir = join(root, PKG);
+    writeFileSync(join(songDir, file), text);
+    mkdirSync(join(songDir, 'audio', name));
+    writeFileSync(
+      join(songDir, 'audio', name, 'audio.yaml'),
+      `type: take\nkind: midi\nfile: ../keys/${name}.notes.yaml\ntrack: keys\nlatency: 128\nsha256: ${sha256Text(text)}\nbytes: ${Buffer.byteLength(text)}\n`,
+    );
     writeFileSync(
       join(songDir, 'audio/keys/takes.yaml'),
       [
@@ -171,8 +187,7 @@ describe('voice-render in the graph', () => {
       events: { sample_rate: 48000, length: 24000, notes: [{ at: 0, length: 12000, note: 69, velocity: 100 }] },
     });
     expect(placedAt()).toEqual([expect.objectContaining({ at: 24000 - 128 })]);
-    const songYaml = join(root, 'songs/creek/song.yaml');
-    writeFileSync(songYaml, readFileSync(songYaml, 'utf8').replace('bpm: 120', 'bpm: 60'));
+    setTempo(60);
     expect(placedAt()).toEqual([expect.objectContaining({ at: 24000 - 128 })]);
     expect((await explainLabel(root, GEN)).actionKey).toBe(e.actionKey);
   });
@@ -332,10 +347,7 @@ describe.skipIf(!sclangPresent)('voice-render through real sclang', () => {
         join(root, 'shared/instruments', `${instrument}.knobs.yaml`),
         'knobs:\n  - { name: cutoff, cc: 74, min: 50, max: 15000, curve: exp, units: Hz, default: 2000 }\n',
       );
-      writeFileSync(
-        join(root, 'songs/creek/tracks/keys.yaml'),
-        `name: keys\ninstrument: ${instrument}\ninputs:\n  - record:\n`,
-      );
+      writeKeys([`instrument: ${instrument}`, 'inputs:', '  - record:']);
       const wav = readWav(built(await buildLabels(root, [GEN]), GEN).outputPath!);
       expect(wav.channels[0]!.some((s) => s !== 0)).toBe(true);
     },

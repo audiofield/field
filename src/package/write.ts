@@ -2,13 +2,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { Document, isCollection, isNode, isPair, isScalar, parseDocument, Scalar, stringify, visit } from 'yaml';
 import { generatorName } from '../generators/stem.js';
-import { SONG_OUTPUT_NAME } from '../labels.js';
+import { sharedAssetName, SONG_OUTPUT_NAME } from '../labels.js';
 import type { LoadedProject, LoadedSong } from '../model/project.js';
 import { isHostedInsert, type Asset, type EqBand, type InputEntry, type Insert, type Track } from '../schema/index.js';
 import { MeterMap, musicalPosition, TempoMap } from '../time/tempo.js';
 import { cableName, SEND_GAIN } from './cable.js';
 import { CHANNEL_BANDS } from './eq.js';
 import { FLICKS_PER_SECOND, flicksOf } from './flicks.js';
+import { sharedFileSamples } from './read.js';
 import { timeHash } from './time.js';
 
 // A song written as a song package (song-packages.md §9): the files the
@@ -362,8 +363,7 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
       // start, read from the entry's source offset less its slip, for
       // the window's length or to the take's end. The entry's edit moves
       // every take alike, so each sits in the comp where it would play if
-      // it were chosen. An entry with no takes plays nothing, and a
-      // package's track records without one, so it has nothing to write.
+      // it were chosen. An entry with no takes yet is a part holding it.
       if (entry.record !== undefined) {
         if (isOutput) return refuse(what, 'records on the output, where a package places only tracks — record onto a track of its own');
         const node = generatorName(entry, track.name);
@@ -408,7 +408,22 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
         }
         drop.push(`audio/${node}/takes.yaml`);
         const rows = record?.takes ?? [];
-        if (rows.length === 0) return;
+        // An entry with no takes yet plays nothing, so it has no comp to
+        // write. It is a part holding the entry, as a MIDI record entry
+        // is, so it reads back as the same entry and its node keeps its
+        // name (song-packages.md §9.17).
+        if (rows.length === 0) {
+          files.set(
+            `${folder}/parts/${claim(node)}.yaml`,
+            yamlText({
+              ...generatedPlacement(entry, tempoMap, meterMap, rate, songBars),
+              ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
+              ...(entry.mute ? { muted: true } : {}),
+              entry: (writtenFile.getIn(['inputs', i]) as { toJSON(): unknown } | undefined)?.toJSON() ?? entry,
+            }),
+          );
+          return;
+        }
         const chosen = rows.find((t) => t.asset === record!.chosen);
         if (chosen === undefined) return refuse(what, `has takes but none chosen, and a pick plays one — field choose ${song.name}/${node} --take <name> first`);
         const toSamples = (t: number) => (entry.anchor === 'absolute' ? t : tempoMap.ticksToSamples(t));
@@ -526,6 +541,39 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
       }
       if (entry.audio === undefined) {
         return refuse(what, `plays ${entryKind(entry)}, which Field doesn't write yet`);
+      }
+      // A shared asset lives outside the song, where a comp can't reach,
+      // so it is a part holding the entry as the track file wrote it, as a
+      // render is, and a build carries the asset's file to renders/ under
+      // its hash for the Field app to play (song-packages.md §9.17).
+      if (sharedAssetName(entry.audio) !== undefined) {
+        if (entry.loop?.enabled) return refuse(what, "loops a shared asset, which Field doesn't write yet");
+        if (entry.stretch !== undefined) return refuse(what, "plays its audio stretched, which a package's part can't hold");
+        const start = entry.anchor === 'absolute' ? entry.at : tempoMap.ticksToSamples(entry.at);
+        const end =
+          entry.duration === undefined
+            ? undefined
+            : entry.anchor === 'absolute'
+              ? entry.at + entry.duration
+              : tempoMap.ticksToSamples(entry.at + entry.duration);
+        if (end !== undefined) {
+          for (const other of placed) {
+            if (start < other.end && other.start < end) {
+              return refuse(what, `overlaps ${other.what}, and a package plays one placement where two meet`);
+            }
+          }
+          placed.push({ start, end, what: `input ${i + 1}` });
+        }
+        files.set(
+          `${folder}/parts/${claim(`${track.name}-${i + 1}`)}.yaml`,
+          yamlText({
+            ...sharedPlacement(project, entry, tempoMap, meterMap, rate, songBars),
+            ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
+            ...(entry.mute ? { muted: true } : {}),
+            entry: (writtenFile.getIn(['inputs', i]) as { toJSON(): unknown } | undefined)?.toJSON() ?? entry,
+          }),
+        );
+        return;
       }
       // A package holds a speed in its time records, which stretch every
       // part a segment plays, not on a placement.
@@ -686,6 +734,35 @@ export function generatedPlacement(
     at: start,
     ...(end !== undefined ? { duration: end - start } : {}),
   };
+}
+
+// Where a shared asset's part plays, as a render's does, and with no
+// window of its own for as long as the asset's file plays from the
+// entry's read, for the Field app, which reads the part's `duration`.
+// field-cli measures such a part by the file itself (sharedSpanOf).
+export function sharedPlacement(
+  project: LoadedProject,
+  entry: InputEntry,
+  tempoMap: TempoMap,
+  meterMap: MeterMap,
+  rate: number,
+  songBars: boolean,
+): Record<string, unknown> {
+  const placement = generatedPlacement(entry, tempoMap, meterMap, rate, songBars);
+  if (entry.duration !== undefined || entry.loop?.enabled) return placement;
+  const length = sharedLength(project, entry.audio ?? '', entry.source_offset - entry.slip, rate);
+  if (length === undefined) return placement;
+  const start = Math.round(entry.anchor === 'absolute' ? entry.at : tempoMap.ticksToSamples(entry.at));
+  return { ...placement, duration: flicksOf(start + length, rate) - flicksOf(start, rate) };
+}
+
+// How many samples of a track at `rate` a shared asset's file plays from
+// `read`, a sample of its own, as the shared ledger has the file now.
+// Undefined for an asset the ledger lacks or a file that can't be read.
+export function sharedLength(project: LoadedProject, ref: string, read: number, rate: number): number | undefined {
+  const name = sharedAssetName(ref);
+  const asset = project.shared?.data.assets.find((a) => a.name === name);
+  return asset !== undefined ? sharedFileSamples({ root: project.root, ...asset }, read, rate) : undefined;
 }
 
 // The song's time as the app's segments: one plain addition of s1 for

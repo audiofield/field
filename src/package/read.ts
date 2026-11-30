@@ -1,9 +1,9 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, dirname, join, posix, resolve } from 'node:path';
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { parseDocument } from 'yaml';
 import { readWavHeader } from '../audio/wav.js';
 import { isSlug } from '../ids.js';
-import { SONG_OUTPUT_NAME } from '../labels.js';
+import { sharedAssetName, SONG_OUTPUT_NAME } from '../labels.js';
 import { labelName } from '../schema/common.js';
 import { trackSchema } from '../schema/index.js';
 import {
@@ -23,7 +23,7 @@ import { parseTimeRecord, songOrder, songPieces, timeHash, type SongOrder, type 
 import { PPQ, RELEASE_TAIL_SECONDS } from '../constants.js';
 import { CHANNEL_BANDS, eqInsert, MASTER_BANDS } from './eq.js';
 import { MeterMap, TempoMap, type MeterEvent } from '../time/tempo.js';
-import { convertFrames, FLICKS_PER_SECOND, framesOf } from './flicks.js';
+import { convertFrames, FLICKS_PER_SECOND, flicksOf, framesOf } from './flicks.js';
 
 // A song package, the layout the Field app saves a song in (docs/
 // project-model.md "Song packages"): a folder for each track, a file for
@@ -95,16 +95,50 @@ export interface PackageSong {
 
 type Yaml = Record<string, unknown>;
 
+// The files readPackage can't use while it reads one package, each by its
+// absolute path, with why. Such a file reads as absent, as everywhere in
+// this reader, and the song reports it, so a broken track.yaml is an
+// error that names the file rather than a track that is quietly gone.
+let unusable: Map<string, string> | undefined;
+
 function readYaml(abs: string): Yaml | undefined {
+  let text: string;
   try {
-    const doc = parseDocument(readFileSync(abs, 'utf8'));
-    if (doc.errors.length > 0) return undefined;
+    text = readFileSync(abs, 'utf8');
+  } catch (err) {
+    // A name that's there but can't be read, such as a link to nowhere.
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT' || isThere(abs)) unusable?.set(abs, `unreadable: ${(err as Error).message}`);
+    return undefined;
+  }
+  try {
+    const doc = parseDocument(text);
+    if (doc.errors.length > 0) {
+      unusable?.set(abs, `invalid YAML: ${doc.errors[0]!.message}`);
+      return undefined;
+    }
     const value: unknown = doc.toJS();
-    return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Yaml) : undefined;
-  } catch {
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) return value as Yaml;
+    if (value !== null && value !== undefined) unusable?.set(abs, 'holds a list or a single value, where a map of keys belongs');
+    return undefined;
+  } catch (err) {
+    unusable?.set(abs, `invalid YAML: ${(err as Error).message}`);
     return undefined;
   }
 }
+
+function isThere(abs: string): boolean {
+  try {
+    lstatSync(abs);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The package files readPackage is the reader of, which it reports when
+// it can't use one. A takes, variants, or notes file is field-cli's own,
+// which the loader parses and reports itself.
+const PACKAGE_FILE = /^(song\.yaml|app\.yaml|(time|comps|markers|part-deletions)\/[^/]+\.yaml|tracks\/.+\.yaml|audio\/[^/]+\/audio\.yaml)$/;
 
 // The version a song directory's files give: the larger of song.yaml's
 // and app.yaml's, as the app reads it, or undefined for a song in Field's
@@ -235,6 +269,23 @@ function firstPlay(additions: { id: string; data: Yaml }[]): { id: string; data:
 }
 
 export function readPackage(songDirAbs: string, songDir: string, version: number): PackageSong {
+  const outer = unusable;
+  const found = new Map<string, string>();
+  unusable = found;
+  let read: PackageSong;
+  try {
+    read = readPackageFiles(songDirAbs, songDir, version);
+  } finally {
+    unusable = outer;
+  }
+  for (const [abs, message] of found) {
+    const rel = relative(songDirAbs, abs).split(sep).join('/');
+    if (PACKAGE_FILE.test(rel)) read.diagnostics.push({ file: `${songDir}/${rel}`, message });
+  }
+  return read;
+}
+
+function readPackageFiles(songDirAbs: string, songDir: string, version: number): PackageSong {
   const diagnostics: PackageDiagnostic[] = [];
   const warn = (file: string, message: string) => diagnostics.push({ file: `${songDir}/${file}`, message, severity: 'warning' });
   const error = (file: string, message: string) => diagnostics.push({ file: `${songDir}/${file}`, message });
@@ -294,9 +345,14 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   } else if (current && kept === undefined) {
     warn('song.yaml', "keeps a tempo ramp that isn't a tempo and meter field-cli can play, so the song plays the records' steady tempos");
   }
+  // A shared asset's part with no window of its own plays its file to the
+  // end, as long as the file the shared ledger pins now, never by a length
+  // written beside it, which is the Field app's to read and a build keeps
+  // in step.
+  const sharedSpan = sharedSpanOf(songDirAbs);
   const order = additions.length > 1 ||
     additions.some((a) => a.data['type'] === 'removal' || a.data['replaces'] !== undefined || (fraction(a.data['speed']) ?? 1) !== 1)
-    ? timeOrder(at, additions, songRate, { tempo, meter }, kept, warn)
+    ? timeOrder(at, additions, songRate, { tempo, meter }, kept, songFile['length'], sharedSpan, warn)
     : undefined;
   const songTime =
     kept ??
@@ -441,11 +497,26 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     const frames = int(rec['frames']) !== undefined && int(rec['frames'])! >= 0 ? int(rec['frames']) : undefined;
     const facts = [rate, positive(rec['bit_depth']), positive(rec['channels']), frames].every((v) => v !== undefined);
     const isWav = /\.wav$/i.test(file);
+    // A record that leaves a fact out, as an import written by hand may,
+    // plays by the WAV's own header, as the song's ledger once did, so
+    // its placements still know its rate and length. Its pin keeps only
+    // what the record says.
+    let header: { rate: number; channels: number; frames: number } | undefined;
+    if (!facts && isWav) {
+      try {
+        const h = readWavHeader(at(file));
+        header = { rate: h.sampleRate, channels: h.channels, frames: h.frames };
+      } catch {
+        header = undefined;
+      }
+    }
+    const channels = positive(rec['channels']) ?? header?.channels;
+    const length = frames ?? header?.frames;
     audioRecords.set(id, {
       file,
-      rate: rate ?? songRate,
-      ...(positive(rec['channels']) !== undefined ? { channels: positive(rec['channels'])! } : {}),
-      ...(frames !== undefined ? { frames } : {}),
+      rate: rate ?? header?.rate ?? songRate,
+      ...(channels !== undefined ? { channels } : {}),
+      ...(length !== undefined ? { frames: length } : {}),
       isImport: type === 'import',
       isWav,
     });
@@ -466,6 +537,44 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   for (const id of yamlNames(at('comps'))) {
     const data = readYaml(at(`comps/${id}.yaml`));
     if (data !== undefined) comps.set(id, data);
+  }
+
+  // A reference a hand edit left dangling: a part playing a comp that
+  // isn't in comps/, or a comp, reached from a part that plays, placing
+  // audio with no record in audio/. The app waits for such a file, which
+  // may still be syncing; field-cli reports it, as it reports a name its
+  // ledger lacks, so nothing builds a song with a hole in it.
+  const knownAudio = new Set(folders(at('audio')).filter((id) => existsSync(at(`audio/${id}/audio.yaml`))));
+  const dangling = new Set<string>();
+  const reached = new Set<string>();
+  const reach = (compId: string, from: string) => {
+    if (!comps.has(compId)) {
+      dangling.add(compId);
+      error(from, `references unknown comp "${compId}", which has no comps/${compId}.yaml`);
+      return;
+    }
+    if (reached.has(compId)) return;
+    reached.add(compId);
+    const data = comps.get(compId)!;
+    for (const input of list(data['inputs']).map(map)) {
+      const audioId = str(input['audio']);
+      if (audioId !== undefined && !knownAudio.has(audioId)) {
+        dangling.add(audioId);
+        error(`comps/${compId}.yaml`, `references unknown audio "${audioId}", which has no audio/${audioId}/audio.yaml`);
+      }
+    }
+    for (const part of list(data['parts']).map(map)) {
+      const inner = str(part['comp']);
+      if (inner !== undefined) reach(inner, `comps/${compId}.yaml`);
+    }
+  };
+  for (const trackId of tracks) {
+    for (const id of yamlNames(at(`tracks/${trackId}/parts`))) {
+      const file = `tracks/${trackId}/parts/${id}.yaml`;
+      if (winners.get(id) !== file) continue;
+      const comp = str(readYaml(at(file))?.['comp']);
+      if (comp !== undefined) reach(comp, file);
+    }
   }
 
   const out: PackageSong['tracks'] = [];
@@ -541,7 +650,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         // The window on its source, in frames, as the time order plays it:
         // its first piece, read from where that piece starts in it.
         const from = int(data['at']) ?? 0;
-        const length = int(data['duration']);
+        const length = sharedSpan(data, rate) ?? int(data['duration']);
         const start = framesOf(from, rate);
         // With no window of its own, it reaches as far as its render does by
         // its current recipe, where the package says how far that is,
@@ -1065,7 +1174,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       warn(`tracks/${trackId}`, `loops "${id}" more than 4096 times, past what the Field app plays — it plays the first 4096`);
     }
     for (const id of missing) {
-      if (audioRecords.has(id) && !pinned.has(id)) continue;
+      if ((audioRecords.has(id) && !pinned.has(id)) || dangling.has(id)) continue;
       warn(`tracks/${trackId}`, `places "${id}", which isn't in the song yet — it plays nothing there`);
     }
     return placements;
@@ -1279,6 +1388,8 @@ function timeOrder(
   songRate: number,
   first: { tempo: number; meter: { numerator: number; denominator: number } },
   kept: SongTime | undefined,
+  length: unknown,
+  sharedSpan: SharedSpan,
   warn: Report,
 ): SongOrder {
   // Before the order exists, a notes part's length counts at the slowest
@@ -1316,13 +1427,35 @@ function timeOrder(
       const part = readYaml(at(`tracks/${track}/parts/${id}.yaml`)) ?? {};
       const start = int(part['at']) ?? 0;
       // A generated part with no window of its own plays its whole render.
-      const length = int(part['duration']) ?? (part['comp'] === undefined ? renderFacts(at, track, part, trackRate, bound).flicks : undefined);
+      const length =
+        sharedSpan(part, trackRate) ?? int(part['duration']) ?? (part['comp'] === undefined ? renderFacts(at, track, part, trackRate, bound).flicks : undefined);
       reach(str(part['source']) ?? 's1', start + (length ?? 0));
     }
   }
   for (const id of yamlNames(at('markers'))) {
     const start = map(readYaml(at(`markers/${id}.yaml`))?.['start']);
     reach(str(start['source']) ?? 's1', int(start['position']));
+  }
+  // field-cli's own `length` reaches as far as the song does, so a tempo
+  // or meter change past the end of what's placed still plays, and the
+  // song keeps the time it was written with. The song's end is counted
+  // through its time as if each range with no end played on, then found
+  // on the source that plays there.
+  if (length !== undefined) {
+    const open = 1n << 50n;
+    const probe = songOrder(records, (onSource) => {
+      const end = extent.get(onSource);
+      return end !== undefined && end > open ? end : open;
+    });
+    const time = kept ?? songTimeOf(probe, first, () => {});
+    try {
+      const ticks = int(length) ?? (Array.isArray(length) ? new MeterMap(time.meter).spanTicks(0, length as number[]) : undefined);
+      const end = ticks !== undefined && ticks > 0 ? Math.round(new TempoMap(time.tempo, FLICKS_PER_SECOND).ticksToSamples(ticks)) : undefined;
+      const there = end !== undefined ? probe.sourcePositionAt(BigInt(end) - 1n) : undefined;
+      if (there !== undefined) reach(there.source, Number(there.position) + 1);
+    } catch {
+      // A length the song's time can't count says nothing of its end.
+    }
   }
   const order = songOrder(records, (onSource) => extent.get(onSource));
   return order;
@@ -1391,6 +1524,81 @@ function songTimeOf(
   // Two changes waiting at one bar line leave the later.
   const meters = meter.filter((e, i) => i + 1 === meter.length || meter[i + 1]!.at !== e.at);
   return { tempo, meter: meters };
+}
+
+// How long a part placing a shared asset plays, in flicks, where its
+// entry has no window of its own: its file from the entry's read to the
+// end, at a track's rate, by the file the shared ledger pins now.
+// Undefined for any other part, for an entry with a window or a loop, and
+// where the ledger or the file can't say.
+type SharedSpan = (part: Yaml, rate: number) => number | undefined;
+
+function sharedSpanOf(songDirAbs: string): SharedSpan {
+  // The project's shared ledger, beside songs/, read once and only when a
+  // part places a shared asset.
+  let ledger: Map<string, SharedFile> | undefined;
+  const assets = () => {
+    if (ledger === undefined) {
+      const root = dirname(dirname(songDirAbs));
+      ledger = new Map(
+        list(readSharedYaml(join(root, 'shared', 'assets.yaml'))?.['assets'])
+          .map(map)
+          .flatMap((a) =>
+            str(a['name']) !== undefined && str(a['file']) !== undefined
+              ? [[a['name'] as string, { root, file: a['file'] as string, frames: int(a['frames']), sample_rate: int(a['sample_rate']) }] as const]
+              : [],
+          ),
+      );
+    }
+    return ledger;
+  };
+  return (part, rate) => {
+    if (str(part['comp']) !== undefined) return undefined;
+    const entry = map(part['entry']);
+    const name = typeof entry['audio'] === 'string' ? sharedAssetName(entry['audio']) : undefined;
+    if (name === undefined || entry['duration'] !== undefined || map(entry['loop'])['enabled'] === true) return undefined;
+    const asset = assets().get(name);
+    const read = (int(entry['source_offset']) ?? 0) - (int(entry['slip']) ?? 0);
+    const samples = asset !== undefined ? sharedFileSamples(asset, read, rate) : undefined;
+    return samples !== undefined ? flicksOf(samples, rate) : undefined;
+  };
+}
+
+// The shared ledger, read as the project's loader reads it but with
+// nothing reported: field check reports that file itself.
+function readSharedYaml(abs: string): Yaml | undefined {
+  const outer = unusable;
+  unusable = undefined;
+  try {
+    return readYaml(abs);
+  } finally {
+    unusable = outer;
+  }
+}
+
+// A shared asset's file as its ledger row gives it, under the project
+// root's shared/.
+export interface SharedFile {
+  root: string;
+  file: string;
+  frames?: number | undefined;
+  sample_rate?: number | undefined;
+}
+
+// How many samples of a track at `rate` a shared asset's file plays from
+// `read`, a sample of its own: by the ledger's facts, or the WAV's header
+// where the ledger leaves them out. Undefined where neither can say.
+export function sharedFileSamples(asset: SharedFile, read: number, rate: number): number | undefined {
+  let facts = asset.frames !== undefined && asset.sample_rate !== undefined ? { frames: asset.frames, rate: asset.sample_rate } : undefined;
+  if (facts === undefined) {
+    try {
+      const header = readWavHeader(join(asset.root, 'shared', asset.file));
+      facts = { frames: header.frames, rate: header.sampleRate };
+    } catch {
+      return undefined;
+    }
+  }
+  return Math.round((Math.max(0, facts.frames - read) * rate) / facts.rate);
 }
 
 // A part's `bar`: one to three positive whole numbers, bar, beat, and tick,

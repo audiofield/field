@@ -1,25 +1,29 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 import { buildLabels, queryDeps } from '../commands/build.js';
 import { check } from '../commands/check.js';
-import { createSong, createTrack, scaffoldSong } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { init } from '../commands/init.js';
 import { loadProject } from '../model/project.js';
 import type { GeneratorRunner } from '../graph/build.js';
-import { compactSong } from '../testing/compact-song.js';
+import { compactSong, writeCompactSong } from '../testing/compact-song.js';
 
 // The shared scope end to end (project-layout.md §1.5–1.6):
 // shared/assets.yaml pins committed material, //shared/asset:<name> is
 // the one cross-scope reference clips may make, and visibility is
 // enforced — a bare name can only mean the song's own ledger.
 //
-// A song package keeps its audio in its own audio/, so it can't place a
-// //shared/asset: at all. The references are read in memory, from the
-// song's compact track files; the one test that builds through one keeps
-// a song in the old layout.
+// A song package keeps a //shared/asset: placement as a part holding its
+// entry (song-packages.md §9.17). The references are read in memory, from
+// the song's compact track files, and the one test that builds writes
+// the package.
+
+// A frame at 48 kHz, in flicks.
+const FLICKS_PER_FRAME = 14700;
 
 let root: string;
 
@@ -116,13 +120,18 @@ describe('cross-scope clip references', () => {
   it('a clip plays a shared asset through the full label, wired into the graph', async () => {
     expect(drums(clipTrack('//shared/asset:rain'))).toEqual([]);
 
-    // A package can't hold the placement, so the build reads a song in
-    // the old layout.
-    rmSync(join(root, 'songs/creek.field'), { recursive: true });
-    scaffoldSong(root, 'creek');
-    createTrack(root, 'creek', 'drums');
-    writeFileSync(join(root, 'songs/creek/tracks/drums.yaml'), clipTrack('//shared/asset:rain'));
+    // The package holds the placement as a part holding the entry, which
+    // reads back as the same entry.
+    writeCompactSong(root, 'creek', { tracks: { drums: clipTrack('//shared/asset:rain') } });
     expect(loadProject(root).diagnostics).toEqual([]);
+    const part = join(root, 'songs/creek.field/tracks/drums/parts/drums-1.yaml');
+    expect(parse(readFileSync(part, 'utf8'))).toEqual({
+      at: 0,
+      duration: 100 * FLICKS_PER_FRAME,
+      entry: { id: 'c1', audio: '//shared/asset:rain', anchor: 'absolute', at: 0, duration: 100 },
+    });
+    const drumsTrack = loadProject(root).songs[0]!.tracks.find((t) => t.data.name === 'drums')!;
+    expect(drumsTrack.data.inputs).toEqual(compactSong(root, 'creek', { tracks: { drums: clipTrack('//shared/asset:rain') } }).song.tracks.find((t) => t.data.name === 'drums')!.data.inputs);
     expect(queryDeps(root, 'deps(//songs/creek/track:drums)')).toEqual([
       '//shared/asset:rain',
       '//songs/creek/track:drums',
@@ -137,6 +146,12 @@ describe('cross-scope clip references', () => {
     };
     await buildLabels(root, ['//songs/creek/track:drums'], runner);
     expect(runs).toEqual(['drums']);
+    // The build carries the shared file into the package under its hash,
+    // for the Field app to play, and the part names it.
+    const key = sha256OfBytes(wavBytes());
+    expect(readFileSync(join(root, `songs/creek.field/renders/${key}.wav`))).toEqual(wavBytes());
+    expect(parse(readFileSync(part, 'utf8'))).toMatchObject({ render: key, at: 0, duration: 100 * FLICKS_PER_FRAME });
+    expect(loadProject(root).diagnostics).toEqual([]);
   });
 
   it('unknown shared assets are diagnosed by name', () => {

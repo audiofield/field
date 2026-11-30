@@ -610,6 +610,11 @@ and its pin in `songs/creek.field/audio/rain/audio.yaml`. A song in the
 one-file-per-track layout pins it in its ledger,
 `songs/creek/assets.yaml`, instead.
 
+A song's names are one namespace, so `field import` refuses a name that
+a generation or a record entry in the song already has, since their takes
+live in the same `audio/<name>/` folder an import would land in. Pass
+`--name` to import under another name.
+
 ## Generate
 
 Generation is a committed recipe, not a lost session. The workers are

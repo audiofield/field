@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Document } from 'yaml';
@@ -127,15 +127,14 @@ describe('generative requests in the project model', () => {
     // The takes file is a schema-validated project file, so it is fmt's
     // to cover — it was invisible to allFiles until the gen-takes fix,
     // valid YAML in the wrong canonical order sailing through as
-    // "already canonical". `field fmt` leaves a package's files alone, so
-    // this is a song directory's.
-    directoryOpener();
+    // "already canonical". In a package it is one of the files field-cli
+    // keeps, which `field fmt` covers (song-packages.md §9.16).
     const raw = readFileSync(takesPath(), 'utf8');
     // Same data with `gen:` moved to the end — valid, non-canonical.
     writeFileSync(takesPath(), raw.replace('gen: keys\n', '') + 'gen: keys\n');
     const result = await check(root);
     expect(result.diagnostics).toEqual([]);
-    expect(result.unformatted).toContain('songs/opener/audio/keys/variants.yaml');
+    expect(result.unformatted).toContain('songs/opener.field/audio/keys/variants.yaml');
   });
 
   it('diagnoses a name/filename mismatch', async () => {
@@ -254,13 +253,12 @@ describe('generative requests in the project model', () => {
     // the guard the copy succeeds and check goes red afterwards. The
     // audition labels live in the gen: package and reserve nothing here —
     // an asset named keys-2 claims audio/keys-2/, not audio/keys/.
-    //
-    // A song directory's: importing into a package doesn't pre-flight a
-    // generation's name yet.
-    directoryOpener();
     const src = join(root, 'water.wav');
     writeFileSync(src, 'not really a wav');
     await expect(importAsset(root, 'opener', src, 'keys')).rejects.toThrow('one namespace');
+    // Nothing landed in the generation's folder.
+    expect(existsSync(join(songDir(), 'audio/keys/keys.wav'))).toBe(false);
+    expect(existsSync(join(songDir(), 'audio/keys/audio.yaml'))).toBe(false);
     // A free name passes the namespace gate.
     const result = await importAsset(root, 'opener', src, 'rain');
     expect(result.name).toBe('rain');

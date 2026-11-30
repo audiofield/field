@@ -244,10 +244,7 @@ describe('field insert add', () => {
   });
 
   it('resolves bare track names project-wide and demands a qualifier on collision', async () => {
-    // closer is a song directory: a package's insert reports its track's
-    // bare name as the address, even where the name collides.
-    scaffoldSong(root, 'closer');
-    writeFileSync(join(root, 'songs/closer/tracks/lead.yaml'), 'name: lead\n');
+    writeCompactSong(root, 'closer', { tracks: { lead: ['name: lead'] } });
     writeInventory([entry('Verbatron', 'au', 'aufx/vrbt/test')]);
     await expect(addInsert(root, 'lead', { plugin: 'Verbatron' })).rejects.toThrow(
       /qualify it: closer\/lead or opener\/lead/,

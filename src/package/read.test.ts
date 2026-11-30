@@ -1177,3 +1177,53 @@ describe('reading a song package', () => {
     });
   });
 });
+
+// What a hand edit can break in a package, which field-cli reports, as it
+// reported the same mistakes in a track file, so no build goes ahead past
+// it.
+describe('a hand-edited package', () => {
+  it("reports a file that isn't YAML, naming it, rather than loading without it", async () => {
+    write('tracks/keys/track.yaml', 'name: keys\n');
+    lane('master', 'keys');
+    writeFileSync(join(pkg, 'tracks/keys/track.yaml'), 'name: keys\ninstrument: [pad\n');
+    writeFileSync(join(pkg, 'tracks/master/inputs/keys.yaml'), '- position\n');
+    const errors = (await messages()).filter((m) => !m.includes('warning'));
+    expect(errors).toEqual([
+      expect.stringMatching(/^songs\/creek\.field\/tracks\/keys\/track\.yaml: error: invalid YAML: /),
+      'songs/creek.field/tracks/master/inputs/keys.yaml: error: holds a list or a single value, where a map of keys belongs',
+    ]);
+    await expect(buildLabels(root, ['//songs/creek/...'])).rejects.toThrow('project has errors');
+  });
+
+  it("reports a part whose comp isn't there, and a comp placing audio the song doesn't have", async () => {
+    take('take-1', 4000, () => 0.25);
+    write('tracks/track-1/track.yaml', 'name: track-1\n');
+    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(1000)}\n  - audio: gone\n    at: ${f(1000)}\n    duration: ${f(1000)}\n`);
+    write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(2000)}\n`);
+    write('tracks/track-1/parts/p2.yaml', `comp: lost\nat: ${f(3000)}\nduration: ${f(1000)}\n`);
+    lane('master', 'track-1');
+    expect(await messages()).toEqual([
+      'songs/creek.field/comps/c1.yaml: error: references unknown audio "gone", which has no audio/gone/audio.yaml',
+      'songs/creek.field/tracks/track-1/parts/p2.yaml: error: references unknown comp "lost", which has no comps/lost.yaml',
+    ]);
+    await expect(buildLabels(root, ['//songs/creek/...'])).rejects.toThrow('project has errors');
+  });
+
+  it("plays an import whose record leaves out the file's facts by the WAV's header", async () => {
+    const file = join(pkg, 'audio/riff/riff.wav');
+    mkdirSync(dirname(file), { recursive: true });
+    writeWavFloat32(file, 44100, [new Float32Array(4410).fill(0.25), new Float32Array(4410).fill(0.25)]);
+    const bytes = readFileSync(file);
+    write(
+      'audio/riff/audio.yaml',
+      `type: import\nfile: riff.wav\nsha256: ${createHash('sha256').update(bytes).digest('hex')}\nbytes: ${bytes.length}\n`,
+    );
+    write('tracks/track-1/track.yaml', 'name: track-1\n');
+    write('comps/c1.yaml', 'inputs:\n  - audio: riff\n');
+    write('tracks/track-1/parts/p1.yaml', 'comp: c1\n');
+    lane('master', 'track-1');
+    expect((await messages()).filter((m) => !m.includes('warning'))).toEqual([]);
+    // A tenth of a second at 44.1 kHz is 4800 frames of the 48 kHz track.
+    expect(audio('track-1')).toEqual([expect.objectContaining({ audio: 'riff', at: 0, duration: 4800 })]);
+  });
+});

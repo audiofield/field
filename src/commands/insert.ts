@@ -207,6 +207,12 @@ export async function addInsert(
     );
   }
 
+  // The handoff address keeps the song qualifier a bare name needs where
+  // another song has a track of that name, whichever layout the song is.
+  const collides =
+    project.songs.filter((s) => s.tracks.some((t) => t.data.name === target.trackName)).length > 1;
+  const address = collides ? `${target.song}/${target.trackName}` : target.trackName;
+
   // A song package keeps each insert in a file of its own, so the new one
   // is one file at its place in the chain, and no other file changes.
   const packaged = songNamed(project, target.song);
@@ -247,7 +253,7 @@ export async function addInsert(
       file: projectPath(project.root, written),
       song: target.song,
       track: target.trackName,
-      address: target.trackName,
+      address,
       plugin,
       position: index + 1,
       chainLength: chain.length + 1,
@@ -357,13 +363,11 @@ export async function addInsert(
   canonicalizeDocument(doc, trackOrder);
   writeFileSync(absolute, stringifyDocument(doc));
 
-  const collides =
-    project.songs.filter((s) => s.tracks.some((t) => t.data.name === target.trackName)).length > 1;
   return {
     file: target.path,
     song: target.song,
     track: target.trackName,
-    address: collides ? `${target.song}/${target.trackName}` : target.trackName,
+    address,
     plugin,
     position: index + 1,
     chainLength: chain.length + 1,

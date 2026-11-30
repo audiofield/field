@@ -16,6 +16,7 @@ import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { withTakes } from '../graph/graph.js';
 import { loadProject } from '../model/project.js';
+import { compactSong, writeCompactSong } from '../testing/compact-song.js';
 import { TempoMap } from '../time/tempo.js';
 import type { Track } from '../schema/index.js';
 import { stableSongId } from './write.js';
@@ -1155,6 +1156,94 @@ describe('field song convert', () => {
       }
       expect(worst).toBeLessThan(1e-6);
     });
+  });
+});
+
+// A song written as a package and read back, through the writer the tests
+// write their songs with, as brook beside the old layout's creek.
+describe('a written package, read back', () => {
+  const brook = () => loadProject(root).songs.find((s) => s.name === 'brook')!;
+
+  it("keeps a meter change past the end of what's placed, out to the song's length", () => {
+    // 4/4 for 8 bars, then 3/4, and nothing placed: 12 bars end 4 bars of
+    // 3/4 after the change.
+    const texts = {
+      song: [
+        'length: [12]',
+        'time:',
+        '  tempo:',
+        '    - { at: 0, bpm: 120 }',
+        '  meter:',
+        '    - { at: 0, numerator: 4, denominator: 4 }',
+        '    - { at: 30720, numerator: 3, denominator: 4 }',
+      ],
+    };
+    writeCompactSong(root, 'brook', texts);
+    expect(brook().time).toEqual(compactSong(root, 'brook', texts).song.time);
+    expect(brook().song?.data.length).toBe(30720 + 4 * 3 * 960);
+    expect(loadProject(root).diagnostics.filter((d) => d.file.startsWith('songs/brook'))).toEqual([]);
+  });
+
+  // A second of shared audio at bar 2, where 120 bpm becomes 60: two
+  // seconds in, in a package whose time is two records.
+  const sharedHit = (frames: number): void => {
+    const wav = join(root, 'shared/samples/hit.wav');
+    mkdirSync(dirname(wav), { recursive: true });
+    writeWavFloat32(wav, 48000, [new Float32Array(frames).fill(0.25)]);
+    const bytes = readFileSync(wav);
+    writeFileSync(
+      join(root, 'shared/assets.yaml'),
+      `assets:\n  - name: hit\n    file: samples/hit.wav\n    sha256: ${createHash('sha256').update(bytes).digest('hex')}\n    bytes: ${bytes.length}\n`,
+    );
+  };
+  const writeHit = () =>
+    writeCompactSong(root, 'brook', {
+      song: ['time:', '  tempo:', '    - { at: 0, bpm: 120 }', '    - { at: 3840, bpm: 60 }', '  meter:', '    - { at: 0, numerator: 4, denominator: 4 }'],
+      tracks: { drums: ['inputs:', '  - audio: //shared/asset:hit', '    at: [2]'] },
+    });
+  const hit = () => brook().tracks.find((t) => t.data.name === 'drums')!.data.inputs[0];
+
+  it('places a shared asset with no window of its own after a tempo change, before any build has carried it', () => {
+    sharedHit(48000);
+    writeHit();
+    expect(hit()).toMatchObject({ audio: '//shared/asset:hit', anchor: 'absolute', at: 96000, duration: 48000 });
+    expect(hit()!.mute).toBe(false);
+  });
+
+  it('plays a longer shared file put in its place whole, by the file and never by the length written beside it', () => {
+    sharedHit(48000);
+    writeHit();
+    // The part says one second, which is the Field app's to read, and the
+    // file is two seconds now.
+    sharedHit(96000);
+    expect(hit()).toMatchObject({ at: 96000, duration: 96000 });
+    // A build keeps the part's written length in step for the Field app.
+    bounceRenders(loadProject(root), []);
+    expect(parse(readFileSync(join(root, 'songs/brook.field/tracks/drums/parts/drums-1.yaml'), 'utf8'))).toMatchObject({ duration: 2 * 705600000 });
+    expect(hit()).toMatchObject({ at: 96000, duration: 96000 });
+  });
+
+  it.skipIf(binary === undefined)('renders the whole of a longer shared file on the first build after it replaced a shorter one', async () => {
+    sharedHit(48000);
+    writeHit();
+    await buildLabels(root, ['//songs/brook/track:master']);
+    expect(readWav(join(root, '.field/out/songs/brook/track/master.wav')).channels[0]!.length).toBe(144000);
+    sharedHit(96000);
+    await buildLabels(root, ['//songs/brook/track:master']);
+    expect(readWav(join(root, '.field/out/songs/brook/track/master.wav')).channels[0]!.length).toBe(192000);
+  });
+
+  it('keeps a record entry with no takes yet as a part holding the entry', () => {
+    const texts = { tracks: { vocal: ['inputs:', '  - id: lead', '    record:', '    at: [2]'] } };
+    writeCompactSong(root, 'brook', texts);
+    expect(parse(readFileSync(join(root, 'songs/brook.field/tracks/vocal/parts/vocal-lead.yaml'), 'utf8'))).toEqual({
+      anchor: 'bar',
+      bar: [2],
+      at: 2 * 705600000,
+      entry: { id: 'lead', record: null, at: [2] },
+    });
+    const read = (t: Track[]) => t.find((x) => x.name === 'vocal')!.inputs;
+    expect(read(brook().tracks.map((t) => t.data))).toEqual(read(compactSong(root, 'brook', texts).song.tracks.map((t) => t.data)));
   });
 });
 

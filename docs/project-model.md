@@ -207,8 +207,25 @@ on it as on any song:
   `gain`, then a `limit` at its `ceiling_db`. An EQ whose bands are all
   bells or shelves at 0 dB plays nothing, so it isn't an insert.
 - **The song's ledger** is the pins in each `audio.yaml`, so
-  `field check` verifies every file as it verifies `assets.yaml`.
+  `field check` verifies every file as it verifies `assets.yaml`. A
+  record that leaves out `sample_rate`, `bit_depth`, `channels`, or
+  `frames` plays by its WAV's own header, as a ledger row without them
+  does.
 - **Markers** keep their positions, in samples at the song's rate.
+- **The song's `length`**, field-cli's own key in `song.yaml`, reaches
+  the time order as a part does, so a tempo or meter change past the end
+  of what's placed still plays and the song keeps its length.
+
+Some of what a hand edit can leave in a package is an error that
+`field check` reports, naming its file, and `field build` refuses to
+build past, as it refuses the same mistake in a track file:
+
+- a package file field-cli reads, such as a `track.yaml`, a lane, a
+  part, a comp, or an `audio.yaml`, that isn't valid YAML, can't be
+  read, or holds a list or a single value where a map of keys belongs;
+- a part whose `comp` isn't in `comps/`;
+- a comp, played by a part, that places audio with no `audio.yaml` in
+  `audio/`.
 
 Some of what the app plays, Field doesn't play yet, and `field check`
 warns about each one, naming its file. The song still builds without it:
@@ -268,8 +285,8 @@ hold yet:
 - the output's own `time:`, since a package places the output's lanes
   through the song's time;
 - an `audio:` placement that loops in `overlay` mode or over a file
-  at another rate, that overlaps another on its track, or that plays a
-  shared asset.
+  at another rate, or that overlaps another on its track, and a
+  placement of a shared asset that loops.
 
 Field keeps what only it has in keys and files the app reads past:
 
@@ -301,6 +318,19 @@ Field keeps what only it has in keys and files the app reads past:
   song's tempo, and removes a render no part names. It sets only those
   keys, in the part file as it stands, so the file's other keys and its
   comments stay as they were.
+- An `audio:` placement of a shared asset, `audio: //shared/asset:<name>`,
+  is a part with no `comp` that holds the entry under `entry:`, as a
+  render's part does, since the asset's file lives in `shared/`, outside
+  the package, where a comp can't reach it (song-packages.md §9.17).
+  field-cli reads it back as the same entry. A placement with no
+  `duration` of its own plays the asset's file to its end, which
+  field-cli measures from the file the shared ledger pins now, so a
+  longer file put in its place plays whole on the next build. The part
+  also holds that length as its `duration`, for the Field app, and each
+  build keeps it in step. `field build` copies the
+  asset's file into `renders/<sha256>.wav`, keyed by the SHA-256 the
+  shared ledger pins it with, and records `render: <sha256>` in the part,
+  so the Field app plays it as it plays any render.
 - The song's tempo and meter are one plain addition of `s1` for each
   stretch between their changes, `time/a.yaml`, `time/a-0002.yaml`, and on,
   all at the start so they play in that order. A stretch that starts
@@ -316,7 +346,9 @@ Field keeps what only it has in keys and files the app reads past:
   nearly every take is, is a part anchored to its time, because a `bar`
   counts whole ticks. A take's record keeps its `musical_position`,
   `monitoring`, and `console_preset`, even where an `audio:` placement
-  also plays it, and the entry's `takes.yaml` goes.
+  also plays it, and the entry's `takes.yaml` goes. An entry with no
+  takes yet is a part with no `comp` holding the entry under `entry:`,
+  named for its generator, so it reads back as the same entry.
 - A `record:` entry on a track with an instrument records MIDI, which
   the app can't play yet, so it's a part holding the entry, as a render's
   is, and `field build` bounces its voice render to `renders/` and keeps
@@ -399,8 +431,9 @@ stays as it was:
   `generative:` entry, at the song's start.
 - **`field choose`** picks a generation's take in its
   `variants.yaml`, and a MIDI record entry's take in its `takes.yaml`.
-  For an audio track, `<song>/<track>` names the track, and the take
-  must be one recorded on it. A comp on the track that holds the take
+  For an audio track, `<song>/<track>` names the track, or a record
+  entry on it with no takes of its own, and the take must be one
+  recorded on it. A comp on the track that holds the take
   and picks among its takes, as a converted record entry's does, has
   each pick moved onto the take, keeping the comp and its other takes. A
   take `field record` landed is a comp of its own with no pick. Either

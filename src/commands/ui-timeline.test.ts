@@ -79,21 +79,16 @@ describe('timeline lanes', () => {
     expect(keys?.children?.map((l) => [l.name, l.entry])).toEqual([['pad', 1]]);
   });
 
-  it('names a record entry by its generator name, not by its position', async () => {
-    await directoryCreek();
-    createTrack(root, 'creek', 'vocal');
-    writeFileSync(
-      join(root, 'songs/creek/tracks/vocal.yaml'),
-      ['name: vocal', 'inputs:', '  - id: lead', '    record:', '  - id: dub', '    record:', ''].join('\n'),
-    );
-    createTrack(root, 'creek', 'harmony');
-    writeFileSync(join(root, 'songs/creek/tracks/harmony.yaml'), ['name: harmony', 'inputs:', '  - record:', ''].join('\n'));
-    writeFileSync(
-      join(root, 'songs/creek/tracks/master.yaml'),
-      ['name: master', 'inputs:', '  - track: vocal', '  - track: harmony', ''].join('\n'),
-    );
+  it('names a record entry by its generator name, not by its position', () => {
+    // A record entry with no takes yet is a part holding the entry, in
+    // the order the package's part files sort, dub before lead.
+    song({
+      vocal: ['inputs:', '  - id: lead', '    record:', '  - id: dub', '    record:'],
+      harmony: ['inputs:', '  - record:'],
+      master: ['inputs:', '  - track: vocal', '  - track: harmony'],
+    });
     const [vocal, harmony] = lanesOf();
-    expect(vocal?.children?.map((l) => l.name)).toEqual(['vocal-lead', 'vocal-dub']);
+    expect(vocal?.children?.map((l) => l.name)).toEqual(['vocal-dub', 'vocal-lead']);
     expect(harmony?.children?.map((l) => l.name)).toEqual(['harmony']);
   });
 

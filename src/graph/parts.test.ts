@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseDocument } from 'yaml';
@@ -318,13 +318,13 @@ describe('field check on parts', () => {
   });
 
   it('formats a part one row per note, keeping its spellings', async () => {
-    // field fmt formats the one-file-per-track layout, whose notes files
-    // a package's aren't.
-    oldLayout();
-    oldPart('riff', 'notes:\n  - at: [1]\n    note: C3\n    length: [0, 1]\n  - {length: 480, at: 960, note: 62}\n');
-    expect((await check(root)).unformatted).toEqual(['songs/creek/notes/riff.yaml']);
-    expect(fmt(root).formatted).toEqual(['songs/creek/notes/riff.yaml']);
-    expect(readFileSync(join(root, 'songs/creek/notes/riff.yaml'), 'utf8')).toBe(
+    // field fmt formats the files field-cli keeps in a package, its parts
+    // in notes/ among them.
+    writePart('riff', 'notes:\n  - at: [1]\n    note: C3\n    length: [0, 1]\n  - {length: 480, at: 960, note: 62}\n');
+    write();
+    expect((await check(root)).unformatted).toEqual(['songs/creek.field/notes/riff.yaml']);
+    expect(fmt(root).formatted).toEqual(['songs/creek.field/notes/riff.yaml']);
+    expect(readFileSync(join(root, 'songs/creek.field/notes/riff.yaml'), 'utf8')).toBe(
       'notes:\n  - {at: [1], length: [0, 1], note: C3}\n  - {at: 960, length: 480, note: 62}\n',
     );
     expect((await check(root)).ok).toBe(true);
@@ -333,10 +333,8 @@ describe('field check on parts', () => {
 
 describe('a take copied into a part', () => {
   it('has the take\'s action key when it is placed at the take\'s position', async () => {
-    // A song package can't hold a MIDI record entry yet, so field-cli
-    // lands no MIDI take into one.
-    oldLayout();
-    oldTrack('keys', ['instrument: pad', 'inputs:', '  - record:']);
+    writeTrack('keys', ['instrument: pad', 'inputs:', '  - record:']);
+    write();
     const id = 'take-20261015-143012';
     const dir = join(root, '.field', 'recording', id);
     mkdirSync(dir, { recursive: true });
@@ -367,8 +365,8 @@ describe('a take copied into a part', () => {
     const landed = await landMidiTake(root, take);
     expect(landed.row.musical_position).toEqual([10, 2]);
 
-    copyFileSync(join(root, 'songs/creek', landed.file), join(root, 'songs/creek/notes/keys-verse.yaml'));
-    oldTrack('keys', [
+    writePart('keys-verse', readFileSync(join(root, 'songs/creek.field', landed.file), 'utf8'));
+    writeTrack('keys', [
       'instrument: pad',
       'inputs:',
       '  - record:',
@@ -377,6 +375,7 @@ describe('a take copied into a part', () => {
       '    notes: keys-verse',
       '    at: [10, 2]',
     ]);
+    write();
     expect((await check(root)).diagnostics).toEqual([]);
     const takeRender = await explainLabel(root, '//songs/creek/gen:keys');
     const partRender = await explainLabel(root, '//songs/creek/gen:keys-verse');
