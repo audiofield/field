@@ -1,0 +1,803 @@
+diff --git a/docs/project-model.md b/docs/project-model.md
+index 52dabe29..97a0899c 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -107,12 +107,21 @@ to a Mac and copy it into a project's `songs/` as it is. field-cli reads
+ `field song create` makes a new one, and every command that writes into
+ a song writes into its package.
+ 
+-A directory under `songs/` whose name doesn't end in `.field`, such as
+-a song left in field-cli's old one-file-per-track layout,
+-`songs/<name>/`, is a song field-cli no longer reads
+-(song-packages.md §9.12). `field check` reports it as an error that
+-names the directory, and field-cli reads nothing in it, so a package
+-beside it is still the song.
++Another app can save songs in the same layout under an extension of its
++own, such as `songs/creek.tune/`. field-cli reads a directory under any
++other extension as a package when its `song.yaml` or `app.yaml` says
++`version: 5` or more, and names its song by the directory's name without
++the extension, so `songs/creek.tune/` is the song `creek` too. A command
++that names a song, such as `field import creek`, writes into the
++package that holds it, whatever its extension. Two packages that hold
++one song name, such as `creek.field/` and `creek.tune/`, are an error on
++the second, and field-cli reads only the first.
++
++Any other directory under `songs/`, such as a song left in field-cli's
++old one-file-per-track layout, `songs/<name>/`, is a song field-cli no
++longer reads (song-packages.md §9.12). `field check` reports it as an
++error that names the directory, and field-cli reads nothing in it, so a
++package beside it is still the song.
+ 
+ A session can carry files that Field doesn't read:
+ 
+@@ -147,11 +156,12 @@ The app also writes two files that Field reads and checks:
+ The app saves a session in a layout of its own, the song package, so
+ that two devices editing one song offline write different files. Its
+ `song.yaml` says `version: 16`, or 17 once a channel holds more than one
+-EQ. field-cli knows a package by its folder's name, `<song>.field`, and
+-reads it at the version its `song.yaml` and `app.yaml` give. A package
+-whose files give no version of 5 or more, such as one whose `song.yaml`
+-isn't valid YAML, reads as the newest version, and `field check` reports
+-what's wrong with the file.
++EQ. field-cli knows a package by its folder's name, `<song>.field`, or,
++under another extension, by its version, and reads it at the version
++its `song.yaml` and `app.yaml` give. A `.field` package whose files give
++no version of 5 or more, such as one whose `song.yaml` isn't valid YAML,
++reads as the newest version, and `field check` reports what's wrong with
++the file.
+ 
+ ```text
+ songs/creek.field/
+diff --git a/docs/tracks.md b/docs/tracks.md
+index 1e8c4481..abfcc011 100644
+--- a/docs/tracks.md
++++ b/docs/tracks.md
+@@ -103,6 +103,20 @@ inputs:
+     at: [17]
+ ```
+ 
++An instrument that isn't a SuperCollider program, a name whose
++extension is neither empty nor `.scd`, is another app's, such as a
++sample kit's file, `drums.sfz`. field-cli can't run it, so it
++plays each of the track's notes parts from the render the part carries
++in its package, `renders/<key>.wav` for the part's `render:` key, as
++committed audio. `field check` warns once for the track that field-cli
++can't render its parts again, and a build leaves each part and its
++render as the app wrote them. A part whose render isn't in `renders/`
++plays nothing, and `field check` warns for it. The app places such a
++part, so an entry that gives no `at` of its own plays where the part
++is: at its `bar` when it's anchored to one, or else at its `at`, for
++its `duration`. An entry with no `id` takes its part's name as one, so
++each render has a name of its own.
++
+ ## What an entry places
+ 
+ Every entry in `inputs:` places one thing on the track's timeline, and
+diff --git a/src/generators/supercollider.ts b/src/generators/supercollider.ts
+index 8fc5964a..a13dbf86 100644
+--- a/src/generators/supercollider.ts
++++ b/src/generators/supercollider.ts
+@@ -60,6 +60,15 @@ export function instrumentProgram(instrument: string): string {
+   return programPath({ source: posix.extname(instrument) === '' ? `${instrument}.scd` : instrument });
+ }
+ 
++// Whether an instrument names a SuperCollider program, which field-cli
++// runs: a name with no extension, or one ending in `.scd`. Another app's
++// instrument, such as a sample kit's file, is one field-cli can't run, so
++// its track's notes play from the renders their parts carry.
++export function isSuperColliderInstrument(instrument: string): boolean {
++  const extension = posix.extname(instrument);
++  return extension === '' || extension === '.scd';
++}
++
+ // Field's own SuperCollider programs, beside the package's source.
+ export function scScript(name: string): string {
+   return join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'sc', name);
+diff --git a/src/graph/graph.ts b/src/graph/graph.ts
+index c67baefc..5c2845aa 100644
+--- a/src/graph/graph.ts
++++ b/src/graph/graph.ts
+@@ -24,6 +24,7 @@ import type { Cable } from '../model/cables.js';
+ import { generatorFor, type GeneratorSpec } from '../generators/index.js';
+ import { monoSources } from './mono.js';
+ import type { ResampleSpec } from '../generators/resample.js';
++import { isSuperColliderInstrument } from '../generators/supercollider.js';
+ import { stretcherFor, type StretchSpec } from '../generators/stretch.js';
+ import { entryRef, generatorName, partRenders, placedWindow, planTrack } from '../generators/stem.js';
+ import {
+@@ -309,11 +310,22 @@ export function buildGraph(project: LoadedProject): Graph {
+             sha256BySource.set(genRef(name), variant.sha256);
+           }
+         } else if (entry.notes !== undefined) {
++          const name = generatorName(entry, file.data.name);
++          // Notes through an instrument field-cli can't run play the render
++          // their part carries, committed content as a chosen take is. A
++          // part that carries none was muted where the package was read.
++          const carried = song.package?.carried?.get(name);
++          if (carried !== undefined) {
++            const label: Label = { pkg: `${pkgBase}/gen`, name };
++            nodes.set(formatLabel(label), { kind: 'generation', label, songDir: song.dir, file: carried.file, sha256: carried.sha256 });
++            sha256BySource.set(genRef(name), carried.sha256);
++            continue;
++          }
++          if (file.data.instrument !== undefined && !isSuperColliderInstrument(file.data.instrument)) continue;
+           // A part, from where the entry places it and from where each
+           // repetition of its loop starts; planTrack places each
+           // repetition's render in its slot of the entry's window.
+           const part = song.parts.get(entry.notes)!;
+-          const name = generatorName(entry, file.data.name);
+           const { renders, repetitions } = partRenders(part.data, entry, name, timeOf(file.data));
+           for (const render of renders) {
+             addVoiceRender(render.name, file.data, { part: part.path, events: render.events });
+diff --git a/src/model/project.test.ts b/src/model/project.test.ts
+index c90d3f76..91680e05 100644
+--- a/src/model/project.test.ts
++++ b/src/model/project.test.ts
+@@ -1,4 +1,5 @@
+ import {
++  cpSync,
+   existsSync,
+   mkdtempSync,
+   mkdirSync,
+@@ -208,6 +209,54 @@ describe('songs that are not packages', () => {
+   });
+ });
+ 
++// Another app can write the package layout under an extension of its own,
++// such as songs/creek.tune/ for the song creek.
++describe('packages under another extension', () => {
++  it('reads one as the song its name gives, and check passes', async () => {
++    createSong(root, 'creek');
++    renameSync(join(root, 'songs/creek.field'), join(root, 'songs/creek.tune'));
++    const project = loadProject(root);
++    expect(project.songs.map((s) => [s.name, s.dir, s.package?.version])).toEqual([['creek', 'songs/creek.tune', 16]]);
++    expect(await check(root)).toMatchObject({ ok: true, diagnostics: [] });
++  });
++
++  it("doesn't read one whose song.yaml gives no version of 5 or more", () => {
++    mkdirSync(join(root, 'songs/creek.bak'), { recursive: true });
++    writeFileSync(join(root, 'songs/creek.bak/song.yaml'), 'name: creek\nversion: 4\n');
++    const project = loadProject(root);
++    expect(project.songs).toEqual([]);
++    expect(project.diagnostics).toEqual([
++      {
++        file: 'songs/creek.bak',
++        message:
++          "isn't a song package, so field-cli doesn't read it — a directory under songs/ is one when its name ends in .field, or when its song.yaml says version: 5 or more",
++      },
++    ]);
++  });
++
++  it('takes a command that names the song into that package, not a new .field one', async () => {
++    createSong(root, 'creek');
++    renameSync(join(root, 'songs/creek.field'), join(root, 'songs/creek.tune'));
++    await importAsset(root, 'creek', wavFile(), 'kick');
++    expect(existsSync(join(root, 'songs/creek.field'))).toBe(false);
++    const project = loadProject(root);
++    expect(project.songs.map((s) => [s.dir, s.assets?.data.assets.map((a) => a.name)])).toEqual([['songs/creek.tune', ['kick']]]);
++  });
++
++  it('reports a second package that holds the same song, and reads only the first', () => {
++    createSong(root, 'creek');
++    cpSync(join(root, 'songs/creek.field'), join(root, 'songs/creek.tune'), { recursive: true });
++    const project = loadProject(root);
++    expect(project.songs.map((s) => s.dir)).toEqual(['songs/creek.field']);
++    expect(project.diagnostics).toEqual([
++      {
++        file: 'songs/creek.tune',
++        message: 'holds the song "creek", as songs/creek.field does, so field-cli doesn\'t read it — rename one of the two',
++      },
++    ]);
++  });
++});
++
+ describe('import', () => {
+   it('copies the file, records name + sha256 + size, and passes check', async () => {
+     createSong(root, 'opener');
+diff --git a/src/model/project.ts b/src/model/project.ts
+index e23bfffd..e0a36a2a 100644
+--- a/src/model/project.ts
++++ b/src/model/project.ts
+@@ -6,9 +6,17 @@ import { PROJECT_MANIFEST } from '../constants.js';
+ import { readWavHeader } from '../audio/wav.js';
+ import { generatorFor } from '../generators/index.js';
+ import { entryRef, expandLoop, generatorName, mintsGenerator, partRenders, placedWindow } from '../generators/stem.js';
++import { isSuperColliderInstrument } from '../generators/supercollider.js';
+ import { validateInstrument } from '../generators/voice-render.js';
+ import { isSlug } from '../ids.js';
+-import { type PackageOrigins, packageVersion, readPackage, trackFingerprint } from '../package/read.js';
++import {
++  type CarriedRender,
++  FIRST_PACKAGE_VERSION,
++  type PackageOrigins,
++  packageVersion,
++  readPackage,
++  trackFingerprint,
++} from '../package/read.js';
+ import { markersFileOrder, markersFileSchema, type MarkersFile } from '../schema/markers.js';
+ import { notesFileOrder, notesFileSchema, type NotesFile } from '../schema/notes.js';
+ import { notesLength, placementAnchor, resolveNotes, takeAnchor } from '../time/notes.js';
+@@ -87,8 +95,8 @@ export interface LoadedFile<T> {
+ export interface LoadedSong {
+   name: string;
+   dir: string; // project-relative
+-  // The label package, songs/<name>: a session package's directory
+-  // carries `.field`, which no label spells (songPackageName).
++  // The label package, songs/<name>: a package's directory carries an
++  // extension, such as `.field`, which no label spells (songNameOfDir).
+   pkg: string;
+   song?: LoadedFile<Song> | undefined;
+   // song.yaml's `time:`, surfaced beside the file it rides in.
+@@ -111,9 +119,11 @@ export interface LoadedSong {
+   // (song-packages.md): its files were read into the ones above, which
+   // carry the package's paths and no text of their own. Nothing writes
+   // a package yet, so every command that edits a song refuses one.
+-  // A song package's version, and where each track's lanes and inserts
+-  // come from in it, by track name.
+-  package?: { version: number; origins?: Map<string, PackageOrigins> } | undefined;
++  // A song package's version, where each track's lanes and inserts
++  // come from in it, by track name, and the render each entry plays in
++  // place of its notes on a track whose instrument field-cli can't run,
++  // by the gen node it mints.
++  package?: { version: number; origins?: Map<string, PackageOrigins>; carried?: Map<string, CarriedRender> } | undefined;
+   // The song's parts (sequencer.md §3.2): songs/<song>/notes/<name>.yaml,
+   // keyed by name, whether or not an entry places them.
+   parts: Map<string, LoadedFile<NotesFile>>;
+@@ -151,18 +161,30 @@ export function findProjectRoot(from: string): string | undefined {
+ // A session package (`songs/<slug>.field/`): the extension makes iOS show
+ // and send the directory as one item, and Field reads it as the song
+ // <slug>, so every label, selector, and `name:` spells the slug alone.
++// Another app can keep its songs as packages under an extension of its
++// own, which names the song the same way (packageVersion).
+ export const SESSION_EXTENSION = '.field';
+ 
+ export function songNameOfDir(dirName: string): string {
+-  return dirName.endsWith(SESSION_EXTENSION) ? dirName.slice(0, -SESSION_EXTENSION.length) : dirName;
++  const extension = posix.extname(dirName);
++  return extension.length > 1 ? dirName.slice(0, -extension.length) : dirName;
+ }
+ 
+-// The directory that holds the song <name>, its package, for commands
+-// that write into a song they were given by name.
++// The directory that holds the song <name>, for commands that write into
++// a song they were given by name: its package, whatever its extension,
++// or songs/<name>.field/ for a song that has none yet.
+ export function songDirOf(root: string, name: string): string {
+-  return join(root, 'songs', `${name}${SESSION_EXTENSION}`);
++  const songs = join(root, 'songs');
++  const held = existsSync(songs)
++    ? readdirSync(songs)
++        .sort()
++        .find((dir) => songNameOfDir(dir) === name && isPackageDir(join(songs, dir)))
++    : undefined;
++  return join(songs, held ?? `${name}${SESSION_EXTENSION}`);
+ }
+ 
++const isPackageDir = (dirAbs: string): boolean => statSync(dirAbs).isDirectory() && packageVersion(dirAbs) !== undefined;
++
+ // The loaded song <name>.
+ export function songNamed(project: LoadedProject, name: string): LoadedSong | undefined {
+   return project.songs.find((s) => s.name === name);
+@@ -385,9 +407,12 @@ export function committedFileResolver(
+     const asset = assetFileByName.get(ref);
+     if (asset !== undefined) return { base: song.dir, file: asset };
+     // A generative entry's chosen take is committed content under its
+-    // gen node's name.
++    // gen node's name, and so is the render a part carries for notes
++    // field-cli can't render.
+     const gen = genRefName(ref);
+     if (gen !== undefined) {
++      const carried = song.package?.carried?.get(gen);
++      if (carried !== undefined) return { base: song.dir, file: carried.file };
+       const takes = song.genTakes.get(gen)?.data;
+       const variant = takes?.chosen !== undefined ? takes.variants[takes.chosen - 1] : undefined;
+       if (variant) return { base: song.dir, file: variant.file };
+@@ -414,20 +439,36 @@ export function loadProject(root: string): LoadedProject {
+         .filter((p) => statSync(p).isDirectory())
+     : [];
+ 
++  const songByName = new Map<string, string>();
+   for (const dir of songDirs) {
+     const version = packageVersion(dir);
++    const path = projectPath(project.root, dir);
+     // A directory under songs/ that isn't a package, such as a song left
+     // in field-cli's old one-file-per-track layout, is a song field-cli
+     // no longer reads (song-packages.md §9.12): it's an error naming the
+     // directory, and nothing in it is read.
+     if (version === undefined) {
+-      const path = projectPath(project.root, dir);
+       project.diagnostics.push({
+         file: path,
+-        message: `isn't a song package, so field-cli doesn't read it — keep the song as a package, ${path}${SESSION_EXTENSION}/, or remove the directory`,
++        message:
++          posix.extname(basename(dir)).length > 1
++            ? `isn't a song package, so field-cli doesn't read it — a directory under songs/ is one when its name ends in ${SESSION_EXTENSION}, or when its song.yaml says version: ${FIRST_PACKAGE_VERSION} or more`
++            : `isn't a song package, so field-cli doesn't read it — keep the song as a package, ${path}${SESSION_EXTENSION}/, or remove the directory`,
+       });
+       continue;
+     }
++    // Packages under two extensions can hold one song name, and a label
++    // or a selector names a song by its name alone.
++    const name = songNameOfDir(basename(dir));
++    const first = songByName.get(name);
++    if (first !== undefined) {
++      project.diagnostics.push({
++        file: path,
++        message: `holds the song "${name}", as ${first} does, so field-cli doesn't read it — rename one of the two`,
++      });
++      continue;
++    }
++    songByName.set(name, path);
+     readSong(project, emptySong(project, dir), packageFill(dir, version), diskSource(dir));
+   }
+ 
+@@ -762,9 +803,17 @@ export function validateProject(project: LoadedProject): void {
+       const { tempo: trackTempo, meter: trackMeter } = timeByTrack.get(track.data.name)!;
+ 
+       // Resolved by the render's own rule, so check and the build find
+-      // the program the same way.
++      // the program the same way. Another app's instrument isn't a
++      // program to resolve: its parts play the renders they carry, which
++      // the package reader checks part by part.
+       const instrument = track.data.instrument;
+-      if (instrument !== undefined) {
++      if (instrument !== undefined && !isSuperColliderInstrument(instrument)) {
++        push(
++          track.path,
++          `${instrument} isn't a SuperCollider program, so field-cli plays this track's notes from the renders its parts carry, and can't render them again`,
++          'warning',
++        );
++      } else if (instrument !== undefined) {
+         validateInstrument(instrument, {
+           root: project.root,
+           push: (message: string) => push(track.path, message),
+@@ -1737,6 +1786,7 @@ function loadPackageSong(project: LoadedProject, song: LoadedSong, dirAbs: strin
+   song.package = {
+     version,
+     origins: new Map(read.tracks.flatMap((t) => (t.origins !== undefined ? [[String(t.data['name']), t.origins] as const] : []))),
++    carried: read.carried,
+   };
+   project.diagnostics.push(...read.diagnostics);
+   const parsed = <T>(path: string, data: unknown, schema: z.ZodType<T>, order: KeyOrder): LoadedFile<T> | undefined => {
+diff --git a/src/package/carried.test.ts b/src/package/carried.test.ts
+new file mode 100644
+index 00000000..e80866de
+--- /dev/null
++++ b/src/package/carried.test.ts
+@@ -0,0 +1,143 @@
++import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { dirname, join } from 'node:path';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { daemonBinary } from '../audiod/client.js';
++import { readWav, writeWavFloat32 } from '../audio/wav.js';
++import { buildLabels } from '../commands/build.js';
++import { check } from '../commands/check.js';
++import { init } from '../commands/init.js';
++import { loadProject } from '../model/project.js';
++
++// A song package another app wrote, whose drum track plays notes through
++// that app's own sample kit, which isn't a SuperCollider program. Each of
++// the track's parts carries the app's render of its notes, and places it
++// by its bar, with nothing but the notes in its entry.
++
++const binary = (() => {
++  try {
++    return daemonBinary();
++  } catch {
++    return undefined;
++  }
++})();
++
++const FLICKS = 14700; // a frame at 48 kHz
++const f = (frames: number) => frames * FLICKS;
++// A bar at 120 in 4/4: 2 s, 96000 frames.
++const BAR = 96000;
++const TRACK = 'songs/creek.field/tracks/drums/track.yaml';
++
++let root: string;
++let pkg: string;
++
++beforeEach(() => {
++  root = mkdtempSync(join(tmpdir(), 'field-carried-'));
++  init({ dir: root, name: 'album' });
++  pkg = join(root, 'songs', 'creek.field');
++  write('song.yaml', 'name: creek\ntitle: Creek\nid: 46DB578F-684C-4DDC-8427-BA5E1D9F08F8\nversion: 16\nrate: 48000\n');
++  write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n');
++  write('tracks/master/track.yaml', 'name: master\n');
++  write('tracks/master/inputs/drums.yaml', 'position: 1\n');
++  write('tracks/drums/track.yaml', 'name: drums\ninstrument: drums.sfz\n');
++  // Bars 2 to 4 play the verse, the chorus, whose entry has an id, and the
++  // outro.
++  section('verse', 2, (i) => (i % 100) / 100);
++  section('chorus', 3, (i) => -(i % 50) / 100, 'id: hook\n  ');
++  section('outro', 4, () => 0.25);
++});
++
++afterEach(() => {
++  rmSync(root, { recursive: true, force: true });
++});
++
++function write(rel: string, text: string): void {
++  const path = join(pkg, rel);
++  mkdirSync(dirname(path), { recursive: true });
++  writeFileSync(path, `# saved: 0000\n${text}`);
++}
++
++// A bar-long section of notes, the part that places it at `bar`, and the
++// app's render of it, a bar whose sample i is `value(i)`. `entry` goes
++// before the notes in the part's entry.
++function section(name: string, bar: number, value: (i: number) => number, entry = ''): void {
++  write(`notes/${name}.yaml`, 'notes:\n  - {at: [1], length: [0, 1], note: 36}\ncontrols: []\nbends: []\n');
++  mkdirSync(join(pkg, 'renders'), { recursive: true });
++  writeWavFloat32(join(pkg, `renders/${name}-key.wav`), 48000, [Float32Array.from({ length: BAR }, (_, i) => value(i))]);
++  write(
++    `tracks/drums/parts/${name}.yaml`,
++    `source: s1\nanchor: bar\nbar: [${bar}]\nat: ${f((bar - 1) * BAR)}\nduration: ${f(BAR)}\nrender: ${name}-key\nentry:\n  ${entry}notes: ${name}\n`,
++  );
++}
++
++const messages = async () => (await check(root)).diagnostics.map((d) => `${d.file}: ${d.severity ?? 'error'}: ${d.message}`);
++const placed = () =>
++  loadProject(root)
++    .songs[0]!.tracks.find((t) => t.data.name === 'drums')!
++    .data.inputs.map((e) => [e.notes, e.at, e.duration, e.mute]);
++
++describe('a track whose instrument field-cli can\'t run', () => {
++  it('passes check, with one warning for the track however many parts it has', async () => {
++    expect(await messages()).toEqual([
++      `${TRACK}: warning: drums.sfz isn't a SuperCollider program, so field-cli plays this track's notes from the renders its parts carry, and can't render them again`,
++    ]);
++    expect((await check(root)).ok).toBe(true);
++  });
++
++  it("places a part whose entry gives no place by the part's bar, which moves with the tempo", () => {
++    expect(placed()).toEqual([
++      ['chorus', 2 * BAR, BAR, false],
++      ['outro', 3 * BAR, BAR, false],
++      ['verse', BAR, BAR, false],
++    ]);
++    // At 60, a bar is 4 s, and bar 2 starts 4 s in.
++    write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 60\nmeter: { numerator: 4, denominator: 4 }\n');
++    expect(placed()).toEqual([
++      ['chorus', 4 * BAR, BAR, false],
++      ['outro', 6 * BAR, BAR, false],
++      ['verse', 2 * BAR, BAR, false],
++    ]);
++  });
++
++  it('plays a part with no window of its own for as long as its render, not as its notes would ring', () => {
++    // Bar 1 plays twice, so the verse's bar 2 plays third, and a marker
++    // past the end gives every part something after it.
++    write('time/b.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: { segment: a, position: ${f(BAR)} }\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`);
++    write('markers/after.yaml', `start: { source: s1, position: ${f(12 * BAR)} }\n`);
++    write('tracks/drums/parts/verse.yaml', `source: s1\nat: ${f(BAR)}\nrender: verse-key\nentry:\n  notes: verse\n`);
++    expect(placed().find(([notes]) => notes === 'verse')).toEqual(['verse', 2 * BAR, BAR, false]);
++  });
++
++  it("mutes a part whose render isn't in the package, and check says it plays nothing", async () => {
++    rmSync(join(pkg, 'renders/verse-key.wav'));
++    expect(placed()).toEqual([
++      ['chorus', 2 * BAR, BAR, false],
++      ['outro', 3 * BAR, BAR, false],
++      ['verse', BAR, BAR, true],
++    ]);
++    expect(await messages()).toContain(
++      "songs/creek.field/tracks/drums/parts/verse.yaml: warning: plays notes through drums.sfz, which field-cli can't run, and carries no render of them in renders/, so it plays nothing",
++    );
++    expect((await check(root)).ok).toBe(true);
++  });
++
++  describe.skipIf(binary === undefined)('built', () => {
++    it("plays each part's carried render at its bar, sample for sample", async () => {
++      await buildLabels(root, ['//songs/creek/track:drums']);
++      const rendered = readWav(join(root, '.field/out/songs/creek/track/drums.wav')).channels[0]!;
++      expect(rendered.length).toBe(4 * BAR);
++      for (const i of [0, 1, BAR - 1]) expect(rendered[i]).toBe(0);
++      for (const i of [0, 1, 99, 1234, BAR - 1]) expect(rendered[BAR + i]).toBeCloseTo((i % 100) / 100, 6);
++      for (const i of [0, 1, 49, 1234, BAR - 1]) expect(rendered[2 * BAR + i]).toBeCloseTo(-(i % 50) / 100, 6);
++      for (const i of [0, BAR - 1]) expect(rendered[3 * BAR + i]).toBe(0.25);
++    });
++
++    it('leaves each part and the render it names as the app wrote them', async () => {
++      const parts = ['chorus', 'outro', 'verse'].map((name) => join(pkg, `tracks/drums/parts/${name}.yaml`));
++      const before = parts.map((part) => readFileSync(part, 'utf8'));
++      await buildLabels(root, ['//songs/creek/...']);
++      expect(parts.map((part) => readFileSync(part, 'utf8'))).toEqual(before);
++      expect(readdirSync(join(pkg, 'renders')).sort()).toEqual(['chorus-key.wav', 'outro-key.wav', 'verse-key.wav']);
++    });
++  });
++});
+diff --git a/src/package/read.ts b/src/package/read.ts
+index d05990a2..65b4c8e2 100644
+--- a/src/package/read.ts
++++ b/src/package/read.ts
+@@ -2,6 +2,8 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node
+ import { basename, dirname, join, posix, relative, sep } from 'node:path';
+ import { parseDocument } from 'yaml';
+ import { readWavHeader } from '../audio/wav.js';
++import { isSuperColliderInstrument } from '../generators/supercollider.js';
++import { sha256FileSync } from '../hash.js';
+ import { isSlug } from '../ids.js';
+ import { sharedAssetName, SONG_OUTPUT_NAME } from '../labels.js';
+ import { labelName } from '../schema/common.js';
+@@ -90,9 +92,19 @@ export interface PackageSong {
+   tracks: { path: string; data: Record<string, unknown>; origins?: PackageOrigins }[];
+   assets: Record<string, unknown>[];
+   markers: Record<string, unknown>[];
++  // The render each entry plays in place of its notes, by the gen node
++  // the entry mints, on a track whose instrument field-cli can't run.
++  carried: Map<string, CarriedRender>;
+   diagnostics: PackageDiagnostic[];
+ }
+ 
++// A render a part carries, which plays as committed content: its file in
++// the package, renders/<key>.wav, and that file's SHA-256.
++export interface CarriedRender {
++  file: string;
++  sha256: string;
++}
++
+ type Yaml = Record<string, unknown>;
+ 
+ // The files readPackage can't use while it reads one package, each by its
+@@ -141,21 +153,27 @@ function isThere(abs: string): boolean {
+ const PACKAGE_FILE = /^(song\.yaml|app\.yaml|(time|comps|markers|part-deletions)\/[^/]+\.yaml|tracks\/.+\.yaml|audio\/[^/]+\/audio\.yaml)$/;
+ 
+ // The version a song package's files give: the larger of song.yaml's
+-// and app.yaml's, as the app reads it. A directory is a package by its
+-// name, songs/<name>.field/, so this is undefined for any other directory.
+-// A package whose files give no version it can use, such as one whose
+-// song.yaml isn't YAML, reads as the newest version, and the reader
+-// reports what's wrong with the file.
++// and app.yaml's, as the app reads it, or undefined for a directory that
++// isn't a package. A directory named <name>.field is a package whatever
++// its files say, and one whose files give no version it can use, such as
++// one whose song.yaml isn't YAML, reads as the newest version, and the
++// reader reports what's wrong with the file. Another app can write the
++// same layout under an extension of its own, so a directory under any
++// other extension is a package when its files give version 5 or more. A
++// directory with no extension is never one.
+ export function packageVersion(songDirAbs: string): number | undefined {
+-  if (!basename(songDirAbs).endsWith(PACKAGE_EXTENSION)) return undefined;
++  const name = basename(songDirAbs);
++  const field = name.endsWith(PACKAGE_EXTENSION);
++  if (!field && posix.extname(name).length < 2) return undefined;
+   const own = readYaml(join(songDirAbs, 'song.yaml'))?.['version'];
+   const app = readYaml(join(songDirAbs, 'app.yaml'))?.['version'];
+   const version = Math.max(typeof own === 'number' ? own : 0, typeof app === 'number' ? app : 0);
+-  return version >= FIRST_PACKAGE_VERSION ? version : NEWEST_PACKAGE_VERSION;
++  if (version >= FIRST_PACKAGE_VERSION) return version;
++  return field ? NEWEST_PACKAGE_VERSION : undefined;
+ }
+ 
+-// A song package's folder name ends in this, as the model's
+-// SESSION_EXTENSION says.
++// The extension the Field app names its song packages with, as the
++// model's SESSION_EXTENSION says.
+ const PACKAGE_EXTENSION = '.field';
+ 
+ const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+@@ -655,15 +673,51 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
+   // other, at its `at`, and plays where a stretch plays that: nowhere in a
+   // cut, and in doubled bars only the first time, since a generator
+   // placed twice would need a second name, and its takes go by its name.
+-  const trackGenerated = (trackId: string, rate: number, own: TrackTime | undefined): Yaml[] =>
++  //
++  // On a track whose instrument field-cli can't run, a part that plays
++  // notes plays the render it carries, and one that carries none plays
++  // nothing, muted, as no edit can make it play. Its entry needs no id of
++  // its own, as the app that wrote it doesn't name its renders, so one
++  // with none takes its part's name, which no other part on the track has.
++  const carried = new Map<string, CarriedRender>();
++  const trackGenerated = (trackId: string, rate: number, own: TrackTime | undefined, instrument: string | undefined): Yaml[] =>
+     yamlNames(at(`tracks/${trackId}/parts`))
+       .filter((id) => winners.get(id) === `tracks/${trackId}/parts/${id}.yaml`)
+-      .map((id) => ({ file: `tracks/${trackId}/parts/${id}.yaml`, data: readYaml(at(`tracks/${trackId}/parts/${id}.yaml`)) ?? {} }))
++      .map((id) => ({ id, file: `tracks/${trackId}/parts/${id}.yaml`, data: readYaml(at(`tracks/${trackId}/parts/${id}.yaml`)) ?? {} }))
+       .filter(({ data }) => data['comp'] === undefined && Object.keys(map(data['entry'])).length > 0)
+-      .flatMap(({ file, data }) => {
+-        const entry = map(data['entry']);
++      .flatMap(({ id, file, data }) => {
++        let entry = map(data['entry']);
++        let silent = false;
++        const playsRender = playsCarried(instrument, data);
++        if (playsRender) {
++          if (entry['id'] === undefined && isSlug(id)) entry = { id, ...entry };
++          const render = carriedRender(at, data);
++          if (render !== undefined) {
++            carried.set(entryGenName(trackId, entry), render);
++          } else {
++            warn(file, `plays notes through ${instrument}, which field-cli can't run, and carries no render of them in renders/, so it plays nothing`);
++            entry = { ...entry, mute: true };
++            silent = true;
++          }
++        }
+         if (order === undefined) {
+-          inputOrigins.set(entry, { kind: 'generated', file });
++          // The app that wrote a carried render places its part, so an
++          // entry that gives no place of its own plays where the part
++          // is: by its bar, when it's anchored to one the song's meter
++          // has, or else by its `at`, for its `duration`. field-cli's own
++          // entries leave out a place at the track's start.
++          if (playsRender && entry['at'] === undefined) {
++            const bar = data['anchor'] === 'bar' ? barPosition(data['bar']) : undefined;
++            const from = (bar !== undefined ? barFlicks(bar) : undefined) ?? (int(data['at']) ?? 0) - sourceStart;
++            const length = int(data['duration']);
++            entry = {
++              ...entry,
++              anchor: 'absolute',
++              at: framesOf(from, rate),
++              ...(length !== undefined ? { duration: framesOf(from + length, rate) - framesOf(from, rate) } : {}),
++            };
++          }
++          inputOrigins.set(entry, silent ? { kind: 'none', file, why: NO_CARRIED_RENDER } : { kind: 'generated', file });
+           return [entry];
+         }
+         // The window on its source, in frames, as the time order plays it:
+@@ -682,7 +736,7 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
+           lead !== undefined ? (Number(lead.songStart) * FLICKS_PER_SECOND) / rate : (songFlicks(str(data['source']) ?? 's1', from)[0] ?? 0),
+           own,
+         );
+-        const inferred = length === undefined ? renderFacts(at, trackId, data, rate, clock).flicks : undefined;
++        const inferred = length === undefined ? renderFacts(at, trackId, data, rate, clock, instrument).flicks : undefined;
+         const end =
+           length !== undefined ? framesOf(from + length, rate) : inferred !== undefined ? framesOf(from + inferred, rate) : Number.MAX_SAFE_INTEGER;
+         // Stretches that follow on from each other, on the source and in the
+@@ -706,7 +760,7 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
+         }
+         // The span its first piece skips counts the render's own frames,
+         // as its offset into it does.
+-        const fileRate = renderFacts(at, trackId, data, rate, clock).rate ?? rate;
++        const fileRate = renderFacts(at, trackId, data, rate, clock, instrument).rate ?? rate;
+         const skipped = Math.round(((Number(first.sourceStart) - start) * fileRate) / rate) + (int(offset) ?? 0);
+         // With no window of its own and nothing after it in the song, it
+         // plays its whole render, whatever this build makes of it, so no
+@@ -743,7 +797,7 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
+     const inserts = channelInserts(at, `tracks/${id}`, false, warn, error, sends, insertOrigins);
+     const lanes = lanesOf(id, id);
+     const audioInputs = trackAudio(id, rate);
+-    const generated = trackGenerated(id, rate, ownTime(record['time']));
++    const generated = trackGenerated(id, rate, ownTime(record['time']), str(record['instrument']));
+     out.push({
+       path,
+       data: {
+@@ -799,7 +853,7 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
+   }
+   markers.sort((a, b) => (a['at'] as number) - (b['at'] as number));
+ 
+-  return { version, song, tracks: out, assets, markers, diagnostics };
++  return { version, song, tracks: out, assets, markers, carried, diagnostics };
+ 
+   // The `audio:` inputs a track's parts make.
+   function trackAudio(trackId: string, rate: number): Yaml[] {
+@@ -1203,7 +1257,40 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
+ // Why a part's clip has no one file an edit could write, each said after
+ // the part's file.
+ const SEVERAL_RECORDS = "sits on its source in a song whose time has several records, where a clip isn't one place on the source";
++const NO_CARRIED_RENDER = "plays notes through an instrument field-cli can't run, and carries no render of them";
+ const LOOPED_PART = 'loops, so it plays as a clip for each repetition';
++
++// Whether a part plays notes through an instrument that isn't a
++// SuperCollider program, such as another app's sample kit, and so plays
++// the render it carries, as the app that wrote it rendered it, since
++// field-cli can't render it again.
++export function playsCarried(instrument: string | undefined, part: Yaml): boolean {
++  return instrument !== undefined && !isSuperColliderInstrument(instrument) && map(part['entry'])['notes'] !== undefined;
++}
++
++// The render a part carries under `render:`, when its file is in the
++// package's renders/.
++function carriedRender(at: (rel: string) => string, part: Yaml): CarriedRender | undefined {
++  const key = renderKey(part);
++  if (key === undefined) return undefined;
++  const file = `renders/${key}.wav`;
++  if (!existsSync(at(file))) return undefined;
++  return { file, sha256: sha256FileSync(at(file)) };
++}
++
++// A part's render key, which names a file in renders/ and nothing
++// outside it.
++function renderKey(part: Yaml): string | undefined {
++  const key = str(part['render']);
++  return key !== undefined && /^[A-Za-z0-9_-]+$/.test(key) ? key : undefined;
++}
++
++// The gen node a part's entry mints on its track, as generatorName names
++// it.
++function entryGenName(track: string, entry: Yaml): string {
++  const id = str(entry['id']);
++  return id !== undefined ? `${track}-${id}` : track;
++}
+ const COVERED_PART = 'plays as more than one clip or as only part of one, where another part covers it or its comp switches takes';
+ 
+ const isOne = (f: { numerator: bigint; denominator: bigint }) => f.numerator === f.denominator;
+@@ -1268,7 +1355,8 @@ function ownTime(value: unknown): TrackTime | undefined {
+ // recipe it was built from and may be older: a chosen variant's file, a
+ // SuperCollider render's declared length, or a notes part's own length,
+ // through the song's first tempo and meter, since the order isn't built
+-// yet. Only where none of those says is the bounced render's length used.
++// yet. Only where none of those says is the bounced render's length used,
++// and a part that plays its carried render goes by that render alone.
+ // For a part with no window of its own, it gives how long the part plays:
+ // what's left of the render after the entry's read, in flicks.
+ function renderFacts(
+@@ -1277,10 +1365,11 @@ function renderFacts(
+   part: Yaml,
+   trackRate: number,
+   clock: NotesClock,
++  instrument: string | undefined,
+ ): { rate?: number; flicks?: number } {
+   const entry = map(part['entry']);
+-  const id = str(entry['id']);
+-  const name = id !== undefined ? `${track}-${id}` : track;
++  const name = entryGenName(track, entry);
++  const recipe = !playsCarried(instrument, part);
+   const header = (rel: string): { frames: number; rate: number } | undefined => {
+     try {
+       const h = readWavHeader(at(rel));
+@@ -1299,7 +1388,7 @@ function renderFacts(
+   const seconds = num(map(entry['supercollider'])['duration']);
+   if (render === undefined && seconds !== undefined) render = { frames: Math.round(seconds * trackRate), rate: trackRate };
+   const notes = str(entry['notes']);
+-  if (render === undefined && notes !== undefined) {
++  if (recipe && render === undefined && notes !== undefined) {
+     // A notes file with its own rate counts samples; one without counts
+     // ticks, through the tempo where the part plays. Its render runs on
+     // past the last note for the voices to release.
+@@ -1311,7 +1400,7 @@ function renderFacts(
+       render = { frames: Math.round((flicks * trackRate) / FLICKS_PER_SECOND), rate: trackRate };
+     }
+   }
+-  if (render === undefined && entry['record'] !== undefined) {
++  if (recipe && render === undefined && entry['record'] !== undefined) {
+     // A MIDI take's render starts where the take does, after the part's
+     // start: by its ticks through the tempo where the part plays, or, for
+     // a take in samples, by its start less its latency. So the part
+@@ -1340,9 +1429,8 @@ function renderFacts(
+       }
+     }
+   }
+-  // A key names a file in renders/, and nothing outside it.
+-  const key = str(part['render']);
+-  if (render === undefined && key !== undefined && /^[A-Za-z0-9_-]+$/.test(key)) render = header(`renders/${key}.wav`);
++  const key = renderKey(part);
++  if (render === undefined && key !== undefined) render = header(`renders/${key}.wav`);
+   if (render === undefined) return {};
+   const read = (int(entry['source_offset']) ?? 0) - (int(entry['slip']) ?? 0);
+   return { rate: render.rate, flicks: Math.round((Math.max(0, render.frames - read) * FLICKS_PER_SECOND) / render.rate) };
+@@ -1447,7 +1535,9 @@ function timeOrder(
+       const start = int(part['at']) ?? 0;
+       // A generated part with no window of its own plays its whole render.
+       const length =
+-        sharedSpan(part, trackRate) ?? int(part['duration']) ?? (part['comp'] === undefined ? renderFacts(at, track, part, trackRate, bound).flicks : undefined);
++        sharedSpan(part, trackRate) ??
++        int(part['duration']) ??
++        (part['comp'] === undefined ? renderFacts(at, track, part, trackRate, bound, str(record['instrument'])).flicks : undefined);
+       reach(str(part['source']) ?? 's1', start + (length ?? 0));
+     }
+   }
+diff --git a/src/package/renders.ts b/src/package/renders.ts
+index 978797a0..331a202a 100644
+--- a/src/package/renders.ts
++++ b/src/package/renders.ts
+@@ -7,7 +7,7 @@ import { formatLabel, sharedAssetName } from '../labels.js';
+ import type { LoadedProject } from '../model/project.js';
+ import type { InputEntry } from '../schema/index.js';
+ import { MeterMap, TempoMap } from '../time/tempo.js';
+-import { plainTime, yamlNames } from './read.js';
++import { plainTime, playsCarried, yamlNames } from './read.js';
+ import { flicksOf } from './flicks.js';
+ import { documentText, generatedPlacement, sharedLength, sharedPlacement } from './write.js';
+ 
+@@ -55,7 +55,9 @@ export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]):
+         if (!isMap(doc.contents)) continue;
+         const part = (doc.toJS() ?? {}) as Record<string, unknown>;
+         const raw = part['entry'];
+-        if (part['comp'] !== undefined || raw === null || typeof raw !== 'object') {
++        // A render this build didn't make, such as the one a part carries
++        // for notes field-cli can't render, stays as the part names it.
++        if (part['comp'] !== undefined || raw === null || typeof raw !== 'object' || playsCarried(track.data.instrument, part)) {
+           if (typeof part['render'] === 'string') named.add(part['render']);
+           continue;
+         }
