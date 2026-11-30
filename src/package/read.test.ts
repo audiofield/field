@@ -333,14 +333,221 @@ describe('reading a song package', () => {
     expect((await messages())[0]).toContain('songs/creek.field/tracks/main: error: is the output');
   });
 
-  it('refuses a song of several segments, and warns of a version newer than it reads', async () => {
-    write('time/b.yaml', 'source: s2\nrange: [0, 1411200000]\nat: { segment: a, position: 0 }\n');
-    expect((await messages())[0]).toContain('songs/creek.field/time: error: holds more than one segment');
-    rmSync(join(pkg, 'time/b.yaml'));
+  it('warns of a version newer than it reads', async () => {
     write('song.yaml', 'name: creek\nversion: 18\nrate: 48000\n');
     expect(await messages()).toEqual([
       'songs/creek.field/song.yaml: warning: is version 18, newer than the 17 this Field reads — it plays what it can',
     ]);
+  });
+
+  describe('a song of several segments', () => {
+    // A bar at 120 in 4/4: 2 s, 96000 frames.
+    const BAR = 96000;
+    const placed = () => audio('track-1').map((e) => [e.at, e.source_offset]);
+    beforeEach(() => {
+      take('take-1', 3 * BAR, (i) => i / (3 * BAR));
+      write('tracks/track-1/track.yaml', 'name: track-1\n');
+      write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(3 * BAR)}\n`);
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(3 * BAR)}\n`);
+      lane('master', 'track-1');
+      write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n');
+    });
+
+    it('plays doubled bars twice, and a marker in them at both passes', async () => {
+      write('time/b.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: { segment: a, position: ${f(BAR)} }\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`);
+      write('markers/m1.yaml', `start: { source: s1, position: ${f(BAR / 2)} }\nname: Hit\n`);
+      // Bar 1, then bar 1 again, which plays on into bars 2 and 3 with no
+      // seam, since the source carries on there.
+      expect(audio('track-1').map((e) => [e.at, e.source_offset, e.duration])).toEqual([
+        [0, 0, BAR],
+        [BAR, 0, 3 * BAR],
+      ]);
+      expect(song().markers?.data.markers).toEqual([
+        { at: BAR / 2, name: 'Hit' },
+        { at: BAR + BAR / 2, name: 'Hit' },
+      ]);
+      expect((await messages()).filter((m) => !m.includes('warning'))).toEqual([]);
+    });
+
+    it('moves a generated part with the time order, and plays one in a cut nowhere', async () => {
+      write('tracks/track-2/track.yaml', 'name: track-2\n');
+      lane('master', 'track-2', 'position: 2\n');
+      const generated = (at: number) =>
+        write(
+          'tracks/track-2/parts/track-2.yaml',
+          `at: ${f(at)}\nduration: ${f(BAR)}\nentry:\n  supercollider: { source: tone.scd, seed: 1, duration: 1 }\n  anchor: absolute\n  at: ${at}\n`,
+        );
+      const placed = () => track('track-2').inputs.map((e) => [e.at, e.duration]);
+      generated(2 * BAR);
+      write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(BAR)}, ${f(2 * BAR)}]\n`);
+      // Bar 3 plays as bar 2 once bar 2 is cut.
+      expect(placed()).toEqual([[BAR, BAR]]);
+      rmSync(join(pkg, 'time/r.yaml'));
+      write('time/b.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: { segment: a, position: ${f(BAR)} }\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`);
+      // And as bar 4 once bar 1 plays twice.
+      expect(placed()).toEqual([[3 * BAR, BAR]]);
+      rmSync(join(pkg, 'time/b.yaml'));
+      generated(BAR);
+      write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(BAR)}, ${f(2 * BAR)}]\n`);
+      // Cut, it stays, muted, so its takes are still its own.
+      expect(track('track-2').inputs.map((e) => [e.at, e.mute])).toEqual([[0, true]]);
+      expect(await messages()).toContain(
+        "songs/creek.field/tracks/track-2/parts/track-2.yaml: warning: sits where the song's time cuts, so it plays nowhere",
+      );
+    });
+
+    it("plays a generated window up to a cut it crosses, and none of what the cut took", async () => {
+      write('tracks/track-2/track.yaml', 'name: track-2\n');
+      lane('master', 'track-2', 'position: 2\n');
+      // Half a bar to three and a half, across a cut of bar 2.
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `at: ${f(BAR / 2)}\nduration: ${f(3 * BAR)}\nentry:\n  supercollider: { source: tone.scd, seed: 1, duration: 1 }\n  anchor: absolute\n  at: ${BAR / 2}\n  duration: ${3 * BAR}\n`,
+      );
+      write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(BAR)}, ${f(2 * BAR)}]\n`);
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration, e.source_offset])).toEqual([[BAR / 2, BAR / 2, 0]]);
+      expect(await messages()).toContain(
+        "songs/creek.field/tracks/track-2/parts/track-2.yaml: warning: crosses where the song's time cuts or repeats it, which this Field plays only up to the first edit",
+      );
+      // One that starts inside the cut plays from where the cut ends,
+      // reading on into its render from there.
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `at: ${f(BAR + BAR / 2)}\nduration: ${f(BAR)}\nentry:\n  supercollider: { source: tone.scd, seed: 1, duration: 1 }\n  anchor: absolute\n  at: ${BAR + BAR / 2}\n  duration: ${BAR}\n`,
+      );
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration, e.source_offset])).toEqual([[BAR, BAR / 2, BAR / 2]]);
+    });
+
+    it("skips a generated window's cut start in its render's own frames, and reaches its whole render", async () => {
+      write('tracks/track-2/track.yaml', 'name: track-2\n');
+      lane('master', 'track-2', 'position: 2\n');
+      // A chosen variant at 44.1 kHz on the 48 kHz track.
+      const variant = join(pkg, 'audio/track-2/1.wav');
+      mkdirSync(dirname(variant), { recursive: true });
+      writeWavFloat32(variant, 44100, [new Float32Array(441000)]);
+      write(
+        'audio/track-2/variants.yaml',
+        `gen: track-2\nchosen: 1\nvariants:\n  - file: audio/track-2/1.wav\n    model: test\n    seed: 1\n    sha256: ${createHash('sha256').update(readFileSync(variant)).digest('hex')}\n    generated_at: 2026-11-29T00:00:00.000Z\n`,
+      );
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `at: ${f(BAR + BAR / 2)}\nduration: ${f(BAR)}\nentry:\n  generative: { prompt: pad, duration_seconds: 10 }\n  anchor: absolute\n  at: ${BAR + BAR / 2}\n  duration: ${BAR}\n`,
+      );
+      write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(BAR)}, ${f(2 * BAR)}]\n`);
+      // Half a bar, 1 s, is 44100 of the variant's own frames.
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration, e.source_offset])).toEqual([[BAR, BAR / 2, 44100]]);
+      // With no window of its own past bar 4, where nothing else reaches,
+      // it plays its whole 10 s render, which the song's end reaches too.
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `at: ${f(4 * BAR)}\nentry:\n  generative: { prompt: pad, duration_seconds: 10 }\n  anchor: absolute\n  at: ${4 * BAR}\n`,
+      );
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, undefined]]);
+      // Something after it, its window is its render's 480000 frames.
+      write('markers/after.yaml', `start: { source: s1, position: ${f(12 * BAR)} }\n`);
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, 480000]]);
+      // Read from 1 s in, 44100 of its own frames, it plays the 9 s left.
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `at: ${f(4 * BAR)}\nentry:\n  generative: { prompt: pad, duration_seconds: 10 }\n  anchor: absolute\n  at: ${4 * BAR}\n  source_offset: 44100\n`,
+      );
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration, e.source_offset])).toEqual([[3 * BAR, 432000, 44100]]);
+      rmSync(join(pkg, 'markers/after.yaml'));
+      // A notes part with no window of its own reaches as far as the render
+      // a build bounced for it, here 2 s.
+      mkdirSync(join(pkg, 'renders'), { recursive: true });
+      writeWavFloat32(join(pkg, 'renders/notes-key.wav'), 48000, [new Float32Array(96000)]);
+      write('tracks/track-2/track.yaml', 'name: track-2\ninstrument: pad\n');
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `render: notes-key\nat: ${f(4 * BAR)}\nentry:\n  notes: riff\n  anchor: absolute\n  at: ${4 * BAR}\n`,
+      );
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, undefined]]);
+      // A recipe changed since that bounce goes by the recipe: the render
+      // a build bounced names the recipe it came from, which may be older.
+      writeWavFloat32(join(pkg, 'renders/stale.wav'), 48000, [new Float32Array(12000)]);
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `render: stale\nat: ${f(4 * BAR)}\nentry:\n  supercollider: { source: tone.scd, seed: 1, duration: 0.5 }\n  anchor: absolute\n  at: ${4 * BAR}\n`,
+      );
+      write('markers/after.yaml', `start: { source: s1, position: ${f(12 * BAR)} }\n`);
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, 24000]]);
+      rmSync(join(pkg, 'markers/after.yaml'));
+      // A notes part plays its whole render where nothing follows it, so a
+      // stale bounce can't crop it; with something after it, its window is
+      // its own length, or, left out, where its last note ends, a bar and a
+      // half.
+      write('notes/riff.yaml', 'notes:\n  - {at: [1], length: [1], note: C3}\n  - {at: [2], length: [0, 2], note: D3}\ncontrols: []\nbends: []\n');
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `render: stale\nat: ${f(4 * BAR)}\nentry:\n  notes: riff\n  anchor: absolute\n  at: ${4 * BAR}\n`,
+      );
+      write('tracks/track-2/track.yaml', 'name: track-2\ninstrument: pad\n');
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, undefined]]);
+      // And on past the last note for the voices' 4 s release.
+      write('markers/after.yaml', `start: { source: s1, position: ${f(12 * BAR)} }\n`);
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, BAR + BAR / 2 + 4 * 48000]]);
+      // A notes file with its own rate counts samples: 48000 is 1 s.
+      write('notes/riff.yaml', 'sample_rate: 48000\nlength: 48000\nnotes: []\ncontrols: []\nbends: []\n');
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, 48000 + 4 * 48000]]);
+      rmSync(join(pkg, 'markers/after.yaml'));
+      write('tracks/track-2/track.yaml', 'name: track-2\n');
+      // Wholly in the cut, it plays nothing and still claims its takes.
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `at: ${f(BAR + BAR / 4)}\nduration: ${f(BAR / 4)}\nentry:\n  generative: { prompt: pad, duration_seconds: 10 }\n  anchor: absolute\n  at: ${BAR + BAR / 4}\n  duration: ${BAR / 4}\n`,
+      );
+      expect((await messages()).filter((m) => !m.includes('warning'))).toEqual([]);
+    });
+
+    it('closes up the bars a removal cuts', () => {
+      write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(BAR)}, ${f(2 * BAR)}]\n`);
+      expect(placed()).toEqual([
+        [0, 0],
+        [BAR, 2 * BAR],
+      ]);
+    });
+
+    it('changes the tempo where a replacement does, leaving the audio where it is', () => {
+      write('time/c.yaml', `replaces:\n  - segment: a\n    source: s1\n    range: [${f(BAR)}, ${f(2 * BAR)}]\ntempo: 60\nmeter: { numerator: 4, denominator: 4 }\n`);
+      // One bar at 120 is 3840 ticks.
+      expect(song().time?.tempo).toEqual([
+        { at: 0, bpm: 120 },
+        { at: 3840, bpm: 60 },
+        { at: 3840 + 1920, bpm: 120 },
+      ]);
+      // The audio stays put, so the part still plays as one window.
+      expect(audio('track-1').map((e) => [e.at, e.duration])).toEqual([[0, 3 * BAR]]);
+    });
+
+    it('keeps one meter change where two wait for the same bar line', async () => {
+      // 4/4 from 0 s, 3/4 from 1 s, and 5/4 from 1.5 s, at 120: both
+      // changes wait for the bar line at tick 3840, where the later holds.
+      write('time/a.yaml', `source: s1\nrange: [0, ${f(48000)}]\nat: start\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`);
+      write('time/b.yaml', `source: s1\nrange: [${f(48000)}, ${f(72000)}]\nat: start\ntempo: 120\nmeter: { numerator: 3, denominator: 4 }\n`);
+      write('time/c.yaml', `source: s1\nrange: [${f(72000)}]\nat: start\ntempo: 120\nmeter: { numerator: 5, denominator: 4 }\n`);
+      expect(song().time?.meter).toEqual([
+        { at: 0, numerator: 4, denominator: 4 },
+        { at: 3840, numerator: 5, denominator: 4 },
+      ]);
+      expect((await messages()).filter((m) => !m.includes('warning'))).toEqual([]);
+    });
+
+    it('keeps its tempo and meter when a removal cuts the whole song', async () => {
+      write('time/a.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: start\ntempo: 100\nmeter: { numerator: 3, denominator: 4 }\n`);
+      write('time/r.yaml', `type: removal\nsegment: a\nrange: [0, ${f(BAR)}]\n`);
+      expect(song().time).toEqual({ tempo: [{ at: 0, bpm: 100 }], meter: [{ at: 0, numerator: 3, denominator: 4 }] });
+      expect(audio('track-1')).toEqual([]);
+      expect((await messages()).filter((m) => !m.includes('warning'))).toEqual([]);
+    });
+
+    it('warns of a stretch at another speed, and plays nothing there', async () => {
+      write('time/c.yaml', `replaces:\n  - segment: a\n    source: s1\n    range: [${f(BAR)}, ${f(2 * BAR)}]\ntempo: 156\nmeter: { numerator: 4, denominator: 4 }\nspeed: 1.3\n`);
+      expect(audio('track-1').every((e) => e.at < BAR || e.at >= BAR + Math.round(BAR / 1.3))).toBe(true);
+      expect(await messages()).toContain(
+        'songs/creek.field/time/c.yaml: warning: plays at another speed, which this Field does not play yet — its parts play nothing there',
+      );
+    });
   });
 
   it('reads each marker at its sample, leaving loops and skips to the app', () => {

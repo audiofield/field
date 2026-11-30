@@ -1,11 +1,14 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import { parseDocument } from 'yaml';
+import { readWavHeader } from '../audio/wav.js';
 import { isSlug } from '../ids.js';
 import { SONG_OUTPUT_NAME } from '../labels.js';
 import { labelName } from '../schema/common.js';
-import { playedWindows, type Audio, type Comp, type Loop, type Pick, type Placement } from './arrangement.js';
+import { playedWindows, type Audio, type Comp, type Loop, type Pick, type Placement, type SongSpan } from './arrangement.js';
 import { cableName, SEND_GAIN } from './cable.js';
+import { parseTimeRecord, songOrder, songPieces, type SongOrder, type TimeRecord } from './time.js';
+import { PPQ, RELEASE_TAIL_SECONDS } from '../constants.js';
 import { CHANNEL_BANDS, eqInsert, MASTER_BANDS } from './eq.js';
 import { MeterMap, TempoMap, type MeterEvent } from '../time/tempo.js';
 import { convertFrames, FLICKS_PER_SECOND, framesOf } from './flicks.js';
@@ -122,6 +125,14 @@ function origin(addition: Yaml): { source: string; start: number } {
 
 // The source a song's one addition plays and where it starts on it, as
 // the reader places parts: what a new part's source position counts from.
+// Whether a package's time is the one plain addition every session the
+// app wrote before its first double, cut, or tempo change holds, where a
+// song position is its source position less the addition's start.
+export function plainTime(songDirAbs: string): boolean {
+  const records = yamlNames(join(songDirAbs, 'time')).map((id) => readYaml(join(songDirAbs, 'time', `${id}.yaml`)) ?? {});
+  return records.length <= 1 && records.every((r) => (r['type'] === undefined || r['type'] === 'addition') && r['replaces'] === undefined);
+}
+
 export function songOrigin(songDirAbs: string): { source: string; start: number } {
   const plays = yamlNames(join(songDirAbs, 'time'))
     .map((id) => ({ id, data: readYaml(join(songDirAbs, 'time', `${id}.yaml`)) ?? {} }))
@@ -156,12 +167,6 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   let sourceEnd = Infinity;
   if (additions.length > 0) {
     const plays = additions.filter((a) => a.data['type'] === undefined || a.data['type'] === 'addition');
-    if (plays.length !== additions.length || plays.length > 1 || plays[0]!.data['replaces'] !== undefined) {
-      error(
-        'time',
-        'holds more than one segment — this Field plays a song of one addition, and the full time order is still to come',
-      );
-    }
     const first = [...plays].sort((a, b) => idOrder(a.id, b.id))[0];
     if (first !== undefined) {
       const data = first.data;
@@ -179,10 +184,61 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       }
     }
   }
-  // A position on the source, in flicks, as a song position; outside the
-  // addition's range it plays nowhere.
-  const songFlicks = (onSource: string, position: number): number | undefined =>
-    onSource === source && position >= sourceStart && position < sourceEnd ? position - sourceStart : undefined;
+  // A song of more than one record, a double, a cut, or a change of tempo
+  // or meter, plays its sources through the full time order, as stretches
+  // of song time. A song of one plain addition plays its one stretch as it
+  // always has.
+  const order = additions.length > 1 || additions.some((a) => a.data['type'] === 'removal' || a.data['replaces'] !== undefined)
+    ? timeOrder(at, additions, songRate, { tempo, meter }, warn)
+    : undefined;
+  const songTime =
+    order !== undefined ? songTimeOf(order, { tempo, meter }, warn) : { tempo: [{ at: 0, bpm: tempo }], meter: [{ at: 0, ...meter }] };
+
+  // A position on the source, in flicks, as the song positions it plays
+  // at: outside the addition's range it plays nowhere, and in doubled bars
+  // it plays twice.
+  const songFlicks = (onSource: string, position: number): number[] =>
+    order !== undefined
+      ? order.songPositions(onSource, BigInt(position)).map(Number)
+      : onSource === source && position >= sourceStart && position < sourceEnd
+        ? [position - sourceStart]
+        : [];
+  // A bar as a position on a source, through the song's own maps, where
+  // the stretch that plays it is on that source.
+  const songBars = order !== undefined ? { tempo: new TempoMap(songTime.tempo, FLICKS_PER_SECOND), meter: new MeterMap(songTime.meter) } : undefined;
+  const barOnSource = (position: number[], onSource: string): number | undefined => {
+    try {
+      const onSong = Math.round(songBars!.tempo.ticksToSamples(songBars!.meter.positionTicks(position[0]!, position[1] ?? 1, position[2] ?? 1)));
+      const there = order!.sourcePositionAt(BigInt(onSong));
+      return there !== undefined && there.source === onSource ? Number(there.position) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  // A notes part's length as song time from where it starts in the song,
+  // through the song's own tempo and meter there.
+  const notesClockAt = (songStart: number): NotesClock => {
+    const from = songBars!.tempo.samplesToTicks(songStart);
+    const held = [...songTime.meter].reverse().find((e) => e.at <= from) ?? songTime.meter[0]!;
+    return { meter: held, flicksOf: (ticks) => songBars!.tempo.ticksToSamples(from + ticks) - songStart };
+  };
+  // Where each source plays, as spans of song frames at a rate.
+  const spanCache = new Map<string, SongSpan[]>();
+  const spansOn = (onSource: string, rate: number): SongSpan[] => {
+    const key = `${onSource}\0${rate}`;
+    let spans = spanCache.get(key);
+    if (spans === undefined) {
+      spans = songPieces(order!, onSource, 0n, 1n << 60n, { rate })
+        .filter((piece) => isOne(order!.stretches[piece.stretch]!.speed))
+        .map((piece) => ({
+          shift: Number(piece.songStart - piece.sourceStart),
+          lo: Number(piece.songStart),
+          hi: Number(piece.songEnd),
+        }));
+      spanCache.set(key, spans);
+    }
+    return spans;
+  };
 
   // A position in bars, beats, and ticks, as flicks from the song's start,
   // through the song's one tempo and meter.
@@ -203,10 +259,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     // Field's own keys, which the app reads past.
     ...(songFile['length'] !== undefined ? { length: songFile['length'] } : {}),
     ...(songFile['loop'] !== undefined ? { loop: songFile['loop'] } : {}),
-    time: {
-      tempo: [{ at: 0, bpm: tempo }],
-      meter: [{ at: 0, ...meter }],
-    },
+    time: songTime,
   };
 
   // The output's folder, which moved at version 16.
@@ -332,12 +385,64 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   // parts that hold the entry as the track file wrote it and no comp, so
   // the Field app skips them until it plays their renders. The entry
   // places itself, so a tempo change moves it as field-cli moves it.
-  const trackGenerated = (trackId: string): Yaml[] =>
+  //
+  // In a song of several segments the part sits on its source like any
+  // other, at its `at`, and plays where a stretch plays that: nowhere in a
+  // cut, and in doubled bars only the first time, since a generator
+  // placed twice would need a second name, and its takes go by its name.
+  const trackGenerated = (trackId: string, rate: number): Yaml[] =>
     yamlNames(at(`tracks/${trackId}/parts`))
       .filter((id) => winners.get(id) === `tracks/${trackId}/parts/${id}.yaml`)
-      .map((id) => readYaml(at(`tracks/${trackId}/parts/${id}.yaml`)) ?? {})
-      .filter((data) => data['comp'] === undefined && Object.keys(map(data['entry'])).length > 0)
-      .map((data) => map(data['entry']));
+      .map((id) => ({ file: `tracks/${trackId}/parts/${id}.yaml`, data: readYaml(at(`tracks/${trackId}/parts/${id}.yaml`)) ?? {} }))
+      .filter(({ data }) => data['comp'] === undefined && Object.keys(map(data['entry'])).length > 0)
+      .flatMap(({ file, data }) => {
+        const entry = map(data['entry']);
+        if (order === undefined) return [entry];
+        // The window on its source, in frames, as the time order plays it:
+        // its first piece, read from where that piece starts in it.
+        const from = int(data['at']) ?? 0;
+        const length = int(data['duration']);
+        const start = framesOf(from, rate);
+        // With no window of its own, it reaches as far as its render does by
+        // its current recipe, where the package says how far that is.
+        const clock = notesClockAt(songFlicks(str(data['source']) ?? 's1', from)[0] ?? 0);
+        const inferred = length === undefined ? renderFacts(at, trackId, data, rate, clock).flicks : undefined;
+        const end =
+          length !== undefined ? framesOf(from + length, rate) : inferred !== undefined ? framesOf(from + inferred, rate) : Number.MAX_SAFE_INTEGER;
+        const pieces = songPieces(order, str(data['source']) ?? 's1', BigInt(start), BigInt(end), { rate }).filter((piece) =>
+          isOne(order.stretches[piece.stretch]!.speed),
+        );
+        const first = pieces[0];
+        const { anchor: _anchor, at: _at, duration: _duration, source_offset: offset, ...rest } = entry;
+        // Cut, it plays nothing, and its entry stays, muted, so its takes
+        // are still its own.
+        if (first === undefined) {
+          warn(file, "sits where the song's time cuts, so it plays nowhere");
+          return [{ ...rest, anchor: 'absolute', at: 0, ...(offset !== undefined ? { source_offset: offset } : {}), mute: true }];
+        }
+        const whole = first.sourceStart === BigInt(start) && (end === Number.MAX_SAFE_INTEGER || first.sourceEnd === BigInt(end));
+        if (pieces.length > 1 || !whole) {
+          warn(file, "crosses where the song's time cuts or repeats it, which this Field plays only up to the first edit");
+        }
+        // The span its first piece skips counts the render's own frames,
+        // as its offset into it does.
+        const fileRate = renderFacts(at, trackId, data, rate, clock).rate ?? rate;
+        const skipped = Math.round(((Number(first.sourceStart) - start) * fileRate) / rate) + (int(offset) ?? 0);
+        // With no window of its own and nothing after it in the song, it
+        // plays its whole render, whatever this build makes of it, so no
+        // length read from an older build can crop it.
+        const last = framesOf(Number(order.length), rate);
+        const open = length === undefined && pieces.length === 1 && Number(first.songEnd) >= last;
+        return [
+          {
+            ...rest,
+            anchor: 'absolute',
+            at: Number(first.songStart),
+            ...(open ? {} : { duration: Number(first.songEnd - first.songStart) }),
+            ...(skipped !== 0 ? { source_offset: skipped } : {}),
+          },
+        ];
+      });
 
   const sendsOf = new Map<string, SendInsert[]>();
   for (const id of tracks) {
@@ -358,7 +463,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     const inserts = channelInserts(at, `tracks/${id}`, false, warn, error, sends);
     const lanes = lanesOf(id, id);
     const audioInputs = trackAudio(id, rate);
-    const generated = trackGenerated(id);
+    const generated = trackGenerated(id, rate);
     out.push({
       path,
       data: {
@@ -398,10 +503,11 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     if (data === undefined || (data['type'] !== undefined && data['type'] !== 'marker')) continue;
     const start = map(data['start']);
     const position = int(start['position']);
-    const onSong = position !== undefined ? songFlicks(str(start['source']) ?? 's1', position) : undefined;
-    if (onSong === undefined) continue;
+    if (position === undefined) continue;
     const name = data['name'] === undefined ? undefined : String(data['name']).trim().slice(0, 60);
-    markers.push({ at: framesOf(onSong, songRate), ...(name ? { name } : {}) });
+    for (const onSong of songFlicks(str(start['source']) ?? 's1', position)) {
+      markers.push({ at: framesOf(onSong, songRate), ...(name ? { name } : {}) });
+    }
   }
   markers.sort((a, b) => (a['at'] as number) - (b['at'] as number));
 
@@ -505,7 +611,12 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       compPlacements.set(compId, { children: children.map((c) => c.p), picks });
     }
 
-    const songEndFrames = Number.isFinite(sourceEnd) ? framesOf(sourceEnd - sourceStart, rate) : Infinity;
+    const songEndFrames = order === undefined && Number.isFinite(sourceEnd) ? framesOf(sourceEnd - sourceStart, rate) : Infinity;
+    // Each part's source, which says where it plays in a song of several
+    // segments.
+    const sourceOf = new Map<string, string>();
+    const spansOf = (p: Placement): SongSpan[] =>
+      order !== undefined ? spansOn(sourceOf.get(p.id) ?? 's1', rate) : [{ shift: 0, lo: 0, hi: songEndFrames }];
     const parts: { raised: [number, string, string]; p: Placement; over: Pick[]; fades: [number, number] }[] = [];
     for (const id of yamlNames(at(`tracks/${trackId}/parts`))) {
       if (winners.get(id) !== `tracks/${trackId}/parts/${id}.yaml`) continue;
@@ -524,15 +635,20 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       // where the song begins, and nothing past `sourceEnd` plays. A part
       // anchored to its bar is placed by its bar, which counts from where
       // the addition starts its bars, and its `at` is only kept in step.
-      if ((str(data['source']) ?? 's1') !== source) continue;
+      const partSource = str(data['source']) ?? 's1';
+      if (order === undefined && partSource !== source) continue;
+      sourceOf.set(id, partSource);
       const bar = data['anchor'] === 'bar' ? barPosition(data['bar']) : undefined;
-      const atBar = bar !== undefined ? barFlicks(bar) : undefined;
+      // In a song of several segments a bar counts through the song's
+      // tempo and meter, and the part sits on its source where that bar
+      // plays.
+      const atBar = bar === undefined ? undefined : order === undefined ? barFlicks(bar) : barOnSource(bar, partSource);
       // A bar the song's meter doesn't have, say beat 4 after the meter
       // became 3/4, places nothing, and the part's `at` still does.
       if (bar !== undefined && atBar === undefined) {
         warn(file, `is anchored to bar ${bar.join('.')}, which the song's meter doesn't have, so it plays at its \`at\``);
       }
-      const onSong = atBar ?? (int(data['at']) ?? 0) - sourceStart;
+      const onSong = atBar ?? (int(data['at']) ?? 0) - (order === undefined ? sourceStart : 0);
       const raised = map(data['raised']);
       const stamp = Date.parse(String(raised['at']));
       parts.push({
@@ -557,11 +673,15 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
           // On the part's source, like its position: song frames are the
           // source less where the song's stretch of it starts, and nothing
           // past the stretch plays.
-          .map((o) => ({
-            from: Math.max(0, toFrames(int(o['from'])! - sourceStart)),
-            to: Math.min(songEndFrames, toFrames(int(o['to'])! - sourceStart)),
-            id,
-          }))
+          .flatMap((o) =>
+            order === undefined
+              ? [{ from: Math.max(0, toFrames(int(o['from'])! - sourceStart)), to: Math.min(songEndFrames, toFrames(int(o['to'])! - sourceStart)), id }]
+              : spansOn(partSource, rate).map((span) => ({
+                  from: Math.max(span.lo, toFrames(int(o['from'])!) + span.shift),
+                  to: Math.min(span.hi, toFrames(int(o['to'])!) + span.shift),
+                  id,
+                })),
+          )
           .filter((o) => o.from < o.to),
       });
     }
@@ -581,18 +701,25 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       parts.flatMap((p) => p.over),
       { comps: compPlacements, audio, missing, capped },
       Math.round(0.005 * rate),
-      songEndFrames,
+      spansOf,
     );
     for (const { p, fades } of parts) {
       if (fades[0] === 0 && fades[1] === 0) continue;
       const start = p.at + p.slip;
       const end = p.duration !== undefined ? start + p.duration : undefined;
+      // Where the part starts and ends in the song: once in a song of one
+      // segment, and each time a stretch plays its edge in several.
+      const spans = spansOf(p);
+      const starts = new Set(spans.filter((s) => start + s.shift >= s.lo && start + s.shift < s.hi).map((s) => start + s.shift));
+      const ends = new Set(
+        end === undefined ? [] : spans.filter((s) => end + s.shift > s.lo && end + s.shift <= s.hi).map((s) => end + s.shift),
+      );
       // Only the windows this part plays: another part raised over it may
       // play where it starts or ends, and its fades aren't that part's.
       for (const w of windows) {
         if (w.part !== p.id) continue;
-        if (w.at === start) w.fadeIn = Math.max(w.fadeIn, fades[0]);
-        if (end !== undefined && w.at + w.duration === end) w.fadeOut = Math.max(w.fadeOut, fades[1]);
+        if (starts.has(w.at)) w.fadeIn = Math.max(w.fadeIn, fades[0]);
+        if (ends.has(w.at + w.duration)) w.fadeOut = Math.max(w.fadeOut, fades[1]);
         if (w.fadeIn + w.fadeOut > w.duration) w.fadeOut = Math.max(0, w.duration - w.fadeIn);
       }
     }
@@ -620,6 +747,218 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         };
       });
   }
+}
+
+const isOne = (f: { numerator: bigint; denominator: bigint }) => f.numerator === f.denominator;
+
+// What a generated entry's render is, where the package says, by its
+// current recipe before any render a build bounced, which names the
+// recipe it was built from and may be older: a chosen variant's file, a
+// SuperCollider render's declared length, or a notes part's own length,
+// through the song's first tempo and meter, since the order isn't built
+// yet. Only where none of those says is the bounced render's length used.
+// For a part with no window of its own, it gives how long the part plays:
+// what's left of the render after the entry's read, in flicks.
+function renderFacts(
+  at: (rel: string) => string,
+  track: string,
+  part: Yaml,
+  trackRate: number,
+  clock: NotesClock,
+): { rate?: number; flicks?: number } {
+  const entry = map(part['entry']);
+  const id = str(entry['id']);
+  const name = id !== undefined ? `${track}-${id}` : track;
+  const header = (rel: string): { frames: number; rate: number } | undefined => {
+    try {
+      const h = readWavHeader(at(rel));
+      return { frames: h.frames, rate: h.sampleRate };
+    } catch {
+      return undefined;
+    }
+  };
+  let render: { frames: number; rate: number } | undefined;
+  if (entry['generative'] !== undefined) {
+    const record = readYaml(at(`audio/${name}/variants.yaml`)) ?? {};
+    const chosen = int(record['chosen']);
+    const file = str(chosen !== undefined ? map(list(record['variants'])[chosen - 1])['file'] : undefined);
+    if (file !== undefined) render = header(file);
+  }
+  const seconds = num(map(entry['supercollider'])['duration']);
+  if (render === undefined && seconds !== undefined) render = { frames: Math.round(seconds * trackRate), rate: trackRate };
+  const notes = str(entry['notes']);
+  if (render === undefined && notes !== undefined) {
+    // A notes file with its own rate counts samples; one without counts
+    // ticks, through the tempo where the part plays. Its render runs on
+    // past the last note for the voices to release.
+    const file = readYaml(at(`notes/${notes}.yaml`)) ?? {};
+    const own = num(file['sample_rate']);
+    const length = notesTicks(file, clock.meter);
+    if (length !== undefined) {
+      const flicks = (own !== undefined && own > 0 ? (length * FLICKS_PER_SECOND) / own : clock.flicksOf(length)) + RELEASE_TAIL_SECONDS * FLICKS_PER_SECOND;
+      render = { frames: Math.round((flicks * trackRate) / FLICKS_PER_SECOND), rate: trackRate };
+    }
+  }
+  // A key names a file in renders/, and nothing outside it.
+  const key = str(part['render']);
+  if (render === undefined && key !== undefined && /^[A-Za-z0-9_-]+$/.test(key)) render = header(`renders/${key}.wav`);
+  if (render === undefined) return {};
+  const read = (int(entry['source_offset']) ?? 0) - (int(entry['slip']) ?? 0);
+  return { rate: render.rate, flicks: Math.round((Math.max(0, render.frames - read) * FLICKS_PER_SECOND) / render.rate) };
+}
+
+// How a notes part's musical length becomes song time: the meter its
+// bars count in, and its ticks as flicks from where the part starts.
+interface NotesClock {
+  meter: { numerator: number; denominator: number };
+  flicksOf: (ticks: number) => number;
+}
+
+// A notes file's length in ticks: its `length`, or, left out, where its
+// last note ends, as a notes file documents.
+function notesTicks(file: Yaml, meter: { numerator: number; denominator: number }): number | undefined {
+  if (file['length'] !== undefined) return spanTicks(file['length'], meter);
+  const ends = list(file['notes']).map((raw) => {
+    const note = map(raw);
+    const start = positionTicks(note['at'], meter);
+    const length = spanTicks(note['length'], meter);
+    return start !== undefined && length !== undefined ? start + length : undefined;
+  });
+  return ends.length > 0 && ends.every((e) => e !== undefined) ? Math.max(...(ends as number[])) : undefined;
+}
+
+// A position in ticks, or as bar, beat, and tick, each counted from 1.
+function positionTicks(at: unknown, meter: { numerator: number; denominator: number }): number | undefined {
+  if (int(at) !== undefined) return int(at);
+  if (!Array.isArray(at) || at.length === 0 || !at.every((v) => Number.isSafeInteger(v) && (v as number) >= 1)) return undefined;
+  const [bar, beat = 1, tick = 1] = at as number[];
+  return spanTicks([bar! - 1, beat - 1, tick - 1], meter);
+}
+
+// A length in ticks, or as bars, beats, and ticks in a meter.
+function spanTicks(length: unknown, meter: { numerator: number; denominator: number }): number | undefined {
+  if (int(length) !== undefined) return int(length);
+  if (!Array.isArray(length) || length.length === 0 || !length.every((v) => Number.isSafeInteger(v) && (v as number) >= 0)) return undefined;
+  const [bars, beats = 0, ticks = 0] = length as number[];
+  const beat = (PPQ * 4) / meter.denominator;
+  return bars! * beat * meter.numerator + beats * beat + ticks;
+}
+
+// The song's time order from its records, with the extent each source
+// plays to when an addition's range names no end: the furthest end of a
+// part or a marker on it, as the app finds it.
+function timeOrder(
+  at: (rel: string) => string,
+  additions: { id: string; data: Yaml }[],
+  songRate: number,
+  first: { tempo: number; meter: { numerator: number; denominator: number } },
+  warn: Report,
+): SongOrder {
+  // Before the order exists, a notes part's length counts at the slowest
+  // tempo any record holds, so its reach is never short of where it plays.
+  const slowest = Math.min(first.tempo, ...additions.map((a) => fraction(a.data['tempo']) ?? first.tempo));
+  const bound: NotesClock = { meter: first.meter, flicksOf: (ticks) => (ticks * 60 * FLICKS_PER_SECOND) / (slowest * PPQ) };
+  const records: TimeRecord[] = [];
+  for (const { id, data } of additions) {
+    const record = parseTimeRecord(id, data);
+    if (record === undefined) continue;
+    if ('error' in record) {
+      warn(`time/${id}.yaml`, `${record.error}, so the Field app opens the song read-only`);
+      continue;
+    }
+    records.push(record);
+  }
+  const extent = new Map<string, bigint>();
+  const reach = (onSource: string, end: number | undefined) => {
+    if (end === undefined) return;
+    const now = extent.get(onSource);
+    if (now === undefined || BigInt(end) > now) extent.set(onSource, BigInt(end));
+  };
+  for (const track of folders(at('tracks'))) {
+    for (const id of yamlNames(at(`tracks/${track}/parts`))) {
+      const part = readYaml(at(`tracks/${track}/parts/${id}.yaml`)) ?? {};
+      const start = int(part['at']) ?? 0;
+      // A generated part with no window of its own plays its whole render.
+      const own = num(readYaml(at(`tracks/${track}/track.yaml`))?.['rate']);
+      const trackRate = own !== undefined && RATES.has(own) ? own : songRate;
+      const length = int(part['duration']) ?? (part['comp'] === undefined ? renderFacts(at, track, part, trackRate, bound).flicks : undefined);
+      reach(str(part['source']) ?? 's1', start + (length ?? 0));
+    }
+  }
+  for (const id of yamlNames(at('markers'))) {
+    const start = map(readYaml(at(`markers/${id}.yaml`))?.['start']);
+    reach(str(start['source']) ?? 's1', int(start['position']));
+  }
+  const order = songOrder(records, (onSource) => extent.get(onSource));
+  for (const s of order.stretches) {
+    if (!isOne(s.speed)) warn(`time/${s.segment}.yaml`, 'plays at another speed, which this Field does not play yet — its parts play nothing there');
+  }
+  return order;
+}
+
+// The song's tempo and meter as events at each stretch's start, in ticks
+// through the tempo before it. A meter change off a bar line of the meter
+// before it moves to the next bar line, since a meter changes on a bar.
+function songTimeOf(
+  order: SongOrder,
+  first: { tempo: number; meter: { numerator: number; denominator: number } },
+  warn: Report,
+): { tempo: { at: number; bpm: number }[]; meter: MeterEvent[] } {
+  const tempo: { at: number; bpm: number }[] = [];
+  const meter: MeterEvent[] = [];
+  let ticks = 0;
+  let rounded = false;
+  const toTicks = (s: { tempo: { numerator: bigint; denominator: bigint } }, length: bigint): { ticks: number; exact: boolean } => {
+    const n = length * s.tempo.numerator * BigInt(PPQ);
+    const d = 60n * 705_600_000n * s.tempo.denominator;
+    const whole = (n * 2n + d) / (2n * d);
+    // A tick is hundreds of thousands of flicks, so a join written from
+    // ticks rounds by a flick at most; anything further is off the grid.
+    const back = (whole * d * 2n + s.tempo.numerator * BigInt(PPQ)) / (2n * s.tempo.numerator * BigInt(PPQ));
+    return { ticks: Number(whole), exact: back - length <= 1n && length - back <= 1n };
+  };
+  for (const s of order.stretches) {
+    // Stretches shorter than a tick can start on one, so the last change
+    // at a tick is the one that holds there.
+    const bpm = Number(s.tempo.numerator) / Number(s.tempo.denominator);
+    const last = tempo[tempo.length - 1];
+    if (last !== undefined && last.at === ticks) last.bpm = bpm;
+    else if (last === undefined || last.bpm !== bpm) tempo.push({ at: ticks, bpm });
+    const m = meter[meter.length - 1];
+    if (m === undefined) meter.push({ at: 0, ...s.meter });
+    else if (m.numerator !== s.meter.numerator || m.denominator !== s.meter.denominator) {
+      // Measured from the meter that holds before this one, since a
+      // change already waiting at the next bar line gives way to it.
+      const held = m.at > ticks && meter.length > 1 ? meter[meter.length - 2]! : m;
+      const bar = (held.numerator * PPQ * 4) / held.denominator;
+      const onBar = Math.ceil((ticks - held.at) / bar) * bar + held.at;
+      if (onBar !== ticks) warn(`time/${s.segment}.yaml`, "changes the meter off a bar line, which this Field changes at the next bar");
+      if (m.at >= onBar && meter.length > 1) meter[meter.length - 1] = { at: onBar, ...s.meter };
+      else meter.push({ at: onBar, ...s.meter });
+    }
+    // Bars begin at the stretch's downbeat; one that isn't on field-cli's
+    // bar line can't be shown.
+    const current = meter[meter.length - 1]!;
+    const barTicks = (current.numerator * PPQ * 4) / current.denominator;
+    if (s.downbeat !== s.sourceStart && s.entry === 0) {
+      const offset = toTicks(s, s.downbeat - s.sourceStart);
+      if (!offset.exact || (ticks + offset.ticks - current.at) % barTicks !== 0) {
+        warn(`time/${s.segment}.yaml`, 'starts its bars off the segment start, which this Field does not show yet');
+      }
+    }
+    // The stretch's length in ticks: its flicks at its tempo, as heard.
+    const length = toTicks(s, s.songLength);
+    if (!length.exact) rounded = true;
+    ticks += length.ticks;
+  }
+  if (rounded) warn('time', 'joins segments off a tick, which this Field rounds to the nearest');
+  // A song every stretch of which a removal cut plays nothing, at the
+  // tempo and meter it was made with.
+  if (tempo.length === 0) tempo.push({ at: 0, bpm: first.tempo });
+  if (meter.length === 0) meter.push({ at: 0, ...first.meter } as MeterEvent);
+  // Two changes waiting at one bar line leave the later.
+  const meters = meter.filter((e, i) => i + 1 === meter.length || meter[i + 1]!.at !== e.at);
+  return { tempo, meter: meters };
 }
 
 // A part's `bar`: one to three positive whole numbers, bar, beat, and tick,

@@ -75,6 +75,13 @@ describe('recording into a song package', () => {
     expect(recordNodeFor(loadProject(root), '//songs/creek/track:bass')).toMatchObject({ trackName: 'bass', node: 'bass' });
   });
 
+  it("refuses to arm a track in a song whose bars the Field app doubled, cut, or retimed", () => {
+    write('time/b.yaml', 'type: removal\nsegment: a\nrange: [705600000, 1411200000]\n');
+    expect(() => recordNodeFor(loadProject(root), '//songs/creek/track:bass')).toThrow(
+      "creek's bars were doubled, cut, or retimed in the Field app, and a take can't land through its time order yet",
+    );
+  });
+
   it('lands a take as audio of its own, placed where it was heard, on top of the track', async () => {
     const landed = await landTake(root, transaction('take-20260907-100000', 48000));
     // 48000 less the 120 samples of round-trip latency

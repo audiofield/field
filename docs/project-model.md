@@ -219,7 +219,20 @@ warns about each one, naming its file. The song still builds without it:
 - an import that isn't a WAV file.
 
 A song of more than one segment, such as one whose bars the app doubled
-or cut, fails `field check`, because Field can't place its parts yet.
+or cut, or whose tempo it changed, plays through the app's full time
+order (song-packages.md §9.10):
+
+- **Each part** plays wherever a stretch plays its source, so a part in
+  doubled bars plays twice and one in a cut range plays nowhere.
+- **Each marker** shows at every place a stretch plays it.
+- **The song's `time:`** has a tempo and a meter event at the start of
+  each stretch that changes one. A meter change off a bar line moves to
+  the next bar line, with a warning.
+- **A part anchored to its bar** is placed by that bar through the
+  song's tempo and meter.
+
+A stretch at another speed, which STRETCH writes, plays nothing yet,
+and `field check` warns of it.
 
 Every song is moving to the package layout (song-packages.md §9). Today
 `field song convert <song>` rewrites one of Field's songs as a package,
@@ -234,7 +247,7 @@ hold yet:
 - a cable to or from the output, with one end, with a level or a window
   on its receive, or that sends above +6 dB or below -96 dB, the app's
   range;
-- a tempo or meter change, and a track's own `time:`;
+- a tempo ramp, and a track's own `time:`;
 - an `audio:` placement that loops, that pans inside its track, that
   overlaps another on its track, or that plays a shared asset.
 
@@ -266,6 +279,10 @@ Field keeps what only it has in keys and files the app reads past:
   committed file, is its SHA-256. A build replaces the render when the
   key changes, keeps the part's `at` and `duration` in step with the
   song's tempo, and removes a render no part names.
+- The song's tempo and meter are one plain addition of `s1` for each
+  stretch between their changes, `time/a.yaml`, `time/a-0002.yaml`, and on,
+  all at the start so they play in that order. A stretch that starts
+  inside a bar names the next bar line as its `downbeat`.
 - A cable is a send insert at the end of the chain it taps, before
   the first insert for `pre` and after the last for `post`, with one
   receive for each lane that plays its track.

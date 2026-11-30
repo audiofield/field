@@ -1,5 +1,7 @@
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
+import { RELEASE_TAIL_SECONDS } from '../constants.js';
+export { RELEASE_TAIL_SECONDS };
 import { sha256File } from '../hash.js';
 import { knobFileFor, knobsCopy, KnobsError, loadKnobs } from '../keys/knobs.js';
 import { renderEvents, type ResolvedNotes } from '../schema/notes.js';
@@ -32,10 +34,6 @@ export interface VoiceRenderSpec {
   events: ResolvedNotes;
 }
 
-// Rendered past the notes' end, so the last notes' release is heard. A
-// fixed tail rather than one per instrument: the voice contract carries no
-// release time.
-export const RELEASE_TAIL_SECONDS = 4;
 
 const HARNESS = ['voice-render.scd', 'voice-load.scd', 'voicer.scd'];
 

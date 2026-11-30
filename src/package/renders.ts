@@ -6,7 +6,7 @@ import type { BuildOutcome } from '../graph/build.js';
 import { formatLabel } from '../labels.js';
 import type { LoadedProject } from '../model/project.js';
 import { MeterMap, TempoMap } from '../time/tempo.js';
-import { yamlNames } from './read.js';
+import { plainTime, yamlNames } from './read.js';
 import { generatedPlacement, yamlText } from './write.js';
 
 // After a build, each song package's generated parts record the key of
@@ -22,6 +22,9 @@ export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]):
     if (song.package === undefined || song.time === undefined) continue;
     const dir = join(project.root, song.dir);
     const songRate = song.song?.data.rate ?? project.manifest?.data.sample_rate ?? 48000;
+    // In a song whose time was edited, a part's `at` is its place on its
+    // source, which the entry as loaded no longer says, so it stays.
+    const plain = plainTime(dir);
     const named = new Set<string>();
     for (const track of song.tracks) {
       const folder = join(dir, 'tracks', track.data.name, 'parts');
@@ -66,7 +69,7 @@ export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]):
         const { render: _render, anchor: _anchor, bar: _bar, at: _at, duration: _duration, ...rest } = part;
         const next = yamlText({
           ...(key !== undefined ? { render: key } : {}),
-          ...(entry !== undefined
+          ...(entry !== undefined && plain
             ? generatedPlacement(entry, tempoMap, meterMap, rate)
             : Object.fromEntries(Object.entries({ anchor: _anchor, bar: _bar, at: _at, duration: _duration }).filter(([, v]) => v !== undefined))),
           ...rest,

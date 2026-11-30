@@ -8,7 +8,7 @@ import { isHostedInsert, type Asset, type EqBand, type InputEntry, type Insert, 
 import { MeterMap, musicalPosition, TempoMap } from '../time/tempo.js';
 import { cableName, SEND_GAIN } from './cable.js';
 import { CHANNEL_BANDS } from './eq.js';
-import { flicksOf } from './flicks.js';
+import { FLICKS_PER_SECOND, flicksOf } from './flicks.js';
 
 // A song written as a song package (song-packages.md §9): the files the
 // Field app reads, holding everything the song's own layout held that the
@@ -125,11 +125,9 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
   const songRate = song.song?.data.rate ?? projectRate;
   const time = song.time;
   if (time === undefined) throw new Unwritable(`${song.dir} has no time: to write`);
-  if (time.tempo.length > 1 || time.meter.length > 1 || time.tempo[0]!.ramp !== undefined) {
-    refuse(`${song.dir}/song.yaml`, "changes tempo or meter, which Field doesn't write as segments yet");
+  if (time.tempo.some((e) => e.ramp !== undefined)) {
+    refuse(`${song.dir}/song.yaml`, "ramps its tempo, which Field doesn't write as segments yet");
   }
-  const tempo = time.tempo[0]!;
-  const meter = time.meter[0]!;
 
   const songData = song.song!.data;
   files.set(
@@ -145,10 +143,7 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
       ...(songData.loop !== undefined ? { loop: songData.loop } : {}),
     }),
   );
-  files.set(
-    'time/a.yaml',
-    yamlText({ source: 's1', range: [0], at: 'start', tempo: tempo.bpm, meter: { numerator: meter.numerator, denominator: meter.denominator } }),
-  );
+  for (const [path, record] of timeRecords(time)) files.set(path, yamlText(record));
 
   const assets = new Map((song.assets?.data.assets ?? []).map((a) => [a.name, a]));
   const written = new Set<string>();
@@ -434,6 +429,41 @@ export function generatedPlacement(entry: InputEntry, tempoMap: TempoMap, meterM
     at: start,
     ...(end !== undefined ? { duration: end - start } : {}),
   };
+}
+
+// The song's time as the app's segments: one plain addition of s1 for
+// each stretch between tempo and meter events, all at the start, so they
+// play in id order, a, a-0002, a-0003, and the last open to the end. Song and
+// source positions are then the same, so every part sits where it plays.
+// A stretch that starts inside a bar names the next bar line as its
+// downbeat, so the app's bars fall where field-cli's do.
+function timeRecords(time: NonNullable<LoadedSong['time']>): [string, Record<string, unknown>][] {
+  const tempoMap = new TempoMap(time.tempo, FLICKS_PER_SECOND);
+  const meterMap = new MeterMap(time.meter);
+  const flicks = (ticks: number) => Math.round(tempoMap.ticksToSamples(ticks));
+  const bounds = [...new Set([...time.tempo.map((e) => e.at), ...time.meter.map((e) => e.at)])].sort((a, b) => a - b);
+  // The app orders segments at the start by their ids as text, so each
+  // number is padded to one width: a-0002 comes before a-0010.
+  const width = Math.max(4, String(bounds.length).length);
+  return bounds.map((at, k) => {
+    const tempo = [...time.tempo].reverse().find((e) => e.at <= at)!;
+    const meter = [...time.meter].reverse().find((e) => e.at <= at)!;
+    const start = flicks(at);
+    const end = k + 1 < bounds.length ? flicks(bounds[k + 1]!) : undefined;
+    const [bar, beat, tick] = meterMap.position(at);
+    const downbeat = beat === 1 && tick === 1 ? start : flicks(meterMap.positionTicks(bar + 1));
+    return [
+      `time/${k === 0 ? 'a' : `a-${String(k + 1).padStart(width, '0')}`}.yaml`,
+      {
+        source: 's1',
+        range: end !== undefined ? [start, end] : [start],
+        at: 'start',
+        tempo: tempo.bpm,
+        meter: { numerator: meter.numerator, denominator: meter.denominator },
+        ...(downbeat !== start ? { downbeat } : {}),
+      },
+    ];
+  });
 }
 
 // An insert's file, at `position` in its chain.
