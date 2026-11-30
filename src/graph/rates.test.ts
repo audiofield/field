@@ -2,23 +2,30 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { scaffoldSong } from '../commands/create.js';
+import { createSong, scaffoldSong } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { buildLabels, explainLabel, queryDeps } from '../commands/build.js';
 import { loadProject } from '../model/project.js';
 import { readWavHeader, writeWavFloat32 } from '../audio/wav.js';
+import { compactSong, writeCompactSong, type CompactTexts } from '../testing/compact-song.js';
 
 // Multi-rate step 3: `rate:` on tracks, and conversion nodes minted at
 // the edges (multi-rate.md decisions 3, 4, 6). The project scaffolds at
 // 48 kHz, so 44.1 kHz is the foreign rate throughout.
 
 let root: string;
+// The song's song.yaml, if not the default, and its tracks, which each
+// writeTrack writes as the package.
+let song: string | undefined;
+let tracks: Record<string, string[]>;
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-rates-'));
   init({ dir: root, name: 'test-album' });
-  scaffoldSong(root, 'creek');
+  createSong(root, 'creek');
+  song = undefined;
+  tracks = {};
 });
 
 afterEach(() => {
@@ -35,11 +42,29 @@ async function importTone(name: string, rate: number, seconds = 0.1): Promise<vo
   rmSync(src);
 }
 
+const texts = (): CompactTexts => ({ ...(song !== undefined ? { song } : {}), tracks });
+
 function writeTrack(name: string, body: string[]): void {
-  writeFileSync(
-    join(root, `songs/creek/tracks/${name}.yaml`),
-    [`name: ${name}`, ...body, ''].join('\n'),
-  );
+  tracks[name] = body;
+  writeCompactSong(root, 'creek', texts());
+}
+
+// The song in the one-file-per-track layout, songs/creek/, for what a
+// package can't hold: it replaces the package, and oldTrack writes its
+// track files.
+function oldLayout(): void {
+  rmSync(join(root, 'songs/creek.field'), { recursive: true, force: true });
+  scaffoldSong(root, 'creek');
+}
+function oldTrack(name: string, body: string[]): void {
+  writeFileSync(join(root, `songs/creek/tracks/${name}.yaml`), [`name: ${name}`, ...body, ''].join('\n'));
+}
+
+// The song's diagnostics with this track, read in memory, for a value a
+// package can't hold.
+function diagnosticsWith(name: string, body: string[]) {
+  tracks[name] = body;
+  return compactSong(root, 'creek', texts()).project.diagnostics;
 }
 
 describe('rate: on tracks (decision 3)', () => {
@@ -47,10 +72,9 @@ describe('rate: on tracks (decision 3)', () => {
     writeTrack('bed', ['rate: 44100']);
     expect(loadProject(root).diagnostics).toEqual([]);
 
-    writeTrack('bed', ['rate: 49000']);
     // The refusal names the set, like every other refusal here — a raw
     // "Invalid input" does not say what a rate may be (#112 review).
-    const messages = loadProject(root).diagnostics.map((d) => d.message);
+    const messages = diagnosticsWith('bed', ['rate: 49000']).map((d) => d.message);
     expect(
       messages.some((m) => m.includes('one of 44100, 48000, 88200, 96000, 176400, 192000')),
     ).toBe(true);
@@ -59,8 +83,7 @@ describe('rate: on tracks (decision 3)', () => {
   it('refuses rate: on the song output track', () => {
     // The output is the song, and the song's rate is song.yaml's (or
     // project.yaml's) — a field with one correct value should not exist.
-    writeTrack('master', ['rate: 44100']);
-    expect(loadProject(root).diagnostics.map((d) => d.message).join('\n')).toContain(
+    expect(diagnosticsWith('master', ['rate: 44100']).map((d) => d.message).join('\n')).toContain(
       'rate: in song.yaml (or sample_rate in project.yaml) is that choice',
     );
   });
@@ -71,11 +94,7 @@ describe('rate: on tracks (decision 3)', () => {
     // 48 kHz import becomes the foreign rate — the edge converts to the
     // song's 44100, not the project's 48000, for a track with no
     // `rate:` of its own.
-    const song = readFileSync(join(root, 'songs/creek/song.yaml'), 'utf8');
-    writeFileSync(
-      join(root, 'songs/creek/song.yaml'),
-      song.replace('name: creek', 'name: creek\nrate: 44100'),
-    );
+    song = 'rate: 44100\n';
     await importTone('pad', 48000);
     writeTrack('bed', ['inputs:', '  - audio: pad', '    anchor: absolute', '    at: 0']);
     expect(queryDeps(root, 'deps(//songs/creek/track:bed)')).toEqual([
@@ -180,15 +199,18 @@ describe('conversion at the edge (decision 4)', () => {
     // decision 5 records all-or-none); the edge then answers from the
     // header itself. Killing the header fallback leaves this stem
     // unconverted and the build refuses at execute.
+    // A package's ledger row is its audio's audio.yaml, which always
+    // holds the file's facts, so a ledger without them is the
+    // one-file-per-track layout's.
+    oldLayout();
     await importTone('pad', 44100);
     const ledger = join(root, 'songs/creek/assets.yaml');
-    const { readFileSync } = await import('node:fs');
     const stripped = readFileSync(ledger, 'utf8')
       .split('\n')
       .filter((l) => !/^\s+(sample_rate|bit_depth|channels|frames):/.test(l))
       .join('\n');
     writeFileSync(ledger, stripped);
-    writeTrack('bed', ['inputs:', '  - audio: pad', '    anchor: absolute', '    at: 0']);
+    oldTrack('bed', ['inputs:', '  - audio: pad', '    anchor: absolute', '    at: 0']);
     expect(queryDeps(root, 'deps(//songs/creek/track:bed)')).toContain(
       '//songs/creek/convert:pad-48000',
     );
@@ -259,8 +281,10 @@ describe('conversion at the edge (decision 4)', () => {
   });
 
   it('scales a looping clip\'s read offset the same way', async () => {
+    // A package's loop can't hold a file at another rate than its track's.
+    oldLayout();
     await importTone('pad', 44100, 2);
-    writeTrack('bed', [
+    oldTrack('bed', [
       'inputs:',
       '  - audio: pad',
       '    anchor: absolute',
@@ -282,7 +306,7 @@ describe('conversion at the edge (decision 4)', () => {
     // conversion changes it, and the converted count exists only after
     // the conversion renders.
     await importTone('pad', 44100);
-    writeTrack('bed', [
+    const diagnostics = diagnosticsWith('bed', [
       'inputs:',
       '  - audio: pad',
       '    anchor: absolute',
@@ -291,7 +315,7 @@ describe('conversion at the edge (decision 4)', () => {
       '    loop:',
       '      enabled: true',
     ]);
-    expect(loadProject(root).diagnostics.map((d) => d.message).join('\n')).toContain(
+    expect(diagnostics.map((d) => d.message).join('\n')).toContain(
       'set loop.every: the edge conversion changes its length',
     );
   });

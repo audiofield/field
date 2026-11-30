@@ -1,13 +1,14 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { scaffoldSong } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { buildLabels, explainLabel, explanationJson, projectRelative, queryDeps } from '../commands/build.js';
 import { resolvePlayables } from '../commands/play.js';
 import { runScProgram, sclangCommand } from '../generators/supercollider.js';
+import { compactSong, writeCompactSong } from '../testing/compact-song.js';
 import type { GeneratorRunner } from './build.js';
 
 let root: string;
@@ -33,11 +34,14 @@ function writeWav(path: string): void {
   writeFileSync(path, Buffer.concat([header, data]));
 }
 
-// One file per track (project-layout.md §1.3, §4): tracks/<name>.yaml.
-const writeTrack = (name: string, yaml: string) => {
-  mkdirSync(join(root, 'songs/creek/tracks'), { recursive: true });
-  writeFileSync(join(root, `songs/creek/tracks/${name}.yaml`), yaml);
+// The songs' tracks, by song, each written as its package whenever one
+// of its tracks changes.
+let songTracks: Record<string, Record<string, string>>;
+const writeSongTrack = (song: string, name: string, yaml: string, opts: { allowErrors?: boolean } = {}) => {
+  songTracks[song] = { ...songTracks[song], [name]: yaml };
+  writeCompactSong(root, song, { tracks: songTracks[song] }, opts);
 };
+const writeTrack = (name: string, yaml: string, opts: { allowErrors?: boolean } = {}) => writeSongTrack('creek', name, yaml, opts);
 
 // The canonical declared rule for these tests: a wrapper track with one
 // insert — the shape every effect sound folded into (nested-tracks.md
@@ -59,7 +63,8 @@ const eqTrackYaml = (frequency: number) =>
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'field-build-'));
   init({ dir: root, name: 'test-album' });
-  scaffoldSong(root, 'creek');
+  createSong(root, 'creek');
+  songTracks = {};
   const src = join(root, '..', `field-build-src-${Math.random()}.wav`);
   writeWav(src);
   await importAsset(root, 'creek', src, 'pad');
@@ -181,7 +186,7 @@ describe('build', () => {
     // outputPath is a native absolute path; the suffix compares in the
     // platform separator.
     expect(
-      outcomes[0]!.outputPath!.endsWith(['songs', 'creek', 'audio', 'pad', 'pad.wav'].join(sep)),
+      outcomes[0]!.outputPath!.endsWith(['songs', 'creek.field', 'audio', 'pad', 'pad.wav'].join(sep)),
     ).toBe(true);
     // ...and says the path is a source it never produced, which `cached`
     // alone cannot distinguish from a cache hit.
@@ -260,14 +265,19 @@ describe('build', () => {
     writeWav(src);
     await expect(importAsset(root, 'creek', src, 'all')).rejects.toThrow('reserved');
     rmSync(src);
-    // Hand-written YAML is caught by the schema.
-    writeTrack('all', eqTrackYaml(700).replace('name: pad-eq', 'name: all'));
-    await expect(buildLabels(root, ['//songs/...'])).rejects.toThrow('reserved');
+    // Hand-written YAML is caught by the schema, which a package's reader
+    // never lets it reach, so it is asserted on the track's own file.
+    const { project } = compactSong(root, 'creek', { tracks: { all: eqTrackYaml(700).replace('name: pad-eq', 'name: all') } });
+    expect(project.diagnostics).toContainEqual(
+      expect.objectContaining({ file: 'songs/creek.field/tracks/all.yaml', message: expect.stringContaining('reserved') }),
+    );
   });
 
   it('refuses to build an invalid project', async () => {
-    writeTrack('pad-eq', eqTrackYaml(700).replace('audio: pad', 'audio: ghost'));
-    await expect(buildLabels(root, ['//songs/...'])).rejects.toThrow('unknown audio');
+    // A package can't place audio its ledger lacks, so its error is a
+    // track of a type field-cli doesn't read.
+    writeCompactSong(root, 'creek', { tracks: { 'pad-eq': eqTrackYaml(700) }, files: { 'tracks/pad-eq/track.yaml': ['name: pad-eq', 'type: folder'] } });
+    await expect(buildLabels(root, ['//songs/...'])).rejects.toThrow('is a track of type "folder"');
   });
 
   it('errors on unmatched patterns and unknown labels', async () => {
@@ -293,16 +303,12 @@ describe('build', () => {
     // A pattern is a request for a set, so it answers with the set — in
     // a song whose requests are all takeless, which is a fresh clone of
     // an example project before anyone has generated anything.
-    scaffoldSong(root, 'tall-grass');
-    mkdirSync(join(root, 'songs/tall-grass/tracks'), { recursive: true });
+    createSong(root, 'tall-grass');
     for (const [name, line] of [
       ['topline', 'the water knows the way'],
       ['bridge', 'and back again'],
-    ]) {
-      writeFileSync(
-        join(root, `songs/tall-grass/tracks/${name}.yaml`),
-        `name: ${name}\ninputs:\n  - generative:\n      text: ${line}\n`,
-      );
+    ] as const) {
+      writeSongTrack('tall-grass', name, `name: ${name}\ninputs:\n  - generative:\n      text: ${line}\n`);
     }
     await expect(buildLabels(root, ['//songs/tall-grass/gen/...'])).rejects.toThrow(
       /2 generative requests with no takes yet\n\n# Use these commands to generate\.[\s\S]*\nfield generate tall-grass\/bridge\nfield generate tall-grass\/topline/,
@@ -312,8 +318,9 @@ describe('build', () => {
     // pending dependency the walk happened to meet: peeling them one
     // play at a time means generating, waiting, and being told about
     // the next one (#118-era session finding).
-    writeFileSync(
-      join(root, 'songs/tall-grass/tracks/master.yaml'),
+    writeSongTrack(
+      'tall-grass',
+      'master',
       [
         'name: master',
         'inputs:',
@@ -331,14 +338,8 @@ describe('build', () => {
     // own takeless leaf, is still one session and gets one list — the
     // per-target aggregate alone re-created the peel at the queue level
     // (Codex on #119).
-    writeFileSync(
-      join(root, 'songs/tall-grass/tracks/verse.yaml'),
-      ['name: verse', 'inputs:', '  - track: topline', ''].join('\n'),
-    );
-    writeFileSync(
-      join(root, 'songs/tall-grass/tracks/chorus.yaml'),
-      ['name: chorus', 'inputs:', '  - track: bridge', ''].join('\n'),
-    );
+    writeSongTrack('tall-grass', 'verse', ['name: verse', 'inputs:', '  - track: topline', ''].join('\n'));
+    writeSongTrack('tall-grass', 'chorus', ['name: chorus', 'inputs:', '  - track: bridge', ''].join('\n'));
     await expect(
       buildLabels(root, ['//songs/tall-grass/track:verse', '//songs/tall-grass/track:chorus']),
     ).rejects.toThrow(
@@ -350,16 +351,9 @@ describe('build', () => {
     // equal keys and its order collapses to walk order; the label is
     // unique by construction, so sorting on it holds whichever way the
     // arguments arrive (minjudd on #119).
-    scaffoldSong(root, 'alpha');
-    mkdirSync(join(root, 'songs/alpha/tracks'), { recursive: true });
-    writeFileSync(
-      join(root, 'songs/alpha/tracks/bridge.yaml'),
-      'name: bridge\ninputs:\n  - generative:\n      text: over the water\n',
-    );
-    writeFileSync(
-      join(root, 'songs/alpha/tracks/carrier.yaml'),
-      ['name: carrier', 'inputs:', '  - track: bridge', ''].join('\n'),
-    );
+    createSong(root, 'alpha');
+    writeSongTrack('alpha', 'bridge', 'name: bridge\ninputs:\n  - generative:\n      text: over the water\n');
+    writeSongTrack('alpha', 'carrier', ['name: carrier', 'inputs:', '  - track: bridge', ''].join('\n'));
     const bothWays = [
       ['//songs/alpha/track:carrier', '//songs/tall-grass/track:chorus'],
       ['//songs/tall-grass/track:chorus', '//songs/alpha/track:carrier'],
@@ -400,7 +394,7 @@ describe('build', () => {
 
   it('refuses to build when input bytes disagree with the declaration', async () => {
     const { state, runner } = countingRunner();
-    const assetPath = join(root, 'songs/creek/audio/pad/pad.wav');
+    const assetPath = join(root, 'songs/creek.field/audio/pad/pad.wav');
     const original = readFileSync(assetPath);
     writeFileSync(assetPath, Buffer.concat([original, Buffer.from([0, 0])]));
     await expect(
@@ -501,10 +495,10 @@ describe('supercollider', () => {
   });
 
   it('rejects missing and escaping program paths', async () => {
-    writeTrack('texture', scYaml(42).replace('shared/instruments/texture.scd', 'shared/instruments/ghost.scd'));
+    writeTrack('texture', scYaml(42).replace('shared/instruments/texture.scd', 'shared/instruments/ghost.scd'), { allowErrors: true });
     await expect(buildLabels(root, ['//songs/...'])).rejects.toThrow('not found');
 
-    writeTrack('texture', scYaml(42).replace('shared/instruments/texture.scd', '../outside.scd'));
+    writeTrack('texture', scYaml(42).replace('shared/instruments/texture.scd', '../outside.scd'), { allowErrors: true });
     await expect(buildLabels(root, ['//songs/...'])).rejects.toThrow('escapes the project');
   });
 });
@@ -652,7 +646,7 @@ describe('play resolution', () => {
       '//songs/creek/asset:pad',
       '//songs/creek/track:pad-eq',
     ]);
-    expect(items[0]!.path).toBe(join(root, 'songs/creek/audio/pad/pad.wav'));
+    expect(items[0]!.path).toBe(join(root, 'songs/creek.field/audio/pad/pad.wav'));
     expect(existsSync(items[1]!.path)).toBe(true);
     expect(state.runs).toBe(1); // the rule target was built
   });

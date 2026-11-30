@@ -1,7 +1,6 @@
 import {
   copyFileSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -11,7 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { scaffoldSong } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { buildLabels, explainLabel, remoteReads } from '../commands/build.js';
@@ -19,6 +18,7 @@ import { git } from '../git.js';
 import { RemoteReads, projectCache } from '../remote/cache.js';
 import { RemoteClient } from '../remote/client.js';
 import { fileStore } from '../remote/credentials.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 import { deadPort, fakeRemote, type FakeRemote } from '../testing/fake-remote.js';
 import type { GeneratorRunner } from './build.js';
 
@@ -50,15 +50,10 @@ function writeWav(path: string): void {
   writeFileSync(path, Buffer.concat([header, data]));
 }
 
-const writeTrack = (name: string, yaml: string) => {
-  mkdirSync(join(root, 'songs/creek/tracks'), { recursive: true });
-  writeFileSync(join(root, `songs/creek/tracks/${name}.yaml`), yaml);
-};
-
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'field-remote-cache-'));
   init({ dir: root, name: 'chemicals' });
-  scaffoldSong(root, 'creek');
+  createSong(root, 'creek');
   const src = join(root, '..', `field-remote-src-${Math.random()}.wav`);
   writeWav(src);
   await importAsset(root, 'creek', src, 'pad');
@@ -66,11 +61,12 @@ beforeEach(async () => {
   // Two rule nodes, one above the other: the mix's key is computed from
   // the stem's output hash, so a warm that stopped at `main` would be
   // caught here.
-  writeTrack(
-    'pad-eq',
-    'name: pad-eq\ninserts:\n  - effect: eq\n    bands:\n      - type: lowpass\n        frequency: 700\ninputs:\n  - audio: pad\n',
-  );
-  writeTrack('master', 'name: master\ninputs:\n  - track: pad-eq\n');
+  writeCompactSong(root, 'creek', {
+    tracks: {
+      'pad-eq': 'inserts:\n  - effect: eq\n    bands:\n      - type: lowpass\n        frequency: 700\ninputs:\n  - audio: pad\n',
+      master: 'inputs:\n  - track: pad-eq\n',
+    },
+  });
 });
 
 afterEach(async () => {
