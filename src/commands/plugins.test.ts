@@ -390,6 +390,40 @@ describe('hosted-insert check rules', () => {
     ]);
   });
 
+  it('binds only the keys param_paths: holds, never a name every object inherits (decision 14)', () => {
+    const insert = {
+      plugin: 'Field Fixture',
+      vst3: '1beeb215',
+      version: '1.0.0',
+      params: { constructor: 6 },
+      param_paths: {},
+    } as PluginInsert;
+    expect(toPluginSpec(insert, 'lead', { transport: [], stateBlobs: [] }).params).toEqual([
+      { name: 'constructor', value: 6 },
+    ]);
+
+    writeInventory();
+    track(
+      [
+        'name: lead',
+        'inserts:',
+        '  - plugin: Field Fixture',
+        '    vst3: 1beeb215',
+        '    version: 1.0.0',
+        '    params:',
+        '      constructor: 6',
+        '    param_paths:',
+        '      toString: gain',
+        'inputs: []',
+        '',
+      ].join('\n'),
+    );
+    expect(inMemory().diagnostics.map((d) => [d.severity ?? 'error', d.message])).toEqual([
+      ['warning', '"Field Fixture" binds "toString" in param_paths:, but params: has no such key'],
+      ['error', '"Field Fixture" has no parameter "constructor"'],
+    ]);
+  });
+
   it('warns, without failing the gate, on a Name#<id> the plugin names otherwise (decision 15)', () => {
     writeInventory();
     track(

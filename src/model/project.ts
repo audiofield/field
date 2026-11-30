@@ -1236,7 +1236,7 @@ export function validateProject(project: LoadedProject): void {
         }
 
         for (const key of Object.keys(insert.param_paths ?? {})) {
-          if (insert.params?.[key] === undefined) {
+          if (!Object.hasOwn(insert.params ?? {}, key)) {
             push(trackFile.path, `"${insert.plugin}" binds "${key}" in param_paths:, but params: has no such key`, 'warning');
           }
         }
@@ -1257,7 +1257,7 @@ export function validateProject(project: LoadedProject): void {
           );
         }
         for (const key of Object.keys(insert.params ?? {})) {
-          const path = insert.param_paths?.[key];
+          const path = Object.hasOwn(insert.param_paths ?? {}, key) ? insert.param_paths![key] : undefined;
           const hash = key.lastIndexOf('#');
           const name = hash >= 0 ? key.slice(0, hash) : key;
           const paramId = hash >= 0 ? key.slice(hash + 1) : undefined;

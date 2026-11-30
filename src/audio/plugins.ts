@@ -272,7 +272,7 @@ export function toPluginSpec(
     ...(stateSha256 !== undefined ? { state_sha256: stateSha256 } : {}),
     params: Object.entries(insert.params ?? {})
       .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([name, value]) => ({ name, value, ...(insert.param_paths?.[name] !== undefined ? { bound: true as const } : {}) })),
+      .map(([name, value]) => ({ name, value, ...(Object.hasOwn(insert.param_paths ?? {}, name) ? { bound: true as const } : {}) })),
     transport: { segments: hosted.transport },
   };
 }
