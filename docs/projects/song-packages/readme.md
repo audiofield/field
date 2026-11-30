@@ -538,11 +538,10 @@ Not yet:
   render's declared length, or its notes part's own length, which a
   notes file without one ends at its last note, counted on the file's own
   clock or through the song's tempo where the part plays, and run on by
-  the voice render's release. Only where none says is
-  the render a build bounced for it used, since that names the recipe it
-  was built from. One with nothing after it in the song keeps no window
-  at all and plays its whole render, so no length from an older build
-  crops it.
+  the voice render's release. Only where none says is the render a build
+  bounced for it used, since that names the recipe it was built from. One
+  with nothing after it in the song keeps no window at all and plays its
+  whole render, so no length from an older build crops it.
 - **A tempo or meter change past everything the song places** plays
   nothing in the app, whose last addition reaches only as far as the
   furthest part or marker on its source, so it doesn't survive a round
