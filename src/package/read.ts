@@ -147,6 +147,24 @@ export function plainTime(songDirAbs: string): boolean {
   return records.length <= 1 && records.every((r) => (r['type'] === undefined || r['type'] === 'addition') && r['replaces'] === undefined);
 }
 
+// What a package track's files hold, as one text: each YAML file under its
+// folder, its lanes, inserts, and parts, by path and content. It stands
+// for the track's own file where field ui checks that a view isn't stale,
+// since a package track has no one file to hash.
+export function trackFingerprint(folderAbs: string): string {
+  const files: string[] = [];
+  const walk = (dir: string, rel: string) => {
+    for (const name of readdirSync(dir).sort()) {
+      if (name.startsWith('.')) continue;
+      const abs = join(dir, name);
+      if (statSync(abs).isDirectory()) walk(abs, `${rel}${name}/`);
+      else if (name.endsWith('.yaml')) files.push(`${rel}${name}\n${readFileSync(abs, 'utf8')}`);
+    }
+  };
+  if (existsSync(folderAbs)) walk(folderAbs, '');
+  return `# package track\n${files.join('\0')}`;
+}
+
 export function songOrigin(songDirAbs: string): { source: string; start: number } {
   const plays = yamlNames(join(songDirAbs, 'time'))
     .map((id) => ({ id, data: readYaml(join(songDirAbs, 'time', `${id}.yaml`)) ?? {} }))

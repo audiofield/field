@@ -132,6 +132,25 @@ describe('editing a song package', () => {
     expect(bass().inserts).toEqual([]);
   });
 
+  it("keeps a comment on the line an edit sets, in a lane's file and an insert's", () => {
+    write('tracks/master/inputs/bass.yaml', 'position: 3.5\nnumber: 1\ngain_db: -3 # under the vocal\n');
+    editPackageLane(pkg, 'tracks/master/inputs/bass.yaml', { gain_db: -6 });
+    expect(read('tracks/master/inputs/bass.yaml')).toBe('position: 3.5\nnumber: 1\ngain_db: -6 # under the vocal\n');
+    write('tracks/bass/inserts/insert-a.yaml', 'effect: freeverb\nposition: 1\nmix: 0.3 # keep the vocal dry\n');
+    editPackageInsert(pkg, 'tracks/bass/inserts/insert-a.yaml', { mix: 0.5 }, { mix: 0.3 });
+    expect(read('tracks/bass/inserts/insert-a.yaml')).toBe('effect: freeverb\nposition: 1\nmix: 0.5 # keep the vocal dry\n');
+  });
+
+  it("gives a package track a text that changes when any of its files does, for a view's stale guard", () => {
+    const text = () => loadProject(root).songs[0]!.tracks.find((t) => t.data.name === 'bass')!.raw;
+    write('tracks/bass/inserts/insert-a.yaml', 'effect: freeverb\nposition: 1\n');
+    const before = text();
+    expect(before).not.toBe('');
+    expect(text()).toBe(before);
+    write('tracks/bass/inserts/insert-a.yaml', 'effect: freeverb\nposition: 1\nmix: 0.5\n');
+    expect(text()).not.toBe(before);
+  });
+
   it("writes an older package's output in tracks/main/, where its version keeps it", async () => {
     write('song.yaml', 'name: creek\nversion: 15\nrate: 48000\n');
     write('app.yaml', 'version: 15\n');

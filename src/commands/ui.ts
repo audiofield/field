@@ -31,7 +31,7 @@ import type { UiSnapshot } from './ui-protocol.js';
 import { ownerClock, projectTimeline } from './ui-timeline.js';
 import { formatPosition, musicalContext, type MusicalContext } from './transport.js';
 import { watchLiveSession } from './watch-live.js';
-import { addPackageInsert, editPackageInsert, editPackageLane, removePackageInsert } from '../package/edit.js';
+import { addPackageInsert, editPackageInsert, editPackageLane, packageChain, removePackageInsert } from '../package/edit.js';
 import { packageHolding } from '../package/read.js';
 import type { Insert } from '../schema/index.js';
 
@@ -553,7 +553,9 @@ export async function runUi(root: string, songName: string, options: UiOptions =
     await pushSnapshot();
   };
   // A package track's lanes and inserts, by where each comes from.
-  const packageTrack = (socket: WebSocket, file: string | undefined) => {
+  // The view's places in it hold only while its files are as the view saw
+  // them, so a stale gesture refreshes rather than edits what's there now.
+  const packageTrack = async (socket: WebSocket, file: string | undefined, sha256: string) => {
     const { project, song, main } = mainFile();
     if (song.package === undefined) return undefined;
     const owner = file === undefined ? main : song.tracks.find((t) => t.path === file);
@@ -562,11 +564,25 @@ export async function runUi(root: string, songName: string, options: UiOptions =
       socket.send(JSON.stringify({ type: 'error', message: `no such track file: ${file}` }));
       return null;
     }
+    if (sha256Text(owner.raw) !== sha256) {
+      socket.send(JSON.stringify({ type: 'error', message: 'file changed underneath — refreshed' }));
+      await pushSnapshot();
+      return null;
+    }
     return { project, song, owner, origins, dir: join(root, song.dir) };
+  };
+  // A clip in a song package is its parts and comps, which the UI can't
+  // rewrite yet.
+  const refusePackageClip = (socket: WebSocket): boolean => {
+    if (mainFile().song.package === undefined) return false;
+    socket.send(
+      JSON.stringify({ type: 'error', message: "not written: the UI can't move, split, or stretch a clip in a song package from the Field app yet" }),
+    );
+    return true;
   };
 
   const handleEdit = async (socket: WebSocket, msg: z.infer<typeof editSchema>) => {
-    const pkg = packageTrack(socket, msg.file);
+    const pkg = await packageTrack(socket, msg.file, msg.sha256);
     if (pkg === null) return;
     if (pkg !== undefined) {
       const lane = pkg.origins.inputs[msg.entry];
@@ -600,6 +616,7 @@ export async function runUi(root: string, songName: string, options: UiOptions =
   };
 
   const handleMove = async (socket: WebSocket, msg: z.infer<typeof moveSchema>) => {
+    if (refusePackageClip(socket)) return;
     const resolved = await resolvePlacement(socket, msg);
     if (resolved === null) return;
     const { owner, absolute, raw } = resolved;
@@ -624,6 +641,7 @@ export async function runUi(root: string, songName: string, options: UiOptions =
   };
 
   const handleSplit = async (socket: WebSocket, msg: z.infer<typeof splitSchema>) => {
+    if (refusePackageClip(socket)) return;
     const resolved = await resolvePlacement(socket, msg);
     if (resolved === null) return;
     const { owner, absolute, raw } = resolved;
@@ -656,6 +674,7 @@ export async function runUi(root: string, songName: string, options: UiOptions =
   };
 
   const handleStretch = async (socket: WebSocket, msg: z.infer<typeof stretchSchema>) => {
+    if (refusePackageClip(socket)) return;
     const resolved = await resolvePlacement(socket, msg);
     if (resolved === null) return;
     const { owner, absolute, raw } = resolved;
@@ -738,7 +757,7 @@ export async function runUi(root: string, songName: string, options: UiOptions =
   };
 
   const handleInsertAdd = async (socket: WebSocket, msg: z.infer<typeof insertAddSchema>) => {
-    const pkg = packageTrack(socket, msg.file);
+    const pkg = await packageTrack(socket, msg.file, msg.sha256);
     if (pkg === null) return;
     if (pkg !== undefined) {
       // At the chain's end, ahead of the lane's fader and pan.
@@ -746,7 +765,7 @@ export async function runUi(root: string, songName: string, options: UiOptions =
       const track = pkg.owner.data.name;
       const file = join(pkg.dir, 'tracks', track === SONG_OUTPUT_NAME ? 'master' : track, 'inserts', `${id}.yaml`);
       await packageWrite(socket, pkg.project, [file], () => {
-        addPackageInsert(pkg.dir, track, freshInsert(msg.effect) as Insert, Number.MAX_SAFE_INTEGER, id);
+        addPackageInsert(pkg.dir, track, freshInsert(msg.effect) as Insert, packageChain(pkg.dir, track).length, id);
       });
       return;
     }
@@ -756,7 +775,7 @@ export async function runUi(root: string, songName: string, options: UiOptions =
   };
 
   const handleInsertEdit = async (socket: WebSocket, msg: z.infer<typeof insertEditSchema>) => {
-    const pkg = packageTrack(socket, msg.file);
+    const pkg = await packageTrack(socket, msg.file, msg.sha256);
     if (pkg === null) return;
     if (pkg !== undefined) {
       const origin = pkg.origins.inserts[msg.entry];
@@ -784,7 +803,7 @@ export async function runUi(root: string, songName: string, options: UiOptions =
   };
 
   const handleInsertRemove = async (socket: WebSocket, msg: z.infer<typeof insertRemoveSchema>) => {
-    const pkg = packageTrack(socket, msg.file);
+    const pkg = await packageTrack(socket, msg.file, msg.sha256);
     if (pkg === null) return;
     if (pkg !== undefined) {
       const origin = pkg.origins.inserts[msg.entry];

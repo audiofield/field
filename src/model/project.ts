@@ -8,7 +8,7 @@ import { generatorFor } from '../generators/index.js';
 import { entryRef, expandLoop, generatorName, mintsGenerator, partRenders, placedWindow } from '../generators/stem.js';
 import { validateInstrument } from '../generators/voice-render.js';
 import { isSlug } from '../ids.js';
-import { packageVersion, readPackage, type PackageOrigins } from '../package/read.js';
+import { type PackageOrigins, packageVersion, readPackage, trackFingerprint } from '../package/read.js';
 import { MARKERS_FILENAME, markersFileOrder, markersFileSchema, type MarkersFile } from '../schema/markers.js';
 import { notesFileOrder, notesFileSchema, type NotesFile } from '../schema/notes.js';
 import { notesLength, placementAnchor, resolveNotes, takeAnchor } from '../time/notes.js';
@@ -1749,7 +1749,9 @@ function loadPackageSong(project: LoadedProject, song: LoadedSong, dirAbs: strin
   song.assets = parsed(`${song.dir}/audio`, { assets: read.assets }, assetsFileSchema, assetsFileOrder);
   for (const track of read.tracks) {
     const loaded = parsed(track.path, track.data, trackSchema, trackOrder) as LoadedFile<Track> | undefined;
-    if (loaded) song.tracks.push(loaded);
+    // Its text is what its files hold, so a view built from it knows when
+    // they change underneath it.
+    if (loaded) song.tracks.push({ ...loaded, raw: trackFingerprint(join(project.root, dirname(track.path))) });
   }
   if (read.markers.length > 0) {
     song.markers = parsed(`${song.dir}/markers`, { markers: read.markers }, markersFileSchema, markersFileOrder);

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseDocument } from 'yaml';
+import { isScalar, parseDocument, type Document } from 'yaml';
 import { SONG_OUTPUT_NAME } from '../labels.js';
 import type { WavHeader } from '../audio/wav.js';
 import type { Insert } from '../schema/index.js';
@@ -192,7 +192,7 @@ export function editPackageLane(
   for (const [key, value] of Object.entries(set)) {
     if (value === undefined) continue;
     if (value === defaults[key]) doc.delete(key);
-    else doc.set(key, value);
+    else setKeeping(doc, key, value);
   }
   writeFileSync(path, doc.toString({ lineWidth: 0 }));
 }
@@ -204,9 +204,18 @@ export function editPackageInsert(songDir: string, file: string, set: Record<str
   const doc = parseDocument(readFileSync(path, 'utf8'));
   for (const [key, value] of Object.entries(set)) {
     if (value === undefined || JSON.stringify(value) === JSON.stringify(defaults[key])) doc.delete(key);
-    else doc.set(key, doc.createNode(value));
+    else setKeeping(doc, key, value);
   }
   writeFileSync(path, doc.toString({ lineWidth: 0 }));
+}
+
+// A key's value set on the node that holds it where that node is a
+// scalar and so is the value, so a comment on its line stays, as a track
+// file's edit keeps one.
+function setKeeping(doc: Document, key: string, value: unknown): void {
+  const node = doc.get(key, true);
+  if (isScalar(node) && (value === null || typeof value !== 'object')) node.value = value;
+  else doc.set(key, doc.createNode(value));
 }
 
 // An insert taken out of its chain: its file goes, as the app removes one.
