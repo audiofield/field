@@ -1,0 +1,217 @@
+{
+ "version": 1,
+ "name": "Song package fixtures",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 283,
+  "title": "Write the graph and generator tests' songs as song packages",
+  "head": "ed6ba2fe814dd7d3f255cb611236004149610088",
+  "headRef": "migrate-graph",
+  "base": "01ed436ac73644c2ef9d580cd7d5e27b5bbd676c",
+  "baseRef": "migrate-model",
+  "basePr": 282
+ },
+ "overview": {
+  "summary": [
+   "The build graph turns a song into dependent renders and caches each render by its inputs and settings. These tests check that graph and the audio it produces. This layer moves their songs from one YAML file per track into the song-package folders that Field reads and writes.",
+   "Tests still describe small songs in compact YAML. <code>writeCompactSong</code> validates those descriptions and writes a package through the production writer. <code>compactSong</code> runs shared validation in memory for invalid descriptions that the package writer cannot represent. No production code changes in this layer."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Reading the fixtures",
+    "html": "<ul class=\"tight\"><li><b>Package:</b> the <code>songs/&lt;name&gt;.field/</code> folder containing track, part, time, and audio records.</li><li><b>Part:</b> a placement of audio or a generated render on a track.</li><li><b>Action key:</b> the hash used to decide whether a render can come from the cache.</li></ul>"
+   },
+   {
+    "id": "checks",
+    "title": "Review evidence",
+    "html": "<ul class=\"tight\"><li>All 226 graph and generator tests pass at the clean full-review baseline <code>a27e405</code>, including native renders and real SuperCollider cases. Their fixtures and production code are unchanged at this head.</li><li>The inherited change replaces simulated cable-check results with assertions through the real command. All 44 cable tests pass at this head; type checking and project-plan validation pass too.</li><li>An intermittent SuperCollider hash failure appeared in full-suite runs at an earlier head and its exact base, while isolated runs passed. The existing follow-up remains owed.</li><li>Temporary loop, mute, and stereo mutations at <code>77dcf405</code> each fail the migrated assertions; restoring the source makes all four cases pass. Those paths remain unchanged.</li></ul>"
+   },
+   {
+    "id": "remaining",
+    "title": "Explicit temporary fixtures",
+    "html": "<ul class=\"tight\"><li>Old-layout fixtures remain for MIDI take landing, package formatting, a ledger without WAV facts, and loop forms that this package writer cannot express.</li><li>The migration plan keeps those exceptions visible until their package homes are implemented or the cases are retired.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "graph",
+   "title": "Graph and cache behavior",
+   "kicker": "Build and playback gates, local cache, and remote cache",
+   "intro": [
+    "A graph node is a render or committed asset addressed by a label. These fixtures keep the dependency and cache assertions while replacing track-file writes with complete package writes. Invalid-project cases use an unsupported track type so the real build or playback gate still refuses a song read from disk."
+   ],
+   "checks": [
+    {
+     "kind": "context",
+     "text": "The retained evidence below comes from the full review at a27e405 and its documented mutation controls. This group’s fixtures and production paths are unchanged at the current head."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/graph/build.test.ts",
+     "note": "Moves build, cache, label, and program-path fixtures to package songs; reserved-name diagnostics use in-memory validation.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All 34 build cases passed at the full-review baseline a27e405. An intermittent seeded-tone SuperCollider hash mismatch was reproduced in earlier full-suite runs at the reviewed head and its exact base; isolated runs passed. The existing follow-up remains owed."
+      }
+     ]
+    },
+    {
+     "path": "src/graph/live.test.ts",
+     "note": "Uses a package error for the playback gate and package lane mute toggles for the cached solo stem.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Bypassing the graph mute filter makes the frozen solo case fail; it passes with the source restored.",
+       "line": 68
+      }
+     ]
+    },
+    {
+     "path": "src/graph/remote-cache.test.ts",
+     "note": "Keeps the two-node remote-cache graph in a package, with the same fetch, integrity, fallback, and credential assertions.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All eight remote-cache cases pass, including hash rejection before content enters the local cache."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "timing",
+   "title": "Timing and channel behavior",
+   "kicker": "Pan laws, sample-rate conversion, and time-record stretching",
+   "intro": [
+    "A package resolves audio parts into the clips that the graph renders. Tests now space unrelated audio parts apart so package overlap selection does not remove them. Stretch fixtures create time records at another speed, which is the production route that creates stretched-audio graph nodes."
+   ],
+   "checks": [
+    {
+     "kind": "context",
+     "text": "The retained evidence below comes from the full review at a27e405 and its documented mutation controls. This group’s fixtures and production paths are unchanged at the current head."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/graph/pan-law.test.ts",
+     "note": "Spaces mono and stereo parts apart and retains assertions on the planned pan law and rendered channel levels.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Treating stereo sources as mono adds the wrong equal-power clip and fails the first plan assertion; the exact source passes.",
+       "line": 79
+      }
+     ]
+    },
+    {
+     "path": "src/graph/rates.test.ts",
+     "note": "Moves rate hierarchy and conversion fixtures to packages; explicitly retains the old ledger and cross-rate loop cases.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All 15 rate cases pass, including converted read offsets and cache reuse."
+      }
+     ]
+    },
+    {
+     "path": "src/graph/stretch.test.ts",
+     "note": "Creates stretched audio from package time replacements; invalid compact stretch entries are validated in memory.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All four cases pass with the native renderer, including shared stretch labels, exact frame counts, and measured pitch."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "parts",
+   "title": "Generated note parts",
+   "kicker": "Instrument renders, render sharing, loop expansion, and diagnostics",
+   "intro": [
+    "A notes part is a file of musical events that an instrument renders into audio. The migrated fixtures still check event timing, instrument inputs, and shared renders. For steady-song loops, the fixture adds the loop to the generated part entry after writing the package because the package writer refuses that form."
+   ],
+   "checks": [
+    {
+     "kind": "context",
+     "text": "The retained evidence below comes from the full review at a27e405 and its documented mutation controls. This group’s fixtures and production paths are unchanged at the current head."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/graph/parts.test.ts",
+     "note": "Writes valid note songs as packages, reads invalid descriptions in memory, and names the remaining old-layout cases.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Dropping the generated entry loop makes both package loop tests fail: repetition positions disappear and the 32-clip loop becomes one clip. Both pass after restoration.",
+       "line": 115
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "dsp",
+   "title": "Rendered audio contracts",
+   "kicker": "Effect properties, insert chains, and nested track samples",
+   "intro": [
+    "An insert is an effect applied after a track sums its inputs. These fixtures write wrapper tracks and nested tracks as packages while keeping the existing measurements of rendered WAV files. A tiny nonzero EQ gain keeps the cascade fixture from becoming a package no-op, and padded kicks preserve sample-level placement checks around the package reader's seam fades."
+   ],
+   "checks": [
+    {
+     "kind": "context",
+     "text": "The retained evidence below comes from the full review at a27e405 and its documented mutation controls. This group’s fixtures and production paths are unchanged at the current head."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/generators/effect-properties.test.ts",
+     "note": "Preserves the rendered frequency, decay, stereo, and limiter measurements while writing wrapper tracks as packages.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All effect-property cases pass with the native renderer; the assertions continue to measure rendered output rather than helper state."
+      }
+     ]
+    },
+    {
+     "path": "src/generators/effects.test.ts",
+     "note": "Rewrites whole wrapper chains for cache-cascade edits and validates impossible cycles or references in memory.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The real EQ-to-reverb cascade, normalization, limiting, and invalid-reference cases pass."
+      }
+     ]
+    },
+    {
+     "path": "src/generators/inserts.test.ts",
+     "note": "Writes drums and output-track insert chains together, preserving pre-fader cache behavior and real effect output.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All five cases pass, including child-cache retention after an output insert edit."
+      }
+     ]
+    },
+    {
+     "path": "src/generators/stem.test.ts",
+     "note": "Moves graph and nested-track fixtures to packages, renames asset folders, and adapts short probes around package fade behavior.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All 75 stem cases pass, including exact nested placement, clipping, looping, output extent, and upstream cache invalidation."
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
