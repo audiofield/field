@@ -246,7 +246,6 @@ Every song is moving to the package layout (song-packages.md §9). Today
 where it is. The command refuses, naming each one, what a package can't
 hold yet:
 
-- a `record:` entry on a track with an instrument, which records MIDI;
 - a `supercollider:`, `generative:`, or `notes:` entry that loops, or
   that sits on the output, where a package places only tracks;
 - a cable to or from the output, with one end, with a level or a window
@@ -301,6 +300,12 @@ Field keeps what only it has in keys and files the app reads past:
   `musical_position`, `monitoring`, and `console_preset`. The command
   refuses a song whose record entry has takes and none chosen, as
   `field check` does, so choose one with `field choose` first.
+- A `record:` entry on a track with an instrument records MIDI, which
+  the app can't play, so it's a part holding the entry, as a render's is.
+  Its `audio/<name>/takes.yaml` stays, and each row carries its notes
+  file's `file`, `sha256`, and `bytes`: a package has no `assets.yaml`, so
+  that row is the take's pin, which the loader adds to the song's ledger.
+  `field build` bounces its voice render to `renders/`.
 - A cable is a send insert at the end of the chain it taps, before
   the first insert for `pre` and after the last for `post`, with one
   receive for each lane that plays its track.

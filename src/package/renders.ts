@@ -36,7 +36,7 @@ export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]):
       // name by their entry's id.
       const entries = new Map(
         track.data.inputs
-          .filter((e) => e.supercollider !== undefined || e.generative !== undefined || e.notes !== undefined)
+          .filter((e) => e.supercollider !== undefined || e.generative !== undefined || e.notes !== undefined || e.record !== undefined)
           .map((e) => [generatorName(e, track.data.name), e]),
       );
       // As the reader names parts, past dotfiles such as an editor's lock.
