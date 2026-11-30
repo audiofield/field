@@ -1,0 +1,211 @@
+{
+ "version": 1,
+ "name": "Command homes in packages",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 285,
+  "title": "Give the old layout's commands a home in a song package: MIDI takes, field choose, plugin pins, and fmt",
+  "head": "a75c11a59b152146a288a8cb1432ba42f51ade7a",
+  "headRef": "package-homes",
+  "base": "8b5aa148f316d1c8c0199d1d1ca87593dc2cb648",
+  "baseRef": "migrate-commands",
+  "basePr": 284
+ },
+ "overview": {
+  "summary": [
+   "Field stores a song as a <code>.field</code> package: separate files hold tracks, recorded audio, compositions, and the parts that place them. This layer gives commands that relied on the old one-file-per-track layout equivalent package files before that layout is removed.",
+   "<ul><li><b>Recording:</b> an instrument track can record MIDI, with notes and a chosen-take list in its record entry’s folder.</li><li><b>Choosing:</b> an audio track changes a composition’s picks or raises a recorded part; a MIDI entry changes its chosen-take list.</li><li><b>Maintenance:</b> plugin pins go into insert files, and formatting includes Field-owned notes and take lists.</li></ul>",
+   "The old loader remains available in this layer while test fixtures migrate. A switch exercises its eventual refusal. The review found one choosing defect: a newer recorded part can continue masking an older composition after the command reports that it chose an older take."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Files used here",
+    "html": "<ul class=\"tight\"><li>A <b>take</b> is one captured performance.</li><li>A <b>comp</b> is a composition that holds takes and optional time ranges called picks.</li><li>A <b>part</b> places a composition on a track. Where parts overlap, the part raised last wins.</li><li>A <b>record entry</b> is the MIDI track’s placement whose <code>takes.yaml</code> selects a performance.</li></ul>"
+   },
+   {
+    "id": "validation",
+    "title": "Review evidence",
+    "html": "<ul class=\"tight\"><li>TypeScript and project-plan validation passed.</li><li>The head passed 494 focused tests; the comparable base passed 483.</li><li>Recording checks passed 45 tests at both head and base, with one expected MIDI-service skip.</li><li>A reproduction confirms that choosing an older converted take after recording another take leaves the newer take playing.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "record",
+   "title": "Land MIDI takes in the package",
+   "kicker": "Instrument tracks keep notes, pins, and the chosen take together.",
+   "intro": [
+    "An instrument track records MIDI into a record entry. Its notes and <code>takes.yaml</code> live under <code>audio/&lt;entry&gt;/</code>, while the take’s own <code>audio.yaml</code> pins those notes by hash and byte count. A track without an entry gets a part holding one on its first take.",
+    "Audio landing also retains musical position and monitoring metadata in the take’s record. Its existing composition and raised-part placement stay in use."
+   ],
+   "files": [
+    {
+     "path": "src/commands/land.ts",
+     "note": "Arm package instrument tracks and write MIDI take records without a ledger.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The landing and package tests passed for first and repeated MIDI recordings, chosen rows, placement, pinning, and kind mismatches."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/land.test.ts",
+     "note": "Move landing cases onto package fixtures and retain the old entry-window regression separately."
+    },
+    {
+     "path": "src/package/record.test.ts",
+     "note": "Check MIDI arming with no entry, a named entry, and an ambiguous pair of entries."
+    }
+   ]
+  },
+  {
+   "id": "choose",
+   "title": "Choose an audio take through compositions and parts",
+   "kicker": "An older performance can be selected without replacing its recorded bytes.",
+   "intro": [
+    "For an audio track, <code>field choose</code> finds takes whose records name that track. A comp with picks changes those picks to the selected take. A standalone take landed by Field instead gets its part raised above the other parts.",
+    "These two forms can coexist on one track after a converted song records another performance. The pick branch currently changes only the old comp, so the newer raised part can still win over it."
+   ],
+   "files": [
+    {
+     "path": "src/package/edit.ts",
+     "note": "Select package audio takes and preserve composition inputs and pick ranges.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 241,
+       "text": "After a converted vox comp records another take on vox, choosing an older take returns success but leaves the newer standalone part audible. The selected comp’s part also needs to win over the later part."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/choose-package.test.ts",
+     "note": "Exercise picked audio compositions, repeated choosing, missing takes, and MIDI chosen lists."
+    },
+    {
+     "path": "src/cli.ts",
+     "note": "Report the package files that now select the take."
+    }
+   ]
+  },
+  {
+   "id": "pins",
+   "title": "Write plugin identities into insert files",
+   "kicker": "Package plugins use the same resolution rules as old track files.",
+   "intro": [
+    "A hosted plugin is an insert whose display name resolves to a scanned plugin identifier, version, and latency. Package tracks keep each insert in its own file, so explicit pinning and the first check after a scan write that file through its recorded origin."
+   ],
+   "files": [
+    {
+     "path": "src/commands/plugins.ts",
+     "note": "Share the pinning rules and route package edits to each insert’s file.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Package pinning tests passed for exact file targeting, parameter preservation, repeated pinning, the check hook, and an unresolved scan name."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/plugins-package.test.ts",
+     "note": "Check package insert writes and first-check pinning with a synthetic scan."
+    }
+   ]
+  },
+  {
+   "id": "owned",
+   "title": "Format owned files and prepare the old-layout refusal",
+   "kicker": "The loader distinguishes Field-owned text from app-owned package files.",
+   "intro": [
+    "The generic formatting file list includes package notes, recorded-take lists, and generated-variant lists. It excludes the app’s track, composition, and placement files.",
+    "The temporary <code>oldLayoutSongs.refused</code> switch reports a leftover old-layout directory and makes a neighboring package the song. It stays off by default until the layer that removes the old loader."
+   ],
+   "files": [
+    {
+     "path": "src/model/project.ts",
+     "note": "Include owned package files in formatting and add the temporary refusal branch.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Formatting tests passed while leaving app track text unchanged; refusal tests passed with the switch both on and off."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/fmt-package.test.ts",
+     "note": "Check unformatted notes and take lists, their rewrite, and preservation of app track text."
+    },
+    {
+     "path": "src/commands/old-layout.test.ts",
+     "note": "Check the old-directory error and package selection beside a leftover directory."
+    }
+   ]
+  },
+  {
+   "id": "daemon",
+   "title": "Exercise recording with package fixtures",
+   "kicker": "Existing clock, monitoring, and multitrack behavior runs through package paths.",
+   "intro": [
+    "The recording fixtures now create packages and place bed audio on its own track. Assertions follow the landed take’s app record, comp, and part, and MIDI takes check their notes and chosen lists.",
+    "The loop continuity assertion accepts whole skipped passes while still rejecting a lost or repeated sample at a boundary. Dedicated skip cases retain their count assertions."
+   ],
+   "files": [
+    {
+     "path": "src/commands/click-daemon.test.ts",
+     "note": "Check count-in placement through the package reader."
+    },
+    {
+     "path": "src/commands/punch-daemon.test.ts",
+     "note": "Move punch fixtures and allow whole skipped passes in continuity checks."
+    },
+    {
+     "path": "src/commands/record-daemon.test.ts",
+     "note": "Check audio landing, dry monitoring, interruptions, and resulting package playback."
+    },
+    {
+     "path": "src/commands/record-midi-daemon.test.ts",
+     "note": "Follow MIDI recording through the package take record and chosen notes."
+    },
+    {
+     "path": "src/commands/record-plan.test.ts",
+     "note": "Plan package audio and MIDI arms with their existing input and refusal rules."
+    },
+    {
+     "path": "src/commands/record-tracks-daemon.test.ts",
+     "note": "Land simultaneous audio and MIDI performances into their respective package files."
+    }
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "All five affected daemon files passed at both the head and exact base: 45 passed and one expected no-source skip because this machine has a MIDI service."
+    }
+   ]
+  },
+  {
+   "id": "docs",
+   "title": "Document the command homes and temporary boundary",
+   "kicker": "The CLI reference, model description, and active plan describe the package workflow.",
+   "intro": [
+    "The living documentation explains where recordings, choices, plugin pins, and formatting changes go. The active song-packages plan records the same decisions and the temporary switch that lets fixture migration finish before the old loader is removed."
+   ],
+   "files": [
+    {
+     "path": "docs/cli.md",
+     "note": "Describe MIDI landing, audio take selection, insert pinning, and formatting."
+    },
+    {
+     "path": "docs/project-model.md",
+     "note": "Define package ownership and the record-entry representation."
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Record the command homes and the temporary old-layout switch."
+    }
+   ]
+  }
+ ]
+}
