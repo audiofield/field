@@ -99,7 +99,7 @@ describe('reading a song package', () => {
     expect((await check(root)).ok).toBe(true);
 
     const loaded = song();
-    expect(loaded.package).toEqual({ version: 16 });
+    expect(loaded.package?.version).toBe(16);
     expect(loaded.song?.data).toMatchObject({ name: 'creek', title: 'Creek', rate: 48000 });
     expect(loaded.time).toEqual({
       tempo: [{ at: 0, bpm: 90 }],

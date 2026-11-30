@@ -13,8 +13,9 @@ refusal to write, is built. Every song now moves to the package layout
 Sends read and write as cables (§9.9), and generated parts carry their
 entries and bounce their renders to `renders/` (§9.7). Songs of several
 segments read and write through the full time order (§9.10), and
-loops crossfade in both programs and convert (§9.11). Time-stretched
-segments and `field ui` are next. Every session on the author's devices, ten
+loops crossfade in both programs and convert (§9.11), and `field ui`
+edits a package's mix. Clip edits in `field ui`, MIDI takes, and
+time-stretched segments are next. Every session on the author's devices, ten
 at versions 16 and 17, passes `field check` and builds, and three tracks
 match the app's frame counts exactly (§8).
 

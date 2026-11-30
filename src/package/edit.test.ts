@@ -9,7 +9,7 @@ import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { loadProject } from '../model/project.js';
 import { addInsert } from '../commands/insert.js';
-import { addPackageInsert, packageChain } from './edit.js';
+import { addPackageInsert, editPackageInsert, editPackageLane, packageChain, removePackageInsert } from './edit.js';
 
 // The edits Field makes to a song package write only the files they
 // change, in the app's own shapes.
@@ -95,6 +95,41 @@ describe('editing a song package', () => {
     addPackageInsert(pkg, 'bass', { plugin: 'Beta', au: 'aufx/beta/Demo', version: '1.0' }, chain.length, 'beta');
     const played = loadProject(root).songs[0]!.tracks.find((t) => t.data.name === 'bass')!.data.inserts;
     expect(played.map((i) => ('plugin' in i ? i.plugin : i.effect))).toEqual(['Alpha', 'Beta']);
+  });
+
+  it("adds an insert at the chain's end ahead of the lane's fader and pan, where field-cli plays it", () => {
+    write('tracks/bass/inserts/eq.yaml', 'effect: eq\nposition: 1\n');
+    write('tracks/bass/inserts/fader.yaml', 'effect: fader\nposition: 2\ncontrol: lane\n');
+    write('tracks/bass/inserts/pan.yaml', 'effect: pan\nposition: 3\ncontrol: lane\n');
+    addPackageInsert(pkg, 'bass', { plugin: 'Crush', au: 'aufx/crsh/Demo', version: '1.0' }, packageChain(pkg, 'bass').length, 'insert-z');
+    // Between the EQ at 1 and the fader at 2, so the app plays it before
+    // the fader too.
+    expect(read('tracks/bass/inserts/insert-z.yaml')).toContain('position: 1.5\n');
+  });
+
+  it("knows the file each lane and insert comes from, and edits those files, keeping what else they hold", () => {
+    write('tracks/bass/inserts/insert-a.yaml', '# saved: 1234\neffect: freeverb\nposition: 1\nmix: 0.3\n');
+    const song = loadProject(root).songs[0]!;
+    const origins = song.package!.origins!;
+    expect(origins.get('master')!.inputs).toEqual(['tracks/master/inputs/bass.yaml']);
+    expect(origins.get('bass')!.inserts).toEqual([{ file: 'tracks/bass/inserts/insert-a.yaml', kind: 'field', effect: 'freeverb' }]);
+
+    editPackageLane(pkg, 'tracks/master/inputs/bass.yaml', { gain_db: -6, pan: 0.25, mute: true });
+    expect(read('tracks/master/inputs/bass.yaml')).toBe('position: 3.5\nnumber: 1\ngain_db: -6\npan: 0.25\nmute: true\n');
+    // Back to their defaults, the keys go.
+    editPackageLane(pkg, 'tracks/master/inputs/bass.yaml', { gain_db: 0, pan: 0, mute: false });
+    expect(read('tracks/master/inputs/bass.yaml')).toBe('position: 3.5\nnumber: 1\n');
+
+    editPackageInsert(pkg, 'tracks/bass/inserts/insert-a.yaml', { mix: 0.5, decay: 2 }, { mix: 0.3, decay: 1.5 });
+    expect(read('tracks/bass/inserts/insert-a.yaml')).toBe('# saved: 1234\neffect: freeverb\nposition: 1\nmix: 0.5\ndecay: 2\n');
+    editPackageInsert(pkg, 'tracks/bass/inserts/insert-a.yaml', { mix: 0.3 }, { mix: 0.3 });
+    expect(read('tracks/bass/inserts/insert-a.yaml')).toBe('# saved: 1234\neffect: freeverb\nposition: 1\ndecay: 2\n');
+    const bass = () => loadProject(root).songs[0]!.tracks.find((t) => t.data.name === 'bass')!.data;
+    expect(bass().inserts).toMatchObject([{ effect: 'freeverb', decay: 2 }]);
+
+    removePackageInsert(pkg, 'tracks/bass/inserts/insert-a.yaml');
+    expect(existsSync(join(pkg, 'tracks/bass/inserts/insert-a.yaml'))).toBe(false);
+    expect(bass().inserts).toEqual([]);
   });
 
   it("writes an older package's output in tracks/main/, where its version keeps it", async () => {
