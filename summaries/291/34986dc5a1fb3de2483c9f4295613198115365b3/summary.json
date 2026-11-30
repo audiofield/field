@@ -1,0 +1,109 @@
+{
+ "version": 1,
+ "name": "Song package playback",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 291,
+  "title": "Count a part's bar on its source, so a double or a cut doesn't renumber it",
+  "head": "34986dc5a1fb3de2483c9f4295613198115365b3",
+  "headRef": "source-bars",
+  "base": "b773bd805f417eadb9e678c8e501331985a3c8d6",
+  "baseRef": "carried-renders",
+  "basePr": 290
+ },
+ "overview": {
+  "summary": [
+   "A song package places each part on a source, which is the original audio timeline. The song's time records choose which ranges of that source play, where they play, and whether a range repeats or disappears.",
+   "This change counts a part's bar on its source. A double or cut can then change the song's bar numbers without moving the part away from the music it names. The reader adds a source bar grid and uses it for recorded audio and carried renders, which are audio files already rendered by another instrument.",
+   "The review found two placement regressions in ordinary packages written by field-cli: kept tempo ramps lose their exact timing, and a tempo change inside a bar leaves later beats on the earlier tempo. Both controls place correctly at the base and incorrectly at this head."
+  ],
+  "cards": [
+   {
+    "id": "coordinates",
+    "title": "Where a bar counts",
+    "html": "<ul class=\"tight\"><li><b>Source bars.</b> Number the original material from its first bar line, before cuts or repeats.</li><li><b>Song bars.</b> Number what plays after the time records reorder that material.</li><li><b>Bar anchor.</b> Uses <code>bar: [bar, beat, tick]</code> to place a part on the source; <code>at</code> remains the fallback.</li></ul>"
+   },
+   {
+    "id": "scope",
+    "title": "What stays limited",
+    "html": "<p>Generated parts still play only their first piece through cuts or repeats, as the current package contract documents. The writer leaves source placement files unchanged when a song has edited time.</p>"
+   },
+   {
+    "id": "validation",
+    "title": "Review evidence",
+    "html": "<ul class=\"tight\"><li><b>Build checks.</b> Type checking, the TypeScript build, and project-plan validation pass.</li><li><b>Affected tests.</b> The package, model, graph, and time suite passes 574 of 575 tests. The real SuperCollider deterministic-render case times out in that run, then passes in isolation at both the head and exact base.</li><li><b>Placement controls.</b> Two packages made from the writer's time records reproduce the findings through the package reader. Repeated reads agree.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "contract",
+   "title": "Keep the bar on its source",
+   "kicker": "The placement contract",
+   "intro": [
+    "A part's source is the original timeline that a song's time records can cut or repeat. The documentation now says that its bar counts on that source, so a song edit does not renumber the part's musical position."
+   ],
+   "files": [
+    {
+     "path": "docs/project-model.md",
+     "note": "Defines source-relative bar placement and explains why cuts and doubles leave its numbering unchanged."
+    }
+   ]
+  },
+  {
+   "id": "grid",
+   "title": "Build and use each source's bar grid",
+   "kicker": "Source coordinates in the time order and package reader",
+   "intro": [
+    "A stretch is a range of a source that one time record plays at one tempo, meter, and speed. The new grid orders these stretches by source position, counts each piece of material once, and keeps the original material start when a cut removes the beginning.",
+    "The package reader asks this grid where a recorded or carried part's bar falls. It then uses the existing source-to-song mapping to play the part wherever the song includes that material."
+   ],
+   "files": [
+    {
+     "path": "src/package/time.ts",
+     "note": "Adds the source material start, source bar runs, and the lookup from a bar position to source flicks.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 1274,
+       "text": "A run is chosen by the bar's first line, then its tempo is used for every beat. After a change from 120 BPM to 60 BPM at tick 960, bar 1 beat 3 plays at frame 48000 instead of 72000 at 48 kHz. Resolve offsets across the tempo boundary."
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.ts",
+     "note": "Replaces the song-bar projection with the new source bar lookup for parts in the full time order.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 422,
+       "text": "The lookup bypasses a valid kept tempo ramp. In a writer-produced package with two additions and a 120-to-60 BPM ramp over ticks 0–7680, bar 2 plays at frame 96000 instead of 110470 at 48 kHz. Preserve the exact kept maps while their hash remains valid."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "regressions",
+   "title": "Check edits and preserve placement files",
+   "kicker": "Recorded parts and builds after cuts or doubles",
+   "intro": [
+    "The added tests place recorded audio by its source bar after a double or a cut. Two more cases run the render bounce twice and check that recorded and generated part files, and their loaded placements, remain unchanged."
+   ],
+   "files": [
+    {
+     "path": "src/package/read.test.ts",
+     "note": "Adds double and cut placement cases plus repeated-build preservation for recorded and generated parts.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 656,
+       "text": "The affected suite runs all four new cases successfully, including the second bounce that must leave both files and placements unchanged."
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
