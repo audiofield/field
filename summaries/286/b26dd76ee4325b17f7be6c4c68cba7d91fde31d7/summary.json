@@ -1,0 +1,235 @@
+{
+ "version": 1,
+ "name": "Song package compatibility",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 286,
+  "title": "Hold what the old layout held in a song package, and report what a hand edit breaks",
+  "head": "b26dd76ee4325b17f7be6c4c68cba7d91fde31d7",
+  "headRef": "package-gaps",
+  "base": "1acab7f0a7b1b6d48b947ddb39c3c13d19cc55bf",
+  "baseRef": "package-homes",
+  "basePr": 285
+ },
+ "overview": {
+  "summary": [
+   "A song package stores a song as separate files for tracks, audio, arrangements, and timing. This layer restores behaviors that worked in the compact layout, where one YAML file held each track, and makes builds reject broken package files and references.",
+   "Shared audio placements and recording requests without takes can now survive conversion into packages. The reader also derives missing audio facts from WAV headers and preserves tempo and meter changes beyond placed material. Command results identify the request file or qualified track address that a caller can use.",
+   "All three review findings are verified fixed at this head. Empty audio requests permit choosing landed takes, shared clips after a tempo change sound on their first build, and a longer shared replacement plays in full on both its first and second build. The reader measures the current source before placement; the written duration remains metadata for the Field app."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Terms used here",
+    "html": "<ul class=\"tight\"><li><b>Part:</b> a placement on a track. A part either names a comp or holds a field-cli entry.</li><li><b>Comp:</b> an arrangement of audio takes with optional picks for which take plays.</li><li><b>Render:</b> a WAV file carried in the package under a content or action key.</li><li><b>Shared asset:</b> committed audio in the project’s shared library, outside any song.</li></ul>"
+   },
+   {
+    "id": "review",
+    "title": "Review and checks",
+    "html": "<ul class=\"tight\"><li>The review is clean at <code>b26dd76</code>: all three finding threads are resolved, with no new findings, suggestions, or follow-ups.</li><li>Typecheck, plan validation, and all 148 focused tests pass.</li><li>Native reproductions produce 144,000 frames for both initial builds and 192,000 frames for both builds after a one-second shared WAV is replaced by two seconds with a matching pin.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "read",
+   "title": "Read package errors and timing",
+   "kicker": "Reject broken inputs and preserve the information placements need.",
+   "intro": [
+    "The package reader converts the app’s file layout into field-cli’s in-memory song model. It now collects errors for YAML files it cannot use and follows each played comp to catch missing comp and audio records before a build proceeds.",
+    "An audio record may omit rate, channels, or frame count. The reader fills placement facts from the WAV header without inventing facts in its committed pin. The song’s declared length also extends its time order so a late tempo or meter change remains visible.",
+    "A shared asset lives in the project library outside the song. When its part has no explicit window or loop, the reader now measures its current file while finding both the source extent and the placed window. A stale duration written beside the entry cannot crop a replacement on its first build."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/read.ts",
+     "note": "Collect package errors and derive shared placements from the current source before time-order lowering.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The saved native sequence now renders a longer shared replacement in full on both its first and second build. The reader uses the same current-file measurement for source extent and placement; explicit entry windows and loops bypass that inference."
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.test.ts",
+     "note": "Exercise invalid YAML, dangling references, and a 44.1 kHz WAV whose record omits placement facts.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The package reader suite passed, including refusal to build past invalid YAML and dangling references and conversion of 4,410 file frames into 4,800 track frames."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "write",
+   "title": "Preserve new package entries",
+   "kicker": "Hold shared audio and empty recording requests as parts with entries.",
+   "intro": [
+    "A part can carry an entry without a comp, which field-cli reads back as the original request. The writer extends that representation to empty audio recording requests and shared assets. Shared audio cannot live in a song comp because its original file is outside the package.",
+    "After building, the render bounce copies a shared asset’s WAV into <code>renders/&lt;sha256&gt;.wav</code> and stores that key in the part. The writer also records the current length for the Field app. field-cli derives an open shared placement from the current file during reading, so this stored duration cannot become its playback window. The bounce keeps the app’s length metadata in step after each build."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "note": "Write shared and empty-record parts, using the reader’s shared-file conversion for app duration metadata.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 422,
+       "text": "The saved empty-request sequence now chooses the first of two landed audio takes. The retained recording entry remains present, and selection routes through its package track’s comps."
+      }
+     ]
+    },
+    {
+     "path": "src/package/renders.ts",
+     "note": "Renew shared render keys and the Field app’s duration metadata after each build.",
+     "checks": [
+      {
+       "kind": "context",
+       "text": "Playback length is already resolved from the current shared file before this bounce runs. This write keeps the package’s copied render and app metadata current."
+      }
+     ]
+    },
+    {
+     "path": "src/package/write.test.ts",
+     "note": "Check current-file reading and the actual first native output after a shared file grows.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All 52 package writer tests pass, including the native regression that builds a one-second shared source, replaces it with two seconds, and checks the first output at 192,000 frames."
+      }
+     ]
+    },
+    {
+     "path": "src/model/shared-assets.test.ts",
+     "note": "Exercise a shared placement through package writing, graph lookup, and render copying.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The shared-asset suite passed. Its build fixture verifies that the package carries the exact shared WAV bytes under their pinned hash."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "commands",
+   "title": "Repair command handoffs and names",
+   "kicker": "Keep package commands consistent with the song namespace and caller addresses.",
+   "intro": [
+    "A song has one namespace for imported audio and the generator or recording entry whose takes occupy an audio folder. Import now checks package entries through the reader. Landing excludes audio names from that scan because its separate capture check decides whether a partial landing can be retried.",
+    "Insert creation returns a song-qualified track address when the bare track name collides. Generation returns the part file that holds an existing package request as its recipe path. Choosing an audio take resolves the owning track and selects in its package comps even when a preserved empty recording entry names the node; MIDI entries continue to choose in takes.yaml."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/model/namespace.ts",
+     "note": "Read reserved package audio and entry names with an option for landing’s retry path."
+    },
+    {
+     "path": "src/commands/import.ts",
+     "note": "Refuse a package import that would use a generation or recording entry’s name."
+    },
+    {
+     "path": "src/commands/land.ts",
+     "note": "Keep landing’s retry preflight and route package audio take choices to their owning track’s comps."
+    },
+    {
+     "path": "src/commands/generate.ts",
+     "note": "Report the origin part as the recipe file for an existing package request."
+    },
+    {
+     "path": "src/commands/insert.ts",
+     "note": "Compute the qualified handoff address for either song layout."
+    },
+    {
+     "path": "src/commands/choose.test.ts",
+     "note": "Run formatting and import namespace cases against song packages."
+    },
+    {
+     "path": "src/commands/generate.test.ts",
+     "note": "Expect the filled request’s part file as recipePath."
+    },
+    {
+     "path": "src/commands/insert.test.ts",
+     "note": "Exercise colliding track names across two packages."
+    },
+    {
+     "path": "src/commands/choose-package.test.ts",
+     "note": "Choose landed audio takes on a track that retains an empty recording request.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All five package-choice tests pass, including selection of earlier standalone takes while the empty recording entry remains and the MIDI takes.yaml path."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "tests",
+   "title": "Move supported tests onto packages",
+   "kicker": "Exercise MIDI landing, formatting, and pinning through the package layout.",
+   "intro": [
+    "These fixtures use the package writer and ordinary landing commands so they exercise the same files a package user edits. The assertions continue to check notes, controller values, placement, formatting, and plugin pins through their public operations.",
+    "The earlier affected 438-test run passed with real SuperCollider and the verified native renderer. This revision’s focused run covers package reading and writing, package take choice, landing, and shared assets, with all 148 tests passing."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/plugins.test.ts",
+     "note": "Pin hosted plugins in their individual package insert files, preserving comments."
+    },
+    {
+     "path": "src/commands/ui-timeline.test.ts",
+     "note": "Name preserved recording requests from their generator identities in package part order."
+    },
+    {
+     "path": "src/generators/voice-render.test.ts",
+     "note": "Land MIDI into packages and render its notes, controllers, and instrument settings."
+    },
+    {
+     "path": "src/graph/parts.test.ts",
+     "note": "Format package notes and compare a landed MIDI take with a copied notes part."
+    },
+    {
+     "path": "src/model/cables.test.ts",
+     "note": "Check package formatting when a track’s only diagnostic is a warning."
+    },
+    {
+     "path": "src/model/live-notes.test.ts",
+     "note": "Land the MIDI fixture through landMidiTake before compiling live note sessions."
+    }
+   ]
+  },
+  {
+   "id": "docs",
+   "title": "Document the compatibility contract",
+   "kicker": "Describe what packages hold, reject, and leave deferred.",
+   "intro": [
+    "The living documentation describes package errors, shared-render copying, empty recording requests, and import namespace checks. The song-packages plan records these choices in section 9.17 while the overall project remains in progress."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "docs/project-model.md",
+     "note": "Describe the package reader and writer behavior added by this layer."
+    },
+    {
+     "path": "docs/cli.md",
+     "note": "Explain why imports cannot reuse generation or recording names."
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Record the section 9.17 compatibility decisions and remaining shared-loop limit."
+    }
+   ]
+  }
+ ]
+}
