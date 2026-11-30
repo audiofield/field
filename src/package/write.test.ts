@@ -13,6 +13,7 @@ import { convertSong } from '../commands/convert.js';
 import { createSong, createTrack } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
+import { withTakes } from '../graph/graph.js';
 import { loadProject } from '../model/project.js';
 import { TempoMap } from '../time/tempo.js';
 import type { Track } from '../schema/index.js';
@@ -534,6 +535,22 @@ describe('field song convert', () => {
     `recorded_at: ${recorded}`,
   ];
 
+  // Where field-cli plays the keys track's chosen take, and from which of
+  // its samples, as the converted song reads back each placement.
+  const playedTake = () => {
+    const project = loadProject(root);
+    const song = project.songs.find((s) => s.name === 'creek')!;
+    const keys = song.tracks.find((t) => t.data.name === 'keys')!.data;
+    return withTakes(keys, song, new TempoMap(song.time!.tempo, 48000), 48000, () => 48000).inputs.map((e) => {
+      const read = e.source_offset - e.slip;
+      return { audio: e.audio, at: e.at, duration: e.duration ?? 24000 - read, read };
+    });
+  };
+  const readBack = () =>
+    tracks()
+      .get('keys')!
+      .inputs.map((e) => ({ audio: e.audio, at: e.at, duration: e.duration, read: e.source_offset - e.slip }));
+
   it("writes a record entry's takes as the app's takes, one comp holding them, and a pick for the chosen take", async () => {
     await recordedSong(
       ['anchor: absolute', 'at: 9600'],
@@ -549,14 +566,100 @@ describe('field song convert', () => {
     const pkg = join(root, 'songs/creek.field');
     expect(readFileSync(join(pkg, 'audio/take-20260907-100500/audio.yaml'), 'utf8')).toMatch(/^type: take\n/);
     const comp = readFileSync(join(pkg, 'comps/keys-1.yaml'), 'utf8');
-    // Both takes, 4600 samples into the window, the chosen one picked
-    // over its 24000.
+    // Both takes, from where the chosen one starts, 4600 samples into the
+    // window, and the chosen one picked over its 24000.
     expect(comp).toContain('audio: take-20260907-100000');
-    expect(comp).toContain(`picks:\n  - from: 0\n    to: ${24000 * 14700 + 4600 * 14700}\n    audio: take-20260907-100500\n`);
+    expect(comp).toContain(`picks:\n  - from: 0\n    to: ${24000 * 14700}\n    audio: take-20260907-100500\n`);
     // It plays the chosen take where field-cli placed it.
     expect(tracks().get('keys')!.inputs.map((e) => [e.audio, e.at])).toEqual([['take-20260907-100500', 9600 + 4600]]);
     expect(existsSync(join(pkg, 'audio/keys/takes.yaml'))).toBe(false);
     expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+  });
+
+  it('plays a chosen take that starts before its window from where it starts, whole', async () => {
+    // Heard 200 samples before the entry's start, and played to its end.
+    await recordedSong(
+      ['anchor: absolute', 'at: 9600'],
+      [{ asset: 'take-20260907-100000', lines: takeRow(0, 200, '2026-09-07T10:00:00.000-04:00') }],
+      'take-20260907-100000',
+    );
+    const before = playedTake();
+    expect(before).toEqual([{ audio: 'take-20260907-100000', at: 9400, duration: 24000, read: 0 }]);
+    convertSong(root, 'creek');
+    expect(readBack()).toEqual(before);
+  });
+
+  it("plays a chosen take that starts inside its window for the window's length, from where it starts", async () => {
+    await recordedSong(
+      ['anchor: absolute', 'at: 9600', 'duration: 10000'],
+      [{ asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') }],
+      'take-20260907-100000',
+    );
+    const before = playedTake();
+    expect(before).toEqual([{ audio: 'take-20260907-100000', at: 14200, duration: 10000, read: 0 }]);
+    convertSong(root, 'creek');
+    expect(readBack()).toEqual(before);
+  });
+
+  it("reads a chosen take from the entry's source offset less its slip, and every take by the same edit", async () => {
+    await recordedSong(
+      ['anchor: absolute', 'at: 9600', 'source_offset: 1000', 'slip: 200'],
+      [
+        { asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') },
+        { asset: 'take-20260907-100500', lines: takeRow(5800, 200, '2026-09-07T10:05:00.000-04:00') },
+      ],
+      'take-20260907-100000',
+    );
+    const before = playedTake();
+    expect(before).toEqual([{ audio: 'take-20260907-100000', at: 14200, duration: 24000 - 800, read: 800 }]);
+    convertSong(root, 'creek');
+    expect(readBack()).toEqual(before);
+    // The other take starts 1000 samples after the chosen one, so the same
+    // edit reads it from 800 samples before the comp starts, and it sits
+    // 200 samples in.
+    const comp = readFileSync(join(root, 'songs/creek.field/comps/keys-1.yaml'), 'utf8');
+    expect(comp).toContain(`  - audio: take-20260907-100500\n    at: ${200 * 14700}\n    duration: ${24000 * 14700}\n`);
+  });
+
+  it("anchors a take's part to its bar only where it starts on the entry's bar", async () => {
+    await recordedSong(
+      ['at: [2]'],
+      [
+        { asset: 'take-20260907-100000', lines: takeRow(200, 200, '2026-09-07T10:00:00.000-04:00') },
+        { asset: 'take-20260907-100500', lines: takeRow(4800, 200, '2026-09-07T10:05:00.000-04:00') },
+      ],
+      'take-20260907-100000',
+    );
+    convertSong(root, 'creek');
+    const part = () => readFileSync(join(root, 'songs/creek.field/tracks/keys/parts/keys-1.yaml'), 'utf8');
+    expect(part()).toMatch(/^source: s1\ncomp: keys-1\nanchor: bar\nbar: \[2\]\nat: /);
+    expect(readBack()).toEqual([{ audio: 'take-20260907-100000', at: 96000, duration: 24000, read: 0 }]);
+  });
+
+  it("anchors a take heard off its entry's bar to its time, where field-cli plays it", async () => {
+    await recordedSong(
+      ['at: [2]'],
+      [{ asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') }],
+      'take-20260907-100000',
+    );
+    const before = playedTake();
+    expect(before).toEqual([{ audio: 'take-20260907-100000', at: 96000 + 4600, duration: 24000, read: 0 }]);
+    convertSong(root, 'creek');
+    expect(readFileSync(join(root, 'songs/creek.field/tracks/keys/parts/keys-1.yaml'), 'utf8')).not.toContain('anchor');
+    expect(readBack()).toEqual(before);
+  });
+
+  it('keeps the silence a slip past the source offset puts before a chosen take', async () => {
+    await recordedSong(
+      ['anchor: absolute', 'at: 9600', 'slip: 300'],
+      [{ asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') }],
+      'take-20260907-100000',
+    );
+    const before = playedTake();
+    expect(before).toEqual([{ audio: 'take-20260907-100000', at: 14200, duration: 24300, read: -300 }]);
+    convertSong(root, 'creek');
+    // The same sound, read back with the silence before it left out.
+    expect(readBack()).toEqual([{ audio: 'take-20260907-100000', at: 14500, duration: 24000, read: 0 }]);
   });
 
   it('refuses takes with none chosen, which a pick has nothing to play', async () => {

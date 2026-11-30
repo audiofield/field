@@ -315,11 +315,15 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
         );
         return;
       }
-      // A record entry's takes are the app's takes, each where it was heard
-      // from the entry's window start, in one comp whose pick plays the
-      // chosen one, as the app keeps a lane's takes (song-packages.md
-      // §9.2). An entry with no takes plays nothing, and a package's track
-      // records without one, so it has nothing to write.
+      // A record entry's takes are the app's takes, in one comp whose pick
+      // plays the chosen one, as the app keeps a lane's takes
+      // (song-packages.md §9.2). The part plays what field-cli plays: the
+      // chosen take from where it was heard, never before the song's
+      // start, read from the entry's source offset less its slip, for
+      // the window's length or to the take's end. The entry's edit moves
+      // every take alike, so each sits in the comp where it would play if
+      // it were chosen. An entry with no takes plays nothing, and a
+      // package's track records without one, so it has nothing to write.
       if (entry.record !== undefined) {
         if (track.instrument !== undefined) return refuse(what, "records MIDI, which Field doesn't write yet");
         if (isOutput) return refuse(what, 'records on the output, where a package places only tracks — record onto a track of its own');
@@ -334,57 +338,63 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
         const toSamples = (t: number) => (entry.anchor === 'absolute' ? t : tempoMap.ticksToSamples(t));
         const start = toSamples(entry.at);
         const flicks = (samples: number) => flicksOf(samples, rate);
-        const inputs: Record<string, unknown>[] = [];
-        let chosenEnd = 0;
+        // Where each take sounds: the window start plus its start less the
+        // latency it was captured behind, as field-cli places a take.
+        const heard = (row: (typeof rows)[number]) => start + row.started_at_samples - row.latency;
+        const at = Math.max(0, heard(chosen));
+        const takes: { row: (typeof rows)[number]; asset: Asset; fileRate: number; read: number }[] = [];
         for (const row of rows) {
           const asset = assets.get(row.asset);
           if (asset === undefined) return refuse(what, `has the take "${row.asset}", which isn't in the song's ledger`);
-          const from = fileFrom(asset);
-          if (from === undefined) return refuse(what, `has the take ${asset.file}, outside audio/, where the package keeps audio`);
+          if (fileFrom(asset) === undefined) return refuse(what, `has the take ${asset.file}, outside audio/, where the package keeps audio`);
           if (asset.frames === undefined) return refuse(what, `has the take ${asset.file}, whose length isn't in the ledger`);
+          // The sample of the take's own file that plays where the part
+          // starts, which is before the file's first sample when the
+          // entry slips it later than that.
           const fileRate = asset.sample_rate ?? rate;
-          const frames = Math.round((asset.frames * rate) / fileRate);
-          // Where it sounds in the window: its start less the latency it
-          // was captured behind, as field-cli places a take.
-          const offset = row.started_at_samples - row.latency;
-          const skipped = Math.max(0, -offset);
-          if (row === chosen) chosenEnd = offset + frames;
-          inputs.push({
-            audio: asset.name,
-            ...(offset > 0 ? { at: flicks(offset) } : {}),
-            ...(skipped > 0 ? { source_offset: Math.round((skipped * fileRate) / rate) } : {}),
-            duration: flicks(Math.max(0, frames - skipped)),
-          });
-          if (!written.has(asset.name)) {
-            written.add(asset.name);
-            files.set(
-              `audio/${asset.name}/audio.yaml`,
-              yamlText({
-                type: 'take',
-                recording: 'punch',
-                file: posix.relative(`audio/${asset.name}`, asset.file),
-                track: track.name,
-                started: { source: 's1', at: flicks(start + offset) },
-                latency: row.latency,
-                ...('device' in row ? { device: row.device, input: row.input } : {}),
-                recorded_at: row.recorded_at,
-                sha256: asset.sha256,
-                bytes: asset.bytes,
-                ...(asset.sample_rate !== undefined
-                  ? { sample_rate: asset.sample_rate, bit_depth: asset.bit_depth, channels: asset.channels, frames: asset.frames }
-                  : {}),
-              }),
-            );
-          }
+          const read = entry.source_offset - entry.slip + Math.round(((at - heard(row)) * fileRate) / rate);
+          takes.push({ row, asset, fileRate, read });
         }
-        const length = entry.duration !== undefined ? toSamples(entry.at + entry.duration) - start : Math.max(0, chosenEnd);
+        const inputs = takes.map(({ asset, fileRate, read }) => {
+          const frames = asset.frames!;
+          return read >= 0
+            ? { audio: asset.name, ...(read !== 0 ? { source_offset: read } : {}), duration: flicksOf(Math.max(0, frames - read), fileRate) }
+            : { audio: asset.name, at: flicksOf(-read, fileRate), duration: flicksOf(frames, fileRate) };
+        });
+        for (const { row, asset } of takes) {
+          if (written.has(asset.name)) continue;
+          written.add(asset.name);
+          files.set(
+            `audio/${asset.name}/audio.yaml`,
+            yamlText({
+              type: 'take',
+              recording: 'punch',
+              file: posix.relative(`audio/${asset.name}`, asset.file),
+              track: track.name,
+              started: { source: 's1', at: flicks(heard(row)) },
+              latency: row.latency,
+              ...('device' in row ? { device: row.device, input: row.input } : {}),
+              recorded_at: row.recorded_at,
+              sha256: asset.sha256,
+              bytes: asset.bytes,
+              ...(asset.sample_rate !== undefined
+                ? { sample_rate: asset.sample_rate, bit_depth: asset.bit_depth, channels: asset.channels, frames: asset.frames }
+                : {}),
+            }),
+          );
+        }
+        const picked = takes.find((t) => t.row === chosen)!;
+        const length =
+          entry.duration !== undefined
+            ? toSamples(entry.at + entry.duration) - start
+            : Math.max(0, Math.round(((picked.asset.frames! - picked.read) * rate) / picked.fileRate));
         if (length <= 0) return;
         for (const other of placed) {
-          if (start < other.end && other.start < start + length) {
+          if (at < other.end && other.start < at + length) {
             return refuse(what, `overlaps ${other.what}, and a package plays one placement where two meet`);
           }
         }
-        placed.push({ start, end: start + length, what: `input ${i + 1}` });
+        placed.push({ start: at, end: at + length, what: `input ${i + 1}` });
         const id = claim(`${track.name}-${i + 1}`);
         files.set(`comps/${id}.yaml`, yamlText({ inputs, picks: [{ from: 0, to: flicks(length), audio: chosen.asset }] }));
         files.set(
@@ -392,8 +402,11 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
           yamlText({
             source: 's1',
             comp: id,
-            ...(entry.anchor === 'musical' ? { anchor: 'bar', bar: musicalPosition(meterMap, entry.at) } : {}),
-            ...(start !== 0 ? { at: flicks(start) } : {}),
+            // Only a part that starts on its entry's tick can keep to its
+            // bar, which counts whole ticks; one heard off the grid keeps
+            // its time, as the app anchors a recording (§9.8).
+            ...(entry.anchor === 'musical' && at === start ? { anchor: 'bar', bar: musicalPosition(meterMap, entry.at) } : {}),
+            ...(at !== 0 ? { at: flicks(at) } : {}),
             duration: flicks(length),
             ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
             ...(entry.mute ? { muted: true } : {}),

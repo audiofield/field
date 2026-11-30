@@ -442,7 +442,10 @@ for each clip:
 - **field-cli's placements map directly.** A musical entry is
   `anchor: bar`, an `anchor: absolute` entry is `anchor: time`, and
   generated and written parts are always `bar`, because their renders
-  follow the tempo already.
+  follow the tempo already. A recorded take is the exception: its part
+  starts where the take was heard, which is seldom on its entry's tick,
+  so it's `time` unless it starts on that tick, as the Field app anchors
+  a recording.
 
 `STRETCH` stays a song-wide choice of how the tempo change itself is
 written, since stretching is a property of the segment, not of the

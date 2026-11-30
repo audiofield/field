@@ -290,12 +290,16 @@ Field keeps what only it has in keys and files the app reads past:
   all at the start so they play in that order. A stretch that starts
   inside a bar names the next bar line as its `downbeat`.
 - A `record:` entry's takes are the app's takes, each in `audio/<take>/`
-  with its record, all in one comp at where each was heard from the
-  entry's window start, and a pick that plays the chosen one; the part
-  covers the entry's window. The app shows every take and plays the pick,
-  and field-cli plays the same. The command refuses a song whose record
-  entry has takes and none chosen, as `field check` does, so choose one
-  with `field choose` first.
+  with its record, all in one comp, and a pick that plays the chosen one.
+  The part plays what field-cli played: the chosen take from where it was
+  heard, never before the song's start, read from the entry's
+  `source_offset` less its `slip`, for the entry's `duration` or to the
+  take's end. The other takes sit in the comp where each would play if it
+  were chosen. The app shows every take and plays the pick. A take heard
+  off its entry's tick, as nearly every take is, is a part anchored to its
+  time, because a `bar` counts whole ticks. The command
+  refuses a song whose record entry has takes and none chosen, as
+  `field check` does, so choose one with `field choose` first.
 - A cable is a send insert at the end of the chain it taps, before
   the first insert for `pre` and after the last for `post`, with one
   receive for each lane that plays its track.
