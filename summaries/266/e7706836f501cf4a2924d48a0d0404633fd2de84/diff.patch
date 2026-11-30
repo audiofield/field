@@ -1,0 +1,238 @@
+diff --git a/docs/project-model.md b/docs/project-model.md
+index 97e33bd4..b38e02e3 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -179,7 +179,10 @@ on it as on any song:
+   plays, and inside a comp the take listed last plays unless a pick names
+   another. Field resolves that into a row of `audio:` inputs, absolute in
+   samples at the track's rate, each with the 5 ms fade the app puts at a
+-  seam. The app's fades are equal power, and Field's are linear.
++  seam. A looped part's repetitions meet as its loop says: with no fade
++  when its `fade` is 0, and otherwise crossfading for its `fade`, the
++  earlier repetition reading on into its file. The app's fades are equal
++  power, and Field's are linear.
+ - **Each EQ** is an `eq` insert with loudness compensation on, from its
+   selected bank's enabled bands. A channel holds one EQ of its own, and
+   any other says `control: own`, so `field check` fails a channel with
+diff --git a/docs/projects/song-packages/readme.md b/docs/projects/song-packages/readme.md
+index 1edc925f..714299cc 100644
+--- a/docs/projects/song-packages/readme.md
++++ b/docs/projects/song-packages/readme.md
+@@ -532,6 +532,11 @@ Not yet:
+   whose window crosses a cut or a repeat plays up to the first edit, read
+   from where its first piece starts. One in a cut plays nowhere, and the
+   bounce leaves its `at` on its source as it was.
++- **A loop another part hides.** The Field app marks a loop's seams
++  before it decides which part plays, so a hidden loop changes the
++  crossfades of the takes heard over it. field-cli applies a loop's seam
++  only where that loop plays on one side of it, pending Justin's call on
++  whether the app changes to match.
+ - **A tempo or meter change past everything the song places** plays
+   nothing in the app, whose last addition reaches only as far as the
+   furthest part or marker on its source, so it doesn't survive a round
+diff --git a/src/package/arrangement.ts b/src/package/arrangement.ts
+index 8f19e81b..a7052f0e 100644
+--- a/src/package/arrangement.ts
++++ b/src/package/arrangement.ts
+@@ -66,6 +66,7 @@ interface PieceNode {
+   shift: number;
+   gainDb: number;
+   muted: boolean;
++  loop?: string | undefined; // the looped placement it repeats under
+ }
+ 
+ // A loop's gap: silence that hides what lies under it.
+@@ -96,6 +97,14 @@ export interface Lowering {
+   // Placements whose loop repeats past what the app plays, which plays
+   // only their first repetitions here.
+   capped: Set<string>;
++  // Where each looped placement's repetitions begin and end, in song
++  // frames, by the placement: with the loop's fade, which a seam there
++  // crossfades for, or, for a loop with no fade, as a seam its repetitions
++  // join at with none. A seam follows a loop only where that loop plays on
++  // one side of it, so a loop another part hides changes nothing heard.
++  loopSeams?: Map<number, Map<string, number>>;
++  loopJoins?: Map<number, Set<string>>;
++  loops?: number; // looped placements expanded so far, which number each
+ }
+ 
+ // The most repetitions one placement plays, as the app counts them; past
+@@ -177,8 +186,13 @@ function expand(
+   muted: boolean,
+   low: Lowering,
+   path: Set<string>,
++  loop?: string,
+ ): Node[] {
+   const duration = windowLength(p, low);
++  // Each looped placement as the tree expands it is a loop of its own, even
++  // where two comps place one take at one frame, so one's seams never
++  // stand for the other's.
++  const under = p.loop !== undefined ? `${p.id}#${(low.loops = (low.loops ?? 0) + 1)}` : loop;
+   if (duration === undefined) {
+     low.missing.add('audio' in p.child ? p.child.audio : p.child.comp);
+     return [];
+@@ -187,6 +201,18 @@ function expand(
+   const nodes: Node[] = [];
+   for (const rep of repetitions(p, duration, low)) {
+     const from = shift + p.at + rep.start;
++    // A loop's edges, each repetition's start, end, and slot end, where the
++    // listener hears them, as the app marks them.
++    if (p.loop !== undefined) {
++      const slotEnd = Math.min(window.hi, from + p.loop.every);
++      for (const edge of [Math.max(window.lo, from), Math.min(window.hi, from + rep.length), slotEnd]) {
++        if ((edge >= visible.lo && edge < visible.hi) || edge === visible.hi) {
++          const at = edge + p.slip;
++          if (p.loop.fade > 0) low.loopSeams?.set(at, new Map(low.loopSeams.get(at)).set(under!, p.loop.fade));
++          else low.loopJoins?.set(at, new Set(low.loopJoins.get(at)).add(under!));
++        }
++      }
++    }
+     const sits = clip(clip({ lo: from, hi: from + rep.length }, visible), window);
+     const seen = clip({ lo: sits.lo + p.slip, hi: sits.hi + p.slip }, { lo: 0, hi: Infinity });
+     const gap = clip(clip({ lo: from + rep.length, hi: from + rep.slot }, visible), window);
+@@ -202,7 +228,7 @@ function expand(
+         low.missing.add(p.child.audio);
+         continue;
+       }
+-      nodes.push({ kind: 'piece', id: p.id, part, ...seen, audio: p.child.audio, shift: childShift, gainDb: level, muted: muted || p.muted });
++      nodes.push({ kind: 'piece', id: p.id, part, ...seen, audio: p.child.audio, shift: childShift, gainDb: level, muted: muted || p.muted, loop: under });
+       continue;
+     }
+     const comp = low.comps.get(p.child.comp);
+@@ -215,7 +241,7 @@ function expand(
+       kind: 'comp',
+       id: p.id,
+       ...seen,
+-      children: comp.children.flatMap((c) => expand(c, part, childShift, seen, level, muted || p.muted, low, inner)),
++      children: comp.children.flatMap((c) => expand(c, part, childShift, seen, level, muted || p.muted, low, inner, under)),
+       picks: comp.picks.map((pick) => ({ ...pick, from: pick.from + childShift, to: pick.to + childShift })),
+     });
+   }
+@@ -353,6 +379,12 @@ export function playedWindows(
+       fadeOut: 0,
+     });
+   }
++  // The fade of a loop that plays on one side of a seam and marks it.
++  const loopFadeAt = (at: number, ...pieces: (PieceNode | undefined)[]): number | undefined => {
++    const seams = low.loopSeams?.get(at);
++    for (const piece of pieces) if (piece?.loop !== undefined && seams?.has(piece.loop)) return seams.get(piece.loop);
++    return undefined;
++  };
+   // An import never fades out where its own audio ends, so a lone import
+   // plays its file sample for sample.
+   const endsOwnImport = (r: Run) => {
+@@ -365,12 +397,31 @@ export function playedWindows(
+     const wa = windows.get(a);
+     const wb = b !== undefined ? windows.get(b) : undefined;
+     if (b === undefined || b.lo !== a.hi) {
+-      if (wa !== undefined && !endsOwnImport(a)) wa.fadeOut = fadeOf(a);
++      if (wa !== undefined && (!endsOwnImport(a) || loopFadeAt(a.hi, a.piece) !== undefined)) wa.fadeOut = fadeOf(a);
+       if (wb !== undefined && b!.lo > 0) wb.fadeIn = fadeOf(b!);
+       continue;
+     }
+     // One file playing on into another part's run: no seam to fade.
+     if (playsOn(a.piece, b.piece)) continue;
++    if (wa !== undefined && wb !== undefined) {
++      // A loop's own seam with a fade crossfades for the fade, or as much
++      // of it as half the next run and the rest of A's file allow, A
++      // reading on into its file.
++      const loopFade = loopFadeAt(a.hi, a.piece, b.piece);
++      if (loopFade !== undefined) {
++        const rest = low.audio.get(a.piece!.audio)!.frames - (a.hi - a.piece!.shift);
++        const n = Math.min(loopFade, Math.floor((b.hi - b.lo) / 2), rest);
++        if (n > 0) {
++          wa.duration += n;
++          wa.fadeOut = n;
++          wb.fadeIn = n;
++          continue;
++        }
++      }
++      // A loop with no fade joins its repetitions as one take.
++      const joins = low.loopJoins?.get(a.hi);
++      if (a.piece!.loop !== undefined && a.piece!.loop === b.piece!.loop && joins?.has(a.piece!.loop)) continue;
++    }
+     if (wa !== undefined && wb !== undefined) {
+       // The crossfade lies inside B's run where A has audio past the seam,
+       // else inside A's where B has audio before it, each side reading on
+diff --git a/src/package/read.test.ts b/src/package/read.test.ts
+index 1889843b..211ee8f7 100644
+--- a/src/package/read.test.ts
++++ b/src/package/read.test.ts
+@@ -637,6 +637,64 @@ describe('reading a song package', () => {
+     });
+   });
+ 
++  describe("a looped part's seams", () => {
++    // The last repetition fades out where the take stops, as any part does.
++    const windows = () => audio('track-1').map((e) => [e.at ?? 0, e.duration, e.source_offset, e.fade_in, e.fade_out]);
++    beforeEach(() => {
++      take('take-1', 1000, () => 0.25);
++      write('tracks/track-1/track.yaml', 'name: track-1\n');
++      write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(1000)}\n`);
++      lane('master', 'track-1');
++    });
++
++    it('joins repetitions with no fade where the loop has none', () => {
++      write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(300)}\nloop: { every: ${f(100)} }\n`);
++      expect(windows()).toEqual([
++        [0, 100, 0, 0, 0],
++        [100, 100, 0, 0, 0],
++        [200, 100, 0, 0, 50],
++      ]);
++    });
++
++    it("lets a loop another part hides change no seam it doesn't play", () => {
++      take('take-2', 1000, () => 0.5);
++      write('comps/c2.yaml', `inputs:\n  - audio: take-2\n    duration: ${f(1000)}\n`);
++      // A plays 0 to 300, and B, raised over it, 100 to 200.
++      write('tracks/track-1/parts/a.yaml', `comp: c1\nduration: ${f(300)}\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
++      write(
++        'tracks/track-1/parts/b.yaml',
++        `comp: c2\nat: ${f(100)}\nsource_offset: ${f(100)}\nduration: ${f(100)}\nraised: { at: 2026-11-04T14:32:00.000Z }\n`,
++      );
++      const heard = windows();
++      // A loop under both, with seams at 100 and 200, plays nowhere.
++      write(
++        'tracks/track-1/parts/hidden.yaml',
++        `comp: c1\nduration: ${f(300)}\nloop: { every: ${f(100)}, fade: ${f(10)} }\nraised: { at: 2026-11-04T14:30:00.000Z }\n`,
++      );
++      expect(windows()).toEqual(heard);
++    });
++
++    it('keeps apart two loops of one take at one frame in different comps', () => {
++      // A comp's audio loops in the file's own frames.
++      write('comps/plain.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(300)}\n    loop: { every: 100 }\n`);
++      write('comps/faded.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(300)}\n    loop: { every: 100, fade: 10 }\n`);
++      write('tracks/track-1/parts/heard.yaml', `comp: plain\nduration: ${f(300)}\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
++      const heard = windows();
++      // The same loop with a fade, muted and under it, is heard nowhere.
++      write('tracks/track-1/parts/hidden.yaml', `comp: faded\nduration: ${f(300)}\nmuted: true\nraised: { at: 2026-11-04T14:30:00.000Z }\n`);
++      expect(windows()).toEqual(heard);
++    });
++
++    it("crossfades each seam for the loop's fade, reading on into the file", () => {
++      write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(300)}\nloop: { every: ${f(100)}, fade: ${f(10)} }\n`);
++      expect(windows()).toEqual([
++        [0, 110, 0, 0, 10],
++        [100, 110, 0, 10, 10],
++        [200, 100, 0, 10, 50],
++      ]);
++    });
++  });
++
+   it('warns of a loop past the 4096 repetitions the app plays, and plays those', async () => {
+     take('take-1', 100, () => 0.25);
+     write('tracks/track-1/track.yaml', 'name: track-1\n');
+diff --git a/src/package/read.ts b/src/package/read.ts
+index 3374e3a5..f4f66da7 100644
+--- a/src/package/read.ts
++++ b/src/package/read.ts
+@@ -677,7 +677,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+     const windows = playedWindows(
+       parts.map((p) => p.p),
+       parts.flatMap((p) => p.over),
+-      { comps: compPlacements, audio, missing, capped },
++      { comps: compPlacements, audio, missing, capped, loopSeams: new Map(), loopJoins: new Map() },
+       Math.round(0.005 * rate),
+       spansOf,
+     );
