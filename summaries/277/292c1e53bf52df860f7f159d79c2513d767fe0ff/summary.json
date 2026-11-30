@@ -1,0 +1,140 @@
+{
+ "version": 1,
+ "name": "Edit package clips",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 277,
+  "title": "Move, split, and trim a song package's clips in field ui, in the file each comes from",
+  "head": "292c1e53bf52df860f7f159d79c2513d767fe0ff",
+  "headRef": "ui-clips",
+  "base": "8a8910da434240191bdcf07f908ce13abb3c25e2",
+  "baseRef": "song-create",
+  "basePr": 274
+ },
+ "overview": {
+  "summary": [
+   "The timeline in <code>field ui</code> edits the files that make a song. A song package spreads those files across lanes, parts, and comps, so rewriting a track file cannot edit a package clip. This layer connects move, split, and trim gestures to the package file that owns each displayed clip.",
+   "The reader records an origin for each input. The editor uses that origin to run the existing gesture arithmetic on one entry, then writes the result in the owning file's units. A split creates a second lane or part file. A clip without one complete editable file is refused with a reason."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "The files behind a clip",
+    "html": "<ul class=\"tight\"><li><b>Lane:</b> a parent track's placement of a child track, including its level and playback window.</li><li><b>Part:</b> a placement of recorded audio or a generated entry.</li><li><b>Comp:</b> the source arrangement a recorded-audio part plays, including take selections.</li><li><b>Origin:</b> the reader's link from one displayed input to its owning package file.</li><li><b>Flick:</b> the package time unit; 705,600,000 flicks equal one second. The UI measures gestures in session audio frames.</li></ul>"
+   },
+   {
+    "id": "review",
+    "title": "Two cases still change playback",
+    "html": "<p>The review found two P2 defects: generated clips on tracks at another rate can acquire the wrong source read, and splitting an explicitly selected audio part can switch the second half to a competing take. Both are flagged beside the edit code.</p><p>Type checking, 438 focused tests, and project-plan validation passed. Separate scratch reproductions demonstrated both defects and their controls.</p>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "origins",
+   "title": "Map each input to its file",
+   "kicker": "The reader decides which displayed clips can be edited.",
+   "intro": [
+    "An origin identifies the package file behind an input. A lane points to its lane file, and a generated part points to the file containing its <code>entry:</code>. Recorded audio is editable only when one part plays as one complete window; loops, take switches, and overlapping coverage can make that mapping ambiguous.",
+    "For an editable audio part, the origin also records the reader's placement in track frames. The shared grid uses the song's actual tempo and meter, including a retained tempo ramp, so a bar-anchored part can be written where the reader places it."
+   ],
+   "checks": [
+    {
+     "kind": "context",
+     "text": "Parts in songs with several time records are refused because a source position can play in several places or nowhere. Lane edits remain available."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/package/read.ts",
+     "note": "Records an origin for each input, classifies audio parts by their complete played window, and exposes the song grid used for bar placements."
+    },
+    {
+     "path": "src/package/arrangement.ts",
+     "note": "Exports the existing placement-length calculation so origin classification uses the same length as playback."
+    }
+   ]
+  },
+  {
+   "id": "edits",
+   "title": "Write gestures through package files",
+   "kicker": "Reuse the existing arithmetic, then serialize in each file's units.",
+   "intro": [
+    "A lane stores its window directly. A generated part stores an entry that the generator renders. An audio part places a comp, so its gesture runs on a temporary absolute entry and its changed edges are written back in flicks. Each split chooses a fresh file identity, and a generated split also assigns a new entry id for its render.",
+    "The socket handlers resolve the current track and check its fingerprint before editing. They pass all changed files through the existing write-and-reload guard, which restores the files if the loader reports a new error. The two flagged cases remain valid to that loader, so they need explicit handling in the editor."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/ui-package.ts",
+     "note": "Implements lane, generated-part, and audio-part edits, refusal cases, serialization, and split identities.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 75,
+       "text": "Generated parts bypass the owner-rate refusal. In a 48 kHz session, splitting a 44.1 kHz notes track at one second writes source_offset 48000; its render plan reads 3,900 samples past the correct cut. The package loads without errors."
+      },
+      {
+       "kind": "flag",
+       "line": 343,
+       "text": "A split copies the complete absolute over selection ranges into both audio-part files. When that selection overrides a newer competing part, the original half still claims the second half's range, and playback falls back to the competing take. Partitioning the ranges between the halves preserves the selected take."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/ui.ts",
+     "note": "Routes package clip gestures to the package editor and writes all returned files through the stale-view and reload guards.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Read the gesture dispatch, track fingerprint comparison, serialized write queue, and restoration path to confirm package edits use the existing write guard."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "checks",
+   "title": "Cover round trips and describe limits",
+   "kicker": "Tests check written files and the loaded playback windows.",
+   "intro": [
+    "The new clip-edit fixtures exercise lanes, audio parts placed by time or by bar, and generated notes parts. They check move, split, and both trims by reading the package back, and cover refusals for clips without a safe file mapping. The ramp fixture checks the bar grid against the reader's placement.",
+    "The living documentation explains which package files each gesture changes and which clips the UI refuses. The project plan records the implemented design while keeping the larger song-packages project in progress."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "At the reviewed head, pnpm typecheck passed; pnpm vitest run src/commands/ui.test.ts src/commands/ui-timeline.test.ts src/package src/model passed all 438 tests with matching native inputs and null audio output; project check reported valid plans."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/commands/ui.test.ts",
+     "note": "Adds package round-trip gesture tests and refusal cases.",
+     "collapsed": true
+    },
+    {
+     "path": "src/package/edit.test.ts",
+     "note": "Updates the existing origin assertion to the structured lane-origin shape.",
+     "collapsed": true
+    },
+    {
+     "path": "docs/cli.md",
+     "note": "Explains that package gestures write the owning lane or part file.",
+     "collapsed": true
+    },
+    {
+     "path": "docs/project-model.md",
+     "note": "Lists supported clip edits, split identities, and refusal cases.",
+     "collapsed": true
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Records the clip-edit design and updates the project's implemented scope.",
+     "collapsed": true
+    }
+   ]
+  }
+ ]
+}
