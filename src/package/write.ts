@@ -374,6 +374,11 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
               started: { source: 's1', at: flicks(heard(row)) },
               latency: row.latency,
               ...('device' in row ? { device: row.device, input: row.input } : {}),
+              // What field-cli recorded of the take that the app has no
+              // key for, kept here once its takes file is gone.
+              ...(row.musical_position !== undefined ? { musical_position: row.musical_position } : {}),
+              ...('monitoring' in row && row.monitoring !== undefined ? { monitoring: row.monitoring } : {}),
+              ...('console_preset' in row && row.console_preset !== undefined ? { console_preset: row.console_preset } : {}),
               recorded_at: row.recorded_at,
               sha256: asset.sha256,
               bytes: asset.bytes,

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 import { bounceRenders } from './renders.js';
 import { packageFiles, yamlText } from './write.js';
 import { daemonBinary } from '../audiod/client.js';
@@ -660,6 +661,26 @@ describe('field song convert', () => {
     convertSong(root, 'creek');
     // The same sound, read back with the silence before it left out.
     expect(readBack()).toEqual([{ audio: 'take-20260907-100000', at: 14500, duration: 24000, read: 0 }]);
+  });
+
+  it("keeps how each take was monitored and where it started in bars in the take's record", async () => {
+    await recordedSong(
+      ['anchor: absolute', 'at: 9600'],
+      [
+        {
+          asset: 'take-20260907-100000',
+          lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00', [
+            'musical_position: [1, 2]',
+            'monitoring: apollo-direct',
+            'console_preset: vocal-tracking',
+          ]),
+        },
+      ],
+      'take-20260907-100000',
+    );
+    convertSong(root, 'creek');
+    const record = parse(readFileSync(join(root, 'songs/creek.field/audio/take-20260907-100000/audio.yaml'), 'utf8'));
+    expect(record).toMatchObject({ musical_position: [1, 2], monitoring: 'apollo-direct', console_preset: 'vocal-tracking' });
   });
 
   it('refuses takes with none chosen, which a pick has nothing to play', async () => {
