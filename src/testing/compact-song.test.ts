@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -54,6 +55,33 @@ describe('writeCompactSong', () => {
   it('writes other files as they are', () => {
     writeCompactSong(root, 'creek', { files: { 'notes/hum.yaml': ['notes:', '  - at: 0', '    length: 480', '    note: 60'] } });
     expect(loadProject(root).songs[0]!.parts.has('hum')).toBe(true);
+  });
+
+  it('pins audio whose bytes it is given, and takes them out again when it refuses the song', () => {
+    const path = join(root, '..', `field-compact-hum-${Date.now()}.wav`);
+    writeWavFloat32(path, 48000, [new Float32Array(480).fill(0.25)]);
+    const bytes = readFileSync(path);
+    rmSync(path);
+    const assets = [
+      'assets:',
+      '  - name: hum',
+      '    file: audio/hum/hum.wav',
+      `    sha256: ${createHash('sha256').update(bytes).digest('hex')}`,
+      `    bytes: ${bytes.length}`,
+      '    sample_rate: 48000',
+      '    bit_depth: 32',
+      '    channels: 1',
+      '    frames: 480',
+    ];
+    const wav = join(root, 'songs/creek.field/audio/hum/hum.wav');
+    expect(() =>
+      writeCompactSong(root, 'creek', { assets, tracks: { a: ['inputs:', '  - audio: nothing'] }, files: { 'audio/hum/hum.wav': bytes } }),
+    ).toThrow(/doesn't load/);
+    expect(existsSync(wav)).toBe(false);
+    writeCompactSong(root, 'creek', { assets, tracks: { a: ['inputs:', '  - audio: hum'] }, files: { 'audio/hum/hum.wav': bytes } });
+    expect(readFileSync(wav)).toEqual(bytes);
+    expect(diagnosticErrors(loadProject(root).diagnostics)).toEqual([]);
+    expect(tracks().get('a')!.inputs).toEqual([expect.objectContaining({ audio: 'hum' })]);
   });
 
   it('refuses a song with errors', () => {

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { parse, parseDocument } from 'yaml';
 import { SONG_OUTPUT_NAME } from '../labels.js';
@@ -37,7 +37,9 @@ import { packageFiles, yamlText } from '../package/write.js';
 // - `files` holds any other file by its path in the song, such as
 //   notes/<part>.yaml or audio/<gen>/variants.yaml. The loader reads these
 //   from the texts first and the package on disk second, and
-//   writeCompactSong writes them into the package as they are.
+//   writeCompactSong writes them into the package as they are. Bytes,
+//   such as a WAV the ledger pins, are in the package before
+//   writeCompactSong checks the ledger against them.
 export interface CompactTexts {
   song?: Text;
   tracks?: Record<string, Text>;
@@ -63,9 +65,27 @@ export function compactSong(root: string, name: string, texts: CompactTexts): { 
 // (Unwritable). To test an input the schema refuses, write a valid song
 // and then edit the package file. Returns the package's directory.
 export function writeCompactSong(root: string, name: string, texts: CompactTexts, opts: { allowErrors?: boolean } = {}): string {
+  // The bytes the texts give, such as a WAV a ledger row pins, go into the
+  // package first, so the ledger is checked against them, and a song
+  // refused puts back what was there.
+  const pkg = join(projectContext(root).root, 'songs', `${name}${SESSION_EXTENSION}`);
+  const before = new Map<string, Buffer | undefined>();
+  for (const [path, content] of Object.entries(texts.files ?? {})) {
+    if (!Buffer.isBuffer(content)) continue;
+    const abs = join(pkg, path);
+    before.set(abs, existsSync(abs) ? readFileSync(abs) : undefined);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, content);
+  }
   const { project, song, parseErrors } = load(root, name, texts);
   const errors = opts.allowErrors ? parseErrors : diagnosticErrors(project.diagnostics);
-  if (errors.length > 0) throw new Error(`${song.dir} doesn't load:\n${errors.map(formatDiagnostic).join('\n')}`);
+  if (errors.length > 0) {
+    for (const [abs, was] of before) {
+      if (was === undefined) rmSync(abs, { force: true });
+      else writeFileSync(abs, was);
+    }
+    throw new Error(`${song.dir} doesn't load:\n${errors.map(formatDiagnostic).join('\n')}`);
+  }
   const { files } = packageFiles(project, song);
 
   const dir = join(project.root, song.dir);
