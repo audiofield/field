@@ -36,7 +36,9 @@ const execFileAsync = promisify(execFile);
 // action key claiming to be the declared chain. Separate from the
 // socket's PROTOCOL_VERSION: different conversations, independent
 // lifetimes.
-export const RENDER_PLAN_VERSION = 12; // 12: stretch, a sound at another speed (song-packages.md §9.15)
+// 13: a hosted insert's `bound` params (plugin-hosting.md decision 14),
+// which an older daemon would set by name where this one skips them.
+export const RENDER_PLAN_VERSION = 13;
 
 export class RenderUnavailableError extends Error {}
 

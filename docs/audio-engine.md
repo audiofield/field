@@ -585,7 +585,7 @@ speed, as a segment of a song package at another speed asks for
 numerator and a denominator, and whether the pitch stays:
 
 ```json
-{ "version": 12, "op": "stretch", "input": "take.wav", "output": "stretched.wav",
+{ "version": 13, "op": "stretch", "input": "take.wav", "output": "stretched.wav",
   "speed_numerator": 3, "speed_denominator": 2, "keeps_pitch": true }
 ```
 

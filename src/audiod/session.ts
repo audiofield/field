@@ -21,7 +21,9 @@ import { z } from 'zod';
 // would refuse the window's shape, and must refuse the session first.
 // 5: a window's `pan_law`, which an older engine would ignore and play
 // as a balance.
-export const SESSION_VERSION = 5;
+// 6: a hosted insert's `bound` params (plugin-hosting.md decision 14),
+// which an older engine would set by name where this one skips them.
+export const SESSION_VERSION = 6;
 
 // One placed window, mirroring the render plan's clip exactly — same
 // fields, same units, same omit-when-centred pan rule — except that the
@@ -174,7 +176,11 @@ export const sessionInsertSchema = z.discriminatedUnion('effect', [
     state_path: z.string().optional(),
     path: z.string().optional(),
     params: z.array(
-      z.strictObject({ name: z.string().min(1), value: z.union([z.number(), z.string()]) }),
+      z.strictObject({
+        name: z.string().min(1),
+        value: z.union([z.number(), z.string()]),
+        bound: z.literal(true).optional(),
+      }),
     ),
     transport: z.strictObject({
       segments: z
