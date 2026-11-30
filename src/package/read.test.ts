@@ -159,6 +159,42 @@ describe('reading a song package', () => {
     ]);
   });
 
+  it("fades only the windows a part plays, not another part's raised over it", () => {
+    take('take-1', 4800, () => 0.25);
+    take('take-2', 4800, () => 0.5);
+    write('tracks/track-1/track.yaml', 'name: track-1\n');
+    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(4800)}\n`);
+    write('comps/c2.yaml', `inputs:\n  - audio: take-2\n    duration: ${f(1000)}\n`);
+    // The lower part fades in over its first 480 samples, but the higher
+    // part plays over that start, so the window there isn't the lower one's.
+    write('tracks/track-1/parts/low.yaml', `comp: c1\nduration: ${f(4800)}\nfade_in: 480\n`);
+    write('tracks/track-1/parts/high.yaml', `comp: c2\nduration: ${f(1000)}\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
+    lane('master', 'track-1');
+    expect(audio('track-1')[0]).toMatchObject({ audio: 'take-2', fade_in: 0 });
+  });
+
+  it("keeps a part's fade off a newer part that plays on in the same file", () => {
+    take('take-1', 48000, () => 0.25);
+    write('tracks/track-1/track.yaml', 'name: track-1\n');
+    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(48000)}\n`);
+    write('comps/c2.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(48000)}\n`);
+    // The newer part plays the same file at the same alignment from 24000.
+    write('tracks/track-1/parts/low.yaml', `comp: c1\nduration: ${f(48000)}\nfade_out: 4800\n`);
+    write(
+      'tracks/track-1/parts/high.yaml',
+      `comp: c2\nat: ${f(24000)}\nsource_offset: ${f(24000)}\nduration: ${f(24000)}\nraised: { at: 2026-11-04T14:31:00.000Z }\n`,
+    );
+    lane('master', 'track-1');
+    const windows = audio('track-1').map((e) => [e.at ?? 0, e.duration, e.fade_in, e.fade_out]);
+    // Two windows that meet with no fade between them, the file playing
+    // on, and the lower part's fade on neither, since its window ends where
+    // the newer part takes over.
+    expect(windows).toEqual([
+      [0, 24000, 0, 0],
+      [24000, 24000, 0, 240],
+    ]);
+  });
+
   it("plays a comp's pick over the take listed above it", () => {
     take('take-1', 3000, () => 0.25);
     take('take-2', 3000, () => 0.5);

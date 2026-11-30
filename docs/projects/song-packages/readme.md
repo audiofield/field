@@ -6,7 +6,8 @@ priority: now
 # Song packages
 
 **Status:** Layer 1 of §6, the reader for songs of one segment and the
-refusal to write, is built. Every session on the author's devices, ten
+refusal to write, is built. Every song now moves to the package layout
+(§9), starting with the writer. Every session on the author's devices, ten
 at versions 16 and 17, passes `field check` and builds, and three tracks
 match the app's frame counts exactly (§8).
 
@@ -148,7 +149,13 @@ Then the commands that edit a song learn the package, starting with
 
 ## 3 Why this design
 
-### 3.1 A second layout, not a replacement (DECIDED, to confirm)
+### 3.1 A second layout, not a replacement (SUPERSEDED by §9)
+
+Justin decided on 2026-11-29, after this section was written, that every
+song moves to the package layout, because Field is in alpha with no
+songs to keep and one layout is the one both programs edit. §9 records
+the decision and what it changes. What follows is the reasoning it
+replaced.
 
 Field reads and writes both layouts, and a song stays in the layout it
 has. The package is the layout the app syncs through iCloud, and Field's
@@ -258,3 +265,84 @@ the engine changes for the first layer except a gain stage.
 - **Writes are refused at the file.** Each command that writes a song
   file asks whether the file lies in a package first, so each refuses
   before it changes anything.
+
+## 9 Every song is a package
+
+Justin decided on 2026-11-29 that Field saves every song in the package
+layout, not only the app's, and that the format gains keys for what only
+Field has today. This replaces §3.1, which kept Field's own layout for
+Field's own songs, and §2.6's `field song package`, which a single
+layout no longer needs. Field is in alpha with no songs to keep, so
+nothing converts the old layout: the bloom example moves by hand, and
+the loader for one file per track goes once every command writes the
+package.
+
+### 9.1 What the switch means
+
+A song is `songs/<slug>.field/`, at version 16, or 17 where §2.4's EQ
+features need it. `field song create` makes one, and every command that
+edits a song writes the package's files in place: `field track create`,
+`field insert`, `field import`, `field record`, `field choose`,
+`field generate`, `field fmt`, and the edits `field ui` makes. Field
+writes as §2.2 reads: it keeps keys and files it doesn't know, writes a
+file only when its parsed YAML changes, writes each file before any file
+that names it, and leaves `app.yaml`'s keys but `version` alone. The
+app's writing rules for iCloud, write-once ids and stamps, are the
+app's; Field edits in place, since Git covers what they cover.
+
+### 9.2 Where Field's own material goes
+
+The app reads leniently: it ignores a key it doesn't know, skips a part
+with no `comp`, leaves alone a file in a folder it doesn't read, and
+treats a lane whose child doesn't exist as waiting. Field's own material
+goes where those rules let the app open the song and play the rest:
+
+| Field material | In the package | What the app does with it |
+| --- | --- | --- |
+| A track's `rate`, local `time:`, `instrument` | Keys in `track.yaml` | Reads `rate`, ignores the rest |
+| A placed track's window, fades, and loop | `at`, `duration`, `source_offset`, `slip`, `fade_in`, `fade_out`, `loop`, `anchor` in its lane file | Plays the child whole, at 0 |
+| A track placed twice in one parent | A second lane file, `<child>.2.yaml`, saying `track: <child>` | Treats it as a lane that waits, and keeps it |
+| An `audio:` placement | An import, a comp, and a part, with `fade_in` and `fade_out` on the part | Plays it, without the fades |
+| A `record:` entry's takes | Takes in `audio/`, one comp holding them, picks for the chosen take | Shows them in the take view and plays the pick |
+| A MIDI take, a `notes:` part, a `generative:` or `supercollider:` entry | A part holding the entry's key and no `comp`; notes in `notes/`, variants in `audio/<name>/variants.yaml` | Skips the part, so the track plays nothing there |
+| A cable | A `send` insert on the sender and a receive on the receiver, with `tap: pre` where it taps before the chain | Plays a post-fader send; a pre tap plays as post |
+| The song's `length` and `loop` | Keys in `song.yaml` | Ignores them |
+| A tempo or meter change | One plain addition per stretch, in id order | Plays each stretch at its tempo; a ramp plays as its first tempo |
+| `normalize: false` on an EQ | The key on the EQ's file | Plays the EQ compensated |
+| An insert kind the app lacks: `limit`, `plate`, `hall`, a hosted plugin | Its own insert file | Opens the song read-only (§9.3) |
+
+### 9.3 Open questions
+
+These need a decision before the layer that writes each one:
+
+- **Placements in bars.** A part stores its place in flicks, so a tempo
+  change moves it against the bars. Field's placements can hold bars
+  instead (musical-time.md). Either a part keeps `at` in flicks and adds
+  Field's musical position beside it, which Field rewrites into flicks
+  whenever the tempo changes, or Field's musical placements move to
+  flicks and give up following the tempo.
+- **Effects the app doesn't know.** An insert kind the app doesn't play
+  opens the song read-only there, so a song with Field's limiter or a
+  hosted plugin can't be edited on the phone. Either the app learns to
+  pass an unknown insert through, playing the chain without it, or Field
+  stops writing those kinds into songs meant for the phone.
+- **Field's reverb and the app's.** Both are `effect: reverb`, with
+  different algorithms and parameters. One of them needs another name.
+- **What the app plays for generated and written material.** The app
+  plays nothing for a part with no `comp`. Field could write the chosen
+  render beside the part as an import and a comp, which the app plays
+  and Field ignores where the part's own key is present, at the cost of
+  committing audio each time a render changes.
+
+### 9.4 Rollout, replacing §6's steps 3 and 4
+
+1. **The writer.** The song Field loads, written as package files: the
+   inverse of the reader, tested by reading back what it writes.
+2. **`field song create` and `field track create`** write packages, and
+   bloom moves.
+3. **Every other command** that writes a song writes the package, one or
+   two to a layer, starting with `field import`, `field insert`, and
+   `field record`.
+4. **Field's own material** of §9.2, a kind to a layer, once §9.3 is
+   settled for it.
+5. **The old layout's loader goes.**

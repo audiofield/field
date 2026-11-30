@@ -170,6 +170,9 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     name: songFile['name'],
     ...(str(songFile['title']) !== undefined ? { title: songFile['title'] } : {}),
     rate: songRate,
+    // Field's own keys, which the app reads past.
+    ...(songFile['length'] !== undefined ? { length: songFile['length'] } : {}),
+    ...(songFile['loop'] !== undefined ? { loop: songFile['loop'] } : {}),
     time: {
       tempo: [{ at: 0, bpm: tempo }],
       meter: [{ at: 0, ...meter }],
@@ -271,14 +274,22 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       ...(pan !== 0 ? { pan } : {}),
       ...(file['pan_law'] === 'equal_power' ? { pan_law: 'equal_power' } : {}),
       ...(file['mute'] === true ? { mute: true } : {}),
+      // Field's own window on the child, which the app reads past and
+      // plays the child whole.
+      ...Object.fromEntries(LANE_WINDOW.filter((k) => file[k] !== undefined).map((k) => [k, file[k]])),
     };
   };
   // A parent's lanes, in the order the app sorts them: position, then
   // number, then the child's id.
   const lanesOf = (parent: string, folder: string): Yaml[] =>
     yamlNames(at(`tracks/${folder}/inputs`))
-      .filter((child) => tracks.includes(child) && child !== parent)
-      .map((child) => ({ child, file: readYaml(at(`tracks/${folder}/inputs/${child}.yaml`)) ?? {} }))
+      .map((name) => {
+        const file = readYaml(at(`tracks/${folder}/inputs/${name}.yaml`)) ?? {};
+        // A second placement of one child names it, since its file's name
+        // can't; the app takes such a file for a lane that waits.
+        return { child: tracks.includes(name) ? name : (str(file['track']) ?? name), file };
+      })
+      .filter(({ child }) => tracks.includes(child) && child !== parent)
       .sort(
         (a, b) =>
           (num(a.file['position']) ?? Infinity) - (num(b.file['position']) ?? Infinity) ||
@@ -308,6 +319,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       data: {
         name: id,
         ...(ownRate !== undefined && ownRate !== songRate ? { rate: ownRate } : {}),
+        ...(record['instrument'] !== undefined ? { instrument: record['instrument'] } : {}),
         inserts,
         inputs: [...lanes, ...audioInputs],
       },
@@ -447,7 +459,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     }
 
     const songEndFrames = Number.isFinite(sourceEnd) ? framesOf(sourceEnd - sourceStart, rate) : Infinity;
-    const parts: { raised: [number, string, string]; p: Placement; over: Pick[] }[] = [];
+    const parts: { raised: [number, string, string]; p: Placement; over: Pick[]; fades: [number, number] }[] = [];
     for (const id of yamlNames(at(`tracks/${trackId}/parts`))) {
       if (winners.get(id) !== `tracks/${trackId}/parts/${id}.yaml`) continue;
       const file = `tracks/${trackId}/parts/${id}.yaml`;
@@ -480,6 +492,9 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
           sourceOffset: toFrames(data['source_offset']),
           child: { comp },
         },
+        // Field's own fades at the part's edges, in samples, which the app
+        // reads past.
+        fades: [Math.max(0, int(data['fade_in']) ?? 0), Math.max(0, int(data['fade_out']) ?? 0)],
         over: list(data['over'])
           .map(map)
           .filter((o) => int(o['from']) !== undefined && int(o['to']) !== undefined && int(o['from'])! < int(o['to'])!)
@@ -512,6 +527,19 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       Math.round(0.005 * rate),
       songEndFrames,
     );
+    for (const { p, fades } of parts) {
+      if (fades[0] === 0 && fades[1] === 0) continue;
+      const start = p.at + p.slip;
+      const end = p.duration !== undefined ? start + p.duration : undefined;
+      // Only the windows this part plays: another part raised over it may
+      // play where it starts or ends, and its fades aren't that part's.
+      for (const w of windows) {
+        if (w.part !== p.id) continue;
+        if (w.at === start) w.fadeIn = Math.max(w.fadeIn, fades[0]);
+        if (end !== undefined && w.at + w.duration === end) w.fadeOut = Math.max(w.fadeOut, fades[1]);
+        if (w.fadeIn + w.fadeOut > w.duration) w.fadeOut = Math.max(0, w.duration - w.fadeIn);
+      }
+    }
     for (const id of capped) {
       warn(`tracks/${trackId}`, `loops "${id}" more than 4096 times, past what the Field app plays — it plays the first 4096`);
     }
@@ -562,7 +590,7 @@ type Report = (file: string, message: string) => void;
 function chain(at: (rel: string) => string, folder: string): { id: string; data: Yaml }[] {
   return yamlNames(at(`${folder}/inserts`))
     .map((id) => ({ id, data: readYaml(at(`${folder}/inserts/${id}.yaml`)) ?? {} }))
-    .filter((i) => typeof i.data['effect'] === 'string')
+    .filter((i) => typeof i.data['effect'] === 'string' || typeof i.data['plugin'] === 'string')
     .sort(
       (a, b) =>
         (num(a.data['position']) ?? Infinity) - (num(b.data['position']) ?? Infinity) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
@@ -571,12 +599,30 @@ function chain(at: (rel: string) => string, folder: string): { id: string; data:
 
 const NOT_YET = 'which this Field does not play yet — the song plays without it';
 
+// The keys of Field's own window on a placed child, which a lane file
+// holds beside the app's level, pan, and mute.
+const LANE_WINDOW = ['anchor', 'at', 'duration', 'source_offset', 'slip', 'fade_in', 'fade_out', 'loop'];
+
+// Field's own effects, which a package holds under these kinds, beside
+// their place in the chain: its reverb is Freeverb, which the app's
+// `reverb` isn't, so it takes its own name.
+const FIELD_EFFECTS: Record<string, string> = { freeverb: 'reverb', limit: 'limit', plate: 'plate', hall: 'hall' };
+
+function fieldInsert(data: Yaml): Yaml {
+  const { position: _position, effect, ...rest } = data;
+  return typeof data['plugin'] === 'string' ? rest : { effect: FIELD_EFFECTS[effect as string], ...rest };
+}
+
 function channelInserts(at: (rel: string) => string, folder: string, onMaster: boolean, warn: Report, error: Report): Yaml[] {
   const inserts: Yaml[] = [];
   let ownEqs = 0;
   for (const { id, data } of chain(at, folder)) {
     const file = `${folder}/inserts/${id}.yaml`;
     const effect = data['effect'] as string;
+    if (typeof data['plugin'] === 'string' || effect in FIELD_EFFECTS) {
+      inserts.push(fieldInsert(data));
+      continue;
+    }
     if (effect === 'eq') {
       if (!onMaster && data['control'] !== 'own' && ++ownEqs === 2) {
         error(file, "is a second EQ of the channel's own — a channel holds one, and any other says control: own");

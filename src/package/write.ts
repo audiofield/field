@@ -1,0 +1,329 @@
+import { createHash } from 'node:crypto';
+import { posix } from 'node:path';
+import { Document, isPair, isScalar, visit } from 'yaml';
+import { SONG_OUTPUT_NAME } from '../labels.js';
+import type { LoadedProject, LoadedSong } from '../model/project.js';
+import { isHostedInsert, type Asset, type EqBand, type InputEntry, type Insert, type Track } from '../schema/index.js';
+import { TempoMap } from '../time/tempo.js';
+import { CHANNEL_BANDS } from './eq.js';
+import { flicksOf } from './flicks.js';
+
+// A song written as a song package (song-packages.md §9): the files the
+// Field app reads, holding everything the song's own layout held that the
+// package has a place for. What it has no place for yet is refused, by
+// name, before a file is written, so a conversion never drops material.
+
+// The version a package Field writes says: the output in tracks/master/,
+// and 17 once a channel holds more than one EQ or the output holds one.
+const VERSION = 16;
+const EQ_INSERTS_VERSION = 17;
+
+export interface PackageFiles {
+  version: number;
+  // Package-relative paths to their text.
+  files: Map<string, string>;
+}
+
+// Keys whose maps and lists the app writes on one line.
+const FLOW = new Set(['meter', 'range', 'raised', 'loop', 'started']);
+
+function yamlText(value: Record<string, unknown>): string {
+  const doc = new Document(value);
+  visit(doc, {
+    Pair(_, pair) {
+      if (isPair(pair) && isScalar(pair.key) && FLOW.has(String(pair.key.value)) && pair.value !== null) {
+        (pair.value as { flow?: boolean }).flow = true;
+      }
+    },
+  });
+  return doc.toString({ lineWidth: 0 });
+}
+
+// The UUID the app gives a song with no identity of its own, made from
+// its name, so every write of one song gives the same id.
+export function stableSongId(name: string): string {
+  const bytes = createHash('sha256').update(`field-song:${name}`).digest().subarray(0, 16);
+  bytes[6] = (bytes[6]! & 0x0f) | 0x50;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.toString('hex').toUpperCase();
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+// One of Field's EQs as the app's EQ settings: its bands in the first
+// places of the selected bank, the rest of the eight off.
+function eqRecord(insert: Extract<Insert, { effect: 'eq' }>, position: number, extra: boolean): Record<string, unknown> {
+  const bands = CHANNEL_BANDS.map((d, place) => {
+    const band: EqBand | undefined = insert.bands[place];
+    if (band === undefined) {
+      // A place Field's EQ doesn't fill is off, whatever the app's
+      // default band there would be.
+      return { type: d.type, enabled: false, frequency: d.frequency, ...(d.bandwidth !== 2 ? { bandwidth: d.bandwidth } : {}) };
+    }
+    return {
+      type: band.type,
+      frequency: band.frequency,
+      ...(band.gain_db !== 0 ? { gain_db: band.gain_db } : {}),
+      ...(band.bandwidth !== 2 ? { bandwidth: band.bandwidth } : {}),
+    };
+  });
+  // A band Field turned off isn't in its list, so every listed band is on.
+  return {
+    effect: 'eq',
+    position,
+    ...(extra ? { control: 'own' } : {}),
+    power: true,
+    bank: 'a',
+    banks: { a: bands },
+    ...(insert.normalize ? {} : { normalize: false }),
+  };
+}
+
+// Any other insert keeps Field's own keys, beside its place in the chain.
+// Field's reverb is Freeverb, which the app's `reverb` isn't, so it takes
+// its own name.
+function insertRecord(insert: Insert, position: number): Record<string, unknown> {
+  if (isHostedInsert(insert)) return { ...insert, position };
+  const { effect, ...params } = insert;
+  return { effect: effect === 'reverb' ? 'freeverb' : effect, position, ...params };
+}
+
+// Where an `audio:` placement's file sits from the folder of the audio
+// it becomes, audio/<name>/, as audio.yaml's `file` names it.
+function fileFrom(asset: Asset): string | undefined {
+  const parts = asset.file.split('/');
+  if (parts[0] !== 'audio' || parts.length < 3) return undefined;
+  return posix.relative(`audio/${asset.name}`, asset.file);
+}
+
+export class Unwritable extends Error {}
+
+export function packageFiles(project: LoadedProject, song: LoadedSong): PackageFiles {
+  const problems: string[] = [];
+  const refuse = (where: string, what: string) => problems.push(`${where}: ${what}`);
+  const files = new Map<string, string>();
+  let version = VERSION;
+  const projectRate = project.manifest?.data.sample_rate ?? 48000;
+  const songRate = song.song?.data.rate ?? projectRate;
+  const time = song.time;
+  if (time === undefined) throw new Unwritable(`${song.dir} has no time: to write`);
+  if (time.tempo.length > 1 || time.meter.length > 1 || time.tempo[0]!.ramp !== undefined) {
+    refuse(`${song.dir}/song.yaml`, "changes tempo or meter, which Field doesn't write as segments yet");
+  }
+  const tempo = time.tempo[0]!;
+  const meter = time.meter[0]!;
+
+  const songData = song.song!.data;
+  files.set(
+    'song.yaml',
+    yamlText({
+      name: song.name,
+      ...(songData.title !== undefined ? { title: songData.title } : {}),
+      id: stableSongId(song.name),
+      created_at: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+      version: VERSION,
+      rate: songRate,
+      ...(songData.length !== undefined ? { length: songData.length } : {}),
+      ...(songData.loop !== undefined ? { loop: songData.loop } : {}),
+    }),
+  );
+  files.set(
+    'time/a.yaml',
+    yamlText({ source: 's1', range: [0], at: 'start', tempo: tempo.bpm, meter: { numerator: meter.numerator, denominator: meter.denominator } }),
+  );
+
+  const assets = new Map((song.assets?.data.assets ?? []).map((a) => [a.name, a]));
+  const written = new Set<string>();
+  const trackNames = new Set(song.tracks.map((t) => t.data.name));
+
+  for (const file of song.tracks) {
+    const track: Track = file.data;
+    const folder = `tracks/${track.name}`;
+    const isOutput = track.name === SONG_OUTPUT_NAME;
+    const lanes = track.inputs.filter((e) => e.track !== undefined);
+    const rate = track.rate ?? songRate;
+    // A musical window projects at the rate the track renders at, as the
+    // graph projects it.
+    const tempoMap = new TempoMap(time.tempo, rate);
+    files.set(
+      `${folder}/track.yaml`,
+      yamlText({
+        name: track.name,
+        ...(!isOutput && lanes.length > 0 ? { type: 'group' } : {}),
+        ...(track.rate !== undefined && !isOutput ? { rate: track.rate } : {}),
+        ...(track.instrument !== undefined ? { instrument: track.instrument } : {}),
+      }),
+    );
+    if (track.time !== undefined) refuse(file.path, "has a local time:, which Field doesn't write yet");
+    if (Object.keys(track.sends ?? {}).length > 0) refuse(file.path, "sends on a cable, which Field doesn't write yet");
+
+    let eqs = 0;
+    track.inserts.forEach((insert, i) => {
+      const id = `insert-${i + 1}`;
+      if (!isHostedInsert(insert) && insert.effect === 'eq') {
+        const extra = isOutput || eqs++ > 0;
+        if (extra) version = Math.max(version, EQ_INSERTS_VERSION);
+        files.set(`${folder}/inserts/${i === 0 && !extra ? 'eq' : id}.yaml`, yamlText(eqRecord(insert, i + 1, extra)));
+      } else {
+        files.set(`${folder}/inserts/${id}.yaml`, yamlText(insertRecord(insert, i + 1)));
+      }
+    });
+
+    const seen = new Map<string, number>();
+    lanes.forEach((entry, i) => {
+      const child = entry.track!;
+      if (!trackNames.has(child)) return;
+      const n = (seen.get(child) ?? 0) + 1;
+      seen.set(child, n);
+      files.set(`${folder}/inputs/${n === 1 ? child : `${child}.${n}`}.yaml`, yamlText(laneRecord(entry, i + 1, n > 1)));
+    });
+
+    const placed: { start: number; end: number; what: string }[] = [];
+    track.inputs.forEach((entry, i) => {
+      if (entry.track !== undefined) return;
+      const what = `${file.path}: input ${i + 1}`;
+      if (entry.audio !== undefined && isOutput) {
+        return refuse(what, 'plays audio on the output, where a package places only tracks — move it onto a track of its own');
+      }
+      if (entry.audio === undefined) {
+        if (entry.record !== undefined) return refuse(what, "is a record: entry, which Field doesn't write yet");
+        return refuse(what, `plays ${entryKind(entry)}, which Field doesn't write yet`);
+      }
+      const asset = assets.get(entry.audio);
+      if (asset === undefined) return refuse(what, `plays "${entry.audio}", which isn't in the song's ledger`);
+      const from = fileFrom(asset);
+      if (from === undefined) return refuse(what, `plays ${asset.file}, outside audio/, where the package keeps audio`);
+      if (entry.loop !== undefined) return refuse(what, "loops, which Field doesn't write yet");
+      if (entry.pan !== 0) return refuse(what, "pans inside its track, which a package can't hold");
+      const toSamples = (t: number) => (entry.anchor === 'absolute' ? t : tempoMap.ticksToSamples(t));
+      const start = toSamples(entry.at);
+      // source_offset and slip count the file's own samples, which a file
+      // at another rate holds a different number of, so the window's
+      // length and the silence before the file convert from its rate.
+      const fileRate = asset.sample_rate ?? rate;
+      const read = entry.source_offset - entry.slip;
+      const toTrack = (fileSamples: number) => Math.round((fileSamples * rate) / fileRate);
+      const length =
+        entry.duration !== undefined
+          ? toSamples(entry.at + entry.duration) - start
+          : asset.frames !== undefined
+            ? toTrack(Math.max(0, asset.frames - read))
+            : undefined;
+      if (length === undefined) return refuse(what, `plays ${asset.file}, whose length isn't in the ledger`);
+      for (const other of placed) {
+        if (start < other.end && other.start < start + length) {
+          return refuse(what, `overlaps ${other.what}, and a package plays one placement where two meet`);
+        }
+      }
+      placed.push({ start, end: start + length, what: `input ${i + 1}` });
+
+      if (!written.has(asset.name)) {
+        written.add(asset.name);
+        files.set(`audio/${asset.name}/audio.yaml`, importRecord(asset, from, track.name));
+      }
+      const id = `${track.name}-${i + 1}`;
+      const flicks = (samples: number) => flicksOf(samples, rate);
+      // Field's slip moves the audio inside a window that stays put, so the
+      // window reads the file from source_offset − slip. Before the file's
+      // first sample it plays silence, which the comp holds by starting
+      // the file later.
+      files.set(
+        `comps/${id}.yaml`,
+        yamlText({
+          inputs: [
+            read >= 0
+              ? { audio: asset.name, ...(read !== 0 ? { source_offset: read } : {}), duration: flicks(length) }
+              : {
+                  audio: asset.name,
+                  at: flicksOf(-read, fileRate),
+                  duration: Math.max(0, flicks(length) - flicksOf(-read, fileRate)),
+                },
+          ],
+        }),
+      );
+      files.set(
+        `${folder}/parts/${id}.yaml`,
+        yamlText({
+          source: 's1',
+          comp: id,
+          ...(start !== 0 ? { at: flicks(start) } : {}),
+          duration: flicks(length),
+          ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
+          ...(entry.mute ? { muted: true } : {}),
+          ...(entry.fade_in !== 0 ? { fade_in: entry.fade_in } : {}),
+          ...(entry.fade_out !== 0 ? { fade_out: entry.fade_out } : {}),
+          raised: { at: new Date(i).toISOString() },
+        }),
+      );
+    });
+  }
+
+  // Audio the song holds that nothing places stays in its ledger, as the
+  // app keeps such an import, listed and playing nowhere.
+  for (const asset of assets.values()) {
+    if (written.has(asset.name)) continue;
+    const from = fileFrom(asset);
+    if (from === undefined) {
+      refuse(`${song.dir}/assets.yaml`, `pins ${asset.file}, outside audio/, where the package keeps audio`);
+      continue;
+    }
+    files.set(`audio/${asset.name}/audio.yaml`, importRecord(asset, from));
+  }
+
+  if (song.parts.size > 0) refuse(`${song.dir}/notes`, "holds written parts, which Field doesn't write yet");
+  (song.markers?.data.markers ?? []).forEach((marker, i) => {
+    files.set(
+      `markers/marker-${i + 1}.yaml`,
+      yamlText({ start: { source: 's1', position: flicksOf(marker.at, songRate) }, ...(marker.name !== undefined ? { name: marker.name } : {}) }),
+    );
+  });
+
+  if (problems.length > 0) throw new Unwritable(problems.join('\n'));
+  files.set('song.yaml', files.get('song.yaml')!.replace(`version: ${VERSION}`, `version: ${version}`));
+  files.set('app.yaml', yamlText({ version }));
+  return { version, files };
+}
+
+function importRecord(asset: Asset, from: string, track?: string): string {
+  return yamlText({
+    type: 'import',
+    file: from,
+    ...(track !== undefined ? { track } : {}),
+    started: { source: 's1', at: 0 },
+    sha256: asset.sha256,
+    bytes: asset.bytes,
+    ...(asset.sample_rate !== undefined
+      ? { sample_rate: asset.sample_rate, bit_depth: asset.bit_depth, channels: asset.channels, frames: asset.frames }
+      : {}),
+  });
+}
+
+function entryKind(entry: InputEntry): string {
+  if (entry.generative !== undefined) return 'a generative: request';
+  if (entry.supercollider !== undefined) return 'a supercollider: render';
+  if (entry.notes !== undefined) return `the part "${entry.notes}"`;
+  if (entry.receive !== undefined) return `the cable "${entry.receive}"`;
+  return 'something';
+}
+
+// A lane: the app's level, pan, and mute, and Field's window on the
+// child, which the app plays whole. A second placement of one child names
+// it, since its file's name can't.
+function laneRecord(entry: InputEntry, position: number, named: boolean): Record<string, unknown> {
+  return {
+    ...(named ? { track: entry.track } : {}),
+    position,
+    number: position,
+    ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
+    ...(entry.pan !== 0 ? { pan: entry.pan } : {}),
+    ...(entry.pan_law !== 'balance' ? { pan_law: entry.pan_law } : {}),
+    ...(entry.mute ? { mute: true } : {}),
+    ...(entry.anchor !== 'musical' ? { anchor: entry.anchor } : {}),
+    ...(entry.at !== 0 ? { at: entry.at } : {}),
+    ...(entry.duration !== undefined ? { duration: entry.duration } : {}),
+    ...(entry.source_offset !== 0 ? { source_offset: entry.source_offset } : {}),
+    ...(entry.slip !== 0 ? { slip: entry.slip } : {}),
+    ...(entry.fade_in !== 0 ? { fade_in: entry.fade_in } : {}),
+    ...(entry.fade_out !== 0 ? { fade_out: entry.fade_out } : {}),
+    ...(entry.loop !== undefined ? { loop: entry.loop } : {}),
+  };
+}
