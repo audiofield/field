@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { check } from './check.js';
+import { convertSong } from './convert.js';
 import { createSong } from './create.js';
 import { chooseVariant, generateVariants } from './generate.js';
 import { importAsset } from './import.js';
@@ -512,6 +513,24 @@ describe('field generate: what lands on disk', () => {
 // requests ship without audio, and whoever clones generates their own
 // takes into them. The request stops being flags on a command line and
 // becomes the file — which is also why nothing here passes --text.
+describe('field generate and field choose in a song package', () => {
+  itSpawnsAWorker('scaffolds a new request as a package track whose part holds the entry, and chooses in place', async () => {
+    convertSong(root, 'creek');
+    const pkg = join(root, 'songs/creek.field');
+    const result = await generateVariants(root, 'line', { song: 'creek', text: 'the water knows the way', seed: 7, variants: 2 });
+    expect(result.files).toEqual([join('songs', 'creek.field', 'audio', 'line', '1.wav'), join('songs', 'creek.field', 'audio', 'line', '2.wav')]);
+    expect(result.recipePath).toBe('songs/creek.field/tracks/line/parts/line.yaml');
+    expect(readFileSync(join(pkg, 'tracks/line/parts/line.yaml'), 'utf8')).toBe(
+      'at: 0\nentry:\n  generative:\n    text: the water knows the way\n',
+    );
+    expect(existsSync(join(pkg, 'tracks/master/inputs/line.yaml'))).toBe(true);
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+
+    await chooseVariant(root, 'line', { song: 'creek', variant: 2 });
+    expect(takesOf('line').chosen).toBe(2);
+  });
+});
+
 describe('field generate: filling a leaf that shipped without takes', () => {
   const TAKELESS =
     'name: topline\ninputs:\n  - generative:\n      text: the water knows the way\n';

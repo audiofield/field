@@ -41,6 +41,10 @@ export interface BuildOutcome {
   // server had it" and "this machine had it" are different claims —
   // the same honesty that separated `cached` from `committed`.
   fetched?: boolean;
+  // A rule's action key, which names its output in the action cache and
+  // on the remote: what a song package's generated part records, so the
+  // Field app can find the render (song-packages.md §9.7).
+  key?: string;
   sha256: string;
 }
 
@@ -365,7 +369,7 @@ async function buildNode(
   const cached = readAction(project, key);
   if (cached) {
     const sha256 = cached.outputs[0]!.sha256;
-    return { label: formatLabel(node.label), cached: true, outputPath: materialize(sha256), sha256 };
+    return { label: formatLabel(node.label), cached: true, outputPath: materialize(sha256), key, sha256 };
   }
   // A local miss asks the remote before running the rule (remote.md
   // §3.4). Reads only: a build never uploads.
@@ -378,6 +382,7 @@ async function buildNode(
         cached: true,
         fetched: true,
         outputPath: materialize(sha256),
+        key,
         sha256,
       };
     }
@@ -449,7 +454,7 @@ async function buildNode(
   // CAS write and here just re-runs the rule next time.
   writeAction(project, key, { rule: node.spec.type, outputs: [{ sha256, bytes }] });
 
-  return { label: formatLabel(node.label), cached: false, outputPath: materialize(sha256), sha256 };
+  return { label: formatLabel(node.label), cached: false, outputPath: materialize(sha256), key, sha256 };
 }
 
 // Build nodes in dependency order (deps() returns dependencies first).

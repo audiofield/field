@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
-import { Document, isCollection, isPair, isScalar, Scalar, stringify, visit } from 'yaml';
+import { Document, isCollection, isPair, isScalar, parseDocument, Scalar, stringify, visit } from 'yaml';
+import { generatorName } from '../generators/stem.js';
 import { SONG_OUTPUT_NAME } from '../labels.js';
 import type { LoadedProject, LoadedSong } from '../model/project.js';
 import { isHostedInsert, type Asset, type EqBand, type InputEntry, type Insert, type Track } from '../schema/index.js';
@@ -159,6 +160,15 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
     song.tracks.flatMap((t) => t.data.inputs.flatMap((e) => (e.receive !== undefined ? [[e.receive, t.data.name] as const] : []))),
   );
   const parentsOf = (name: string) => song.tracks.filter((t) => t.data.inputs.some((e) => e.track === name)).map((t) => t.data.name);
+  // Part ids, and the comp ids that share them, are one namespace across
+  // the song, so each is claimed against every other.
+  const partIds = new Set<string>();
+  const claim = (base: string): string => {
+    let id = base;
+    for (let n = 2; partIds.has(id); n++) id = `${base}-${n}`;
+    partIds.add(id);
+    return id;
+  };
 
   for (const file of song.tracks) {
     const track: Track = file.data;
@@ -253,6 +263,9 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
     });
 
     const placed: { start: number; end: number; what: string }[] = [];
+    // The entries as the track file wrote them, without the defaults a
+    // parse fills in.
+    const writtenFile = parseDocument(file.raw);
     track.inputs.forEach((entry, i) => {
       if (entry.track !== undefined) return;
       const what = `${file.path}: input ${i + 1}`;
@@ -266,6 +279,41 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
         if (entry.gain_db !== 0 || entry.mute || entry.duration !== undefined || entry.fade_in !== 0 || entry.fade_out !== 0) {
           return refuse(what, `sets a level or a window on the cable "${entry.receive}", which a package's cable can't hold`);
         }
+        return;
+      }
+      // A render, a generation, or notes is a part holding the entry as
+      // the track file wrote it, with no comp, and the window the Field app
+      // places a render in once it plays one (song-packages.md §9.7).
+      if (entry.supercollider !== undefined || entry.generative !== undefined || entry.notes !== undefined) {
+        if (isOutput) {
+          return refuse(what, `plays ${entryKind(entry)} on the output, where a package places only tracks — move it onto a track of its own`);
+        }
+        if (entry.loop !== undefined) return refuse(what, "loops, which Field doesn't write yet");
+        const written = writtenFile.getIn(['inputs', i]);
+        const start = entry.anchor === 'absolute' ? entry.at : tempoMap.ticksToSamples(entry.at);
+        const end =
+          entry.duration === undefined
+            ? undefined
+            : entry.anchor === 'absolute'
+              ? entry.at + entry.duration
+              : tempoMap.ticksToSamples(entry.at + entry.duration);
+        if (end !== undefined) {
+          for (const other of placed) {
+            if (start < other.end && other.start < end) {
+              return refuse(what, `overlaps ${other.what}, and a package plays one placement where two meet`);
+            }
+          }
+          placed.push({ start, end, what: `input ${i + 1}` });
+        }
+        files.set(
+          `${folder}/parts/${claim(generatorName(entry, track.name))}.yaml`,
+          yamlText({
+            ...generatedPlacement(entry, tempoMap, meterMap, rate),
+            ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
+            ...(entry.mute ? { muted: true } : {}),
+            entry: (written as { toJSON(): unknown } | undefined)?.toJSON() ?? entry,
+          }),
+        );
         return;
       }
       if (entry.audio === undefined) {
@@ -304,7 +352,7 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
         written.add(asset.name);
         files.set(`audio/${asset.name}/audio.yaml`, importRecord(asset, from, track.name));
       }
-      const id = `${track.name}-${i + 1}`;
+      const id = claim(`${track.name}-${i + 1}`);
       const flicks = (samples: number) => flicksOf(samples, rate);
       // Field's slip moves the audio inside a window that stays put, so the
       // window reads the file from source_offset − slip. Before the file's
@@ -356,7 +404,6 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
     files.set(`audio/${asset.name}/audio.yaml`, importRecord(asset, from));
   }
 
-  if (song.parts.size > 0) refuse(`${song.dir}/notes`, "holds written parts, which Field doesn't write yet");
   (song.markers?.data.markers ?? []).forEach((marker, i) => {
     files.set(
       `markers/marker-${i + 1}.yaml`,
@@ -373,6 +420,20 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
 // An import's audio.yaml, for a file of the ledger's shape.
 export function importRecordText(asset: Asset, track?: string): string {
   return importRecord(asset, posix.relative(`audio/${asset.name}`, asset.file), track);
+}
+
+// Where the Field app places a generated part's render: at the entry's
+// start, for its window when it has one, in flicks, and for a musical
+// entry anchored to its bar, so a tempo change moves it there too.
+export function generatedPlacement(entry: InputEntry, tempoMap: TempoMap, meterMap: MeterMap, rate: number): Record<string, unknown> {
+  const toSamples = (t: number) => (entry.anchor === 'absolute' ? t : tempoMap.ticksToSamples(t));
+  const start = flicksOf(Math.round(toSamples(entry.at)), rate);
+  const end = entry.duration !== undefined ? flicksOf(Math.round(toSamples(entry.at + entry.duration)), rate) : undefined;
+  return {
+    ...(entry.anchor === 'musical' ? { anchor: 'bar', bar: musicalPosition(meterMap, entry.at) } : {}),
+    at: start,
+    ...(end !== undefined ? { duration: end - start } : {}),
+  };
 }
 
 // An insert's file, at `position` in its chain.
