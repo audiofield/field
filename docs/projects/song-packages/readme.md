@@ -796,11 +796,12 @@ in sound, not bit for bit.
   song frames of another's: a part anchored to its bar inside a sped
   stretch, which plays among the speed-1 windows, or audio a slip carries
   across a stretch's edge. There too the part raised last plays. A window
-  gives way wherever a window of another lowering's part raised over it
-  sounds, and plays on past it from where it reads by then, with the 5 ms
-  seam fade at each edge it gains. A loop's silent gap, and an `over`
-  range, choose only within one lowering, so neither hides or claims a
-  window of another.
+  gives way wherever another lowering chose a part raised over it, whether
+  that part sounds there, is muted, or is in its loop's gap, and plays on
+  past it from where it reads by then, with the 5 ms seam fade at each
+  edge it gains. An `over` range, and a comp's pick of silence, choose
+  only within one lowering, so neither claims or hides a window of
+  another.
 
 Rejected: stretching each part's comp as one render, as the app does.
 The graph would need a node keyed on a comp's whole tree and lowering,

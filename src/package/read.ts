@@ -896,11 +896,12 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     const capped = new Set<string>();
     // The windows the track's parts play where `spansOf` places them, with
     // field-cli's own fades at their edges.
-    const lower = (spansOf: (p: Placement) => SongSpan[]): Window[] => {
+    // `silent` gathers where a part was chosen and plays nothing.
+    const lower = (spansOf: (p: Placement) => SongSpan[], silent?: { part: string; lo: number; hi: number }[]): Window[] => {
       const windows = playedWindows(
         parts.map((p) => p.p),
         parts.flatMap((p) => overOf(p, spansOf(p.p))),
-        { comps: compPlacements, audio, missing, capped, loopSeams: new Map(), loopJoins: new Map() },
+        { comps: compPlacements, audio, missing, capped, loopSeams: new Map(), loopJoins: new Map(), ...(silent !== undefined ? { silent } : {}) },
         Math.round(0.005 * rate),
         spansOf,
       );
@@ -928,7 +929,8 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     };
     const panned = (w: Window) =>
       panOf.has(w.part) ? { pan: panOf.get(w.part)!.pan, ...(panOf.get(w.part)!.law ? { pan_law: 'equal_power' } : {}) } : {};
-    const played = lower(spansOf);
+    const silentAtOne: { part: string; lo: number; hi: number }[] = [];
+    const played = lower(spansOf, silentAtOne);
     // A part is a clip where it plays as exactly one, whole: from its own
     // start for its own length, with no other part over any of it and no
     // pick in its comp switching takes under it.
@@ -960,6 +962,15 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       stretch?: { speed: string; keeps_pitch?: false };
     }
     const rankOf = new Map(parts.map((part, i) => [part.p.id, i]));
+    // Where each lowering chose a part that plays nothing there, in song
+    // frames: a muted part or a loop's gap, which hides what lies under it.
+    const hiding: { pass: number; rank: number; at: number; end: number }[] = silentAtOne.map((s) => ({
+      pass: 0,
+      rank: rankOf.get(s.part)!,
+      at: s.lo,
+      end: s.hi,
+    }));
+    let passes = 0;
     const heard: Heard[] = played.map((w) => ({
       w,
       pass: 0,
@@ -983,8 +994,11 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
           const span = { shift: 0, lo: Number(piece.sourceStart), hi: Number(piece.sourceEnd) };
           const sped = { sourceStart: span.lo, songStart: Number(piece.songStart), speed: stretch.speed };
           const speed = `${stretch.speed.numerator}/${stretch.speed.denominator}`;
-          const pass = heard.reduce((most, h) => Math.max(most, h.pass), 0) + 1;
-          for (const w of lower((p) => ((sourceOf.get(p.id) ?? 's1') === onSource && !onBar.has(p.id) ? [span] : []))) {
+          const pass = ++passes;
+          const silent: { part: string; lo: number; hi: number }[] = [];
+          const windows = lower((p) => ((sourceOf.get(p.id) ?? 's1') === onSource && !onBar.has(p.id) ? [span] : []), silent);
+          for (const s of silent) hiding.push({ pass, rank: rankOf.get(s.part)!, at: songFrame(s.lo, sped), end: songFrame(s.hi, sped) });
+          for (const w of windows) {
             const rec = audioRecords.get(w.audio)!;
             const onSong = songWindow({ ...w, fileOffset: convertFrames(w.fileOffset, rate, rec.rate) }, sped);
             if (onSong === undefined) continue;
@@ -1003,15 +1017,16 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     // a window of another one can sound over the same song frames: a part
     // anchored to its bar inside a stretch at another speed, or audio a
     // slip carries across a stretch's edge. There the part raised last
-    // plays, so a window gives way wherever another lowering's window of a
-    // part raised over it sounds, and plays on past it from where it reads
-    // by then, with the seam fade at each edge it gains.
+    // plays, so a window gives way wherever another lowering chose a part
+    // raised over it, whether that part sounds or is muted or in its loop's
+    // gap, and plays on past it from where it reads by then, with the seam
+    // fade at each edge it gains.
     const seam = Math.round(0.005 * rate);
     const heardAlone = heard.flatMap((h): Heard[] => {
       const end = h.at + h.duration;
-      const over = heard
-        .filter((o) => o.pass !== h.pass && o.rank > h.rank && o.at < end && h.at < o.at + o.duration)
-        .map((o) => [o.at, o.at + o.duration] as const)
+      const over = [...heard.map((o) => ({ pass: o.pass, rank: o.rank, at: o.at, end: o.at + o.duration })), ...hiding]
+        .filter((o) => o.pass !== h.pass && o.rank > h.rank && o.at < end && h.at < o.end)
+        .map((o) => [o.at, o.end] as const)
         .sort((a, b) => a[0] - b[0]);
       if (over.length === 0) return [h];
       const pieces: [number, number][] = [];

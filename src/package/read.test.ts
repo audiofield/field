@@ -671,6 +671,27 @@ describe('reading a song package', () => {
       ]);
     });
 
+    it('hides a stretched part under one anchored to its bar that is raised over it and muted, or in its loop\'s gap', () => {
+      // The same two parts, the upper one muted: it still covers the lower
+      // part's first 48000 frames, so they play nothing, as at speed 1.
+      write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 180\nmeter: { numerator: 4, denominator: 4 }\nspeed: 3/2\n');
+      take('take-2', BAR, () => 0.5);
+      write('comps/c2.yaml', `inputs:\n  - audio: take-2\n    duration: ${f(BAR)}\n`);
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(BAR)}\n`);
+      write('tracks/track-1/parts/p2.yaml', `comp: c2\nanchor: bar\nbar: [1, 1, 1]\nduration: ${f(BAR / 2)}\nmuted: true\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
+      expect(audio('track-1').map((e) => [e.audio, e.at, e.duration, e.source_offset, e.stretch])).toEqual([
+        ['take-1', BAR / 2, (2 * BAR) / 3 - BAR / 2, BAR / 2, { speed: '3/2', keeps_pitch: true }],
+      ]);
+      // A loop's gap hides it the same way: the upper part plays a quarter
+      // bar of every half, and the lower one still plays only past it.
+      write('tracks/track-1/parts/p2.yaml', `comp: c2\nanchor: bar\nbar: [1, 1, 1]\nduration: ${f(BAR / 2)}\nloop: { every: ${f(BAR / 4)}, duration: ${f(BAR / 8)} }\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
+      expect(audio('track-1').map((e) => [e.audio, e.at, e.duration])).toEqual([
+        ['take-2', 0, BAR / 8],
+        ['take-2', BAR / 4, BAR / 8],
+        ['take-1', BAR / 2, (2 * BAR) / 3 - BAR / 2],
+      ]);
+    });
+
     it('plays a part anchored to its bar at every pass of a stretch at another speed', () => {
       // Bar 1 at 3/2, then bar 1 again at 3/2: two passes of two thirds of a bar.
       write('time/a.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: start\ntempo: 180\nmeter: { numerator: 4, denominator: 4 }\nspeed: 3/2\n`);
