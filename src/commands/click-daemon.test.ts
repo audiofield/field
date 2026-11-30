@@ -8,10 +8,11 @@ import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { AudiodClient, daemonBinary } from '../audiod/client.js';
 import { compileSession } from '../graph/live.js';
 import { loadProject } from '../model/project.js';
-import { scaffoldSong, createTrack } from './create.js';
+import { createSong } from './create.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
 import { recordTake } from './record.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 import { removeTempProject } from '../testing/temp.js';
 
 // The metronome in the engine (recording.md §7, chunk 3). The click is a
@@ -60,16 +61,19 @@ describe.skipIf(!binary)('the engine click', () => {
     process.env['FIELD_AUDIOD_NULL'] = '1';
     root = mkdtempSync(join(tmpdir(), 'field-click-'));
     init({ dir: root, name: 'metronome' });
-    scaffoldSong(root, 'creek'); // 120 bpm 4/4: a beat is 24000 samples
+    createSong(root, 'creek'); // 120 bpm 4/4: a beat is 24000 samples
     const src = join(root, '..', `field-click-tone-${Math.random()}.wav`);
     writeWavFloat32(src, NULL_RATE, [new Float32Array(NULL_RATE * 10)]); // 10 s of silence
     await importAsset(root, 'creek', src, 'bed');
     rmSync(src);
-    writeFileSync(
-      join(root, 'songs/creek/tracks/master.yaml'),
-      ['name: master', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
-    );
+    writeCompactSong(root, 'creek', { tracks: bedTracks() });
   });
+
+  // The bed on a track of its own, which the output places at 0, as a
+  // package plays audio.
+  function bedTracks(): Record<string, string[]> {
+    return { bed: ['inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0'] };
+  }
 
   afterEach(async () => {
     delete process.env['FIELD_AUDIOD_NULL'];
@@ -129,7 +133,7 @@ describe.skipIf(!binary)('the engine click', () => {
     try {
       expect(client.supports('click')).toBe(true);
       expect(client.supports('record-start')).toBe(true);
-      const bed = join(root, 'songs/creek/audio/bed/bed.wav');
+      const bed = join(root, 'songs/creek.field/audio/bed/bed.wav');
       await client.load(bed);
       await client.click({ rate: 48000, ticks: [{ sample: 0, accent: true }, { sample: 24000, accent: false }] });
       expect((await client.status()).click_ticks).toBe(2);
@@ -149,7 +153,7 @@ describe.skipIf(!binary)('the engine click', () => {
   it('a pre-rolled take begins on exactly the sample it was asked for', { timeout: 15_000 }, async () => {
     const client = await AudiodClient.connect(root, { nullOutput: true });
     try {
-      await client.load(join(root, 'songs/creek/audio/bed/bed.wav'));
+      await client.load(join(root, 'songs/creek.field/audio/bed/bed.wav'));
       await client.arm('//songs/creek/track:master', 1);
       // Pre-roll from beat 2 into beat 3: half a second of count-in, then
       // the take latches mid-block at 48000, not at the block after it.
@@ -174,11 +178,8 @@ describe.skipIf(!binary)('the engine click', () => {
   });
 
   it('field record --count-in pre-rolls a bar and lands the take exactly at --at', { timeout: 20_000 }, async () => {
-    createTrack(root, 'creek', 'lead-vocal');
-    writeFileSync(
-      join(root, 'songs/creek/tracks/lead-vocal.yaml'),
-      ['name: lead-vocal', 'inputs:', '  - record:', ''].join('\n'),
-    );
+    // A package's track records with no entry to say so.
+    writeCompactSong(root, 'creek', { tracks: { ...bedTracks(), 'lead-vocal': ['inputs: []'] } });
     const project = loadProject(root);
     const lines: string[] = [];
     let interrupted = false;
@@ -208,6 +209,9 @@ describe.skipIf(!binary)('the engine click', () => {
     expect(take.started_at_samples).toBe(96000);
     expect(landed.row.started_at_samples).toBe(96000);
     expect(landed.row.musical_position).toEqual([2]);
+    // The take's part plays it from there on the track.
+    const vocal = loadProject(root).songs[0]!.tracks.find((t) => t.data.name === 'lead-vocal')!.data.inputs;
+    expect(vocal).toEqual([expect.objectContaining({ audio: take.id, at: 96000 })]);
     // The count-in's click left with the take; the bed is unclicked now.
     const client = await AudiodClient.connect(root, { spawnIfNeeded: false });
     expect((await client.status()).click_ticks).toBe(0);

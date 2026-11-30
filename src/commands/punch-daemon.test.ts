@@ -1,17 +1,19 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { AudiodClient, daemonBinary } from '../audiod/client.js';
 import type { AnyTake, AudiodEvent } from '../audiod/protocol.js';
 import { compileSession } from '../graph/live.js';
 import { loadProject } from '../model/project.js';
-import { scaffoldSong, createTrack } from './create.js';
+import { createSong } from './create.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
 import { playLiveSession } from './play.js';
 import { passesNote, recordTake } from './record.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 import { removeTempProject } from '../testing/temp.js';
 
 // Punch-out, the region loop, and loop takes (recording.md §10.4,
@@ -52,11 +54,18 @@ function assertGapless(samples: Float32Array): void {
   }
 }
 
-// Two takes meet on the input clock: the second's first sample is one
-// step past the first's last, wrapping at the ramp's top.
-function assertContinues(previous: Float32Array, next: Float32Array): void {
-  const d = next[0]! - previous[previous.length - 1]!;
-  expect(Math.abs(d - SAW_STEP) < 1e-6 || Math.abs(d - (SAW_STEP - 2)) < 1e-6).toBe(true);
+// Where a sample of the null input's sawtooth falls on its one-second
+// ramp, in input-clock samples (player.cpp).
+const clockOf = (sample: number): number => Math.round(((sample + 1) / 2) * NULL_RATE) % NULL_RATE;
+
+// Two consecutive loop takes meet on the input clock across their wrap:
+// the second's first sample is one step past the first's last, plus any
+// whole passes the daemon skipped between them for want of a take ready
+// at a wrap (recording.md §15.4). A sample lost or repeated at the wrap
+// moves it off that grid.
+function assertMeetsAcrossPasses(previous: Float32Array, next: Float32Array, pass: number): void {
+  const steps = (clockOf(next[0]!) - clockOf(previous[previous.length - 1]!) + NULL_RATE) % NULL_RATE;
+  expect((steps - 1) % pass).toBe(0);
 }
 
 // Polls status until `count` takes have landed. Every poll must still
@@ -90,16 +99,24 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
     process.env['FIELD_AUDIOD_NULL'] = '1';
     root = mkdtempSync(join(tmpdir(), 'field-punch-'));
     init({ dir: root, name: 'punch' });
-    scaffoldSong(root, 'creek'); // 120 bpm 4/4: a beat is 24000 samples, a bar 96000
-    const src = join(root, '..', `field-punch-bed-${Math.random()}.wav`);
-    writeWavFloat32(src, NULL_RATE, [new Float32Array(NULL_RATE * 12).fill(0.1)]); // 12 s
-    await importAsset(root, 'creek', src, 'bed');
-    rmSync(src);
-    writeFileSync(
-      join(root, 'songs/creek/tracks/master.yaml'),
-      ['name: master', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
-    );
+    createSong(root, 'creek'); // 120 bpm 4/4: a beat is 24000 samples, a bar 96000
+    await bedSong('creek', NULL_RATE * 12); // 12 s
   });
+
+  // A song whose output plays a bed of `frames` on a track of its own, as a
+  // package places audio, beside any `tracks` given.
+  async function bedSong(song: string, frames: number, tracks: Record<string, string[]> = {}): Promise<void> {
+    const src = join(root, '..', `field-punch-bed-${Math.random()}.wav`);
+    writeWavFloat32(src, NULL_RATE, [new Float32Array(frames).fill(0.1)]);
+    try {
+      await importAsset(root, song, src, 'bed');
+    } finally {
+      rmSync(src, { force: true });
+    }
+    writeCompactSong(root, song, { tracks: { bed: ['inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0'], ...tracks } });
+  }
+
+  const bedFile = () => join(root, 'songs/creek.field/audio/bed/bed.wav');
 
   afterEach(async () => {
     delete process.env['FIELD_AUDIOD_NULL'];
@@ -127,7 +144,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
     const client = await AudiodClient.connect(root, { nullOutput: true });
     try {
       const { session } = await compileSession(root, 'creek');
-      for (const load of [() => client.session(session), () => client.load(join(root, 'songs/creek/audio/bed/bed.wav'))]) {
+      for (const load of [() => client.session(session), () => client.load(bedFile())]) {
         await load();
         await client.arm('//songs/creek/track:master', 1);
         for (let i = 0; i < 4; i++) {
@@ -202,7 +219,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
       expect(status.loop_from).toBeUndefined();
       expect(status.looping).toBe(false);
       // A file bed has no region loop.
-      await client.load(join(root, 'songs/creek/audio/bed/bed.wav'));
+      await client.load(bedFile());
       await expect(client.loop(0, 1000)).rejects.toThrow('needs a live session');
     } finally {
       client.close();
@@ -248,7 +265,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
       if (e.event === 'take') takes.push(e.take);
     });
     try {
-      await client.load(join(root, 'songs/creek/audio/bed/bed.wav'));
+      await client.load(bedFile());
       await client.arm('//songs/creek/track:master', 1);
       await expect(client.record(24000, undefined, 48000, true)).rejects.toThrow('need a live session');
       const { session } = await compileSession(root, 'creek');
@@ -264,10 +281,18 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
       await waitFor(async () => takes.length >= 3, 6000, 'three passes to land');
       status = await client.status();
       expect(status.record?.loop_takes).toBeGreaterThanOrEqual(3);
-      expect(status.record?.missed).toBe(0);
+      // Whether a pass is skipped is the scheduler's: the message thread
+      // opens each pass's take once the wrap before it took the last one
+      // over, and a runner that holds it, or the null clock, for longer
+      // than a pass skips one, which the daemon counts and goes on past.
+      // The skipping tests below hold that; this one holds the takes.
+      expect(status.record?.missed).toBeTypeOf('number');
       const partial = (await client.stop()).take!;
-      // Every full pass is exactly the region long and starts at its top.
-      for (const take of takes.slice(0, 3)) {
+      // Every full pass is exactly the region long and starts at its top,
+      // however many landed before the stop.
+      const full = takes.slice(0, -1);
+      expect(full.length).toBeGreaterThanOrEqual(3);
+      for (const take of full) {
         expect(take.started_at_samples).toBe(24000);
         expect(take.frames).toBe(24000);
       }
@@ -275,10 +300,11 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
       expect(partial.started_at_samples).toBe(24000);
       expect(partial.frames!).toBeLessThan(24000);
       // Gapless: each take is itself continuous, and consecutive takes
-      // meet on consecutive steps of the input clock.
-      const wavs = [...takes.slice(0, 3), partial].map((t) => readWav(join(root, t.file)).channels[0]!);
+      // meet on consecutive steps of the input clock, or on whole passes
+      // past them where one was skipped.
+      const wavs = takes.map((t) => readWav(join(root, t.file)).channels[0]!);
       for (const wav of wavs) assertGapless(wav);
-      for (let i = 1; i < wavs.length; i++) assertContinues(wavs[i - 1]!, wavs[i]!);
+      for (let i = 1; i < wavs.length; i++) assertMeetsAcrossPasses(wavs[i - 1]!, wavs[i]!, 24000);
       // The region was the take's: gone with it.
       expect((await client.status()).loop_from).toBeUndefined();
       expect((await client.status()).record?.state).toBe('armed');
@@ -345,12 +371,15 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
       expect(status.record?.missed).toBeGreaterThan(0);
       expect(status.record?.loop_takes).toBeGreaterThanOrEqual(4);
       await client.stop();
-      // Every take is a whole pass, never one begun mid-pass.
+      // Every take is a whole pass, never one begun mid-pass, and the
+      // passes skipped between two takes are whole ones too.
+      const wavs = takes.slice(0, 4).map((take) => readWav(join(root, take.file)).channels[0]!);
       for (const take of takes.slice(0, 4)) {
         expect(take.started_at_samples).toBe(24000);
         expect(take.frames).toBe(4800);
-        assertGapless(readWav(join(root, take.file)).channels[0]!);
       }
+      for (const wav of wavs) assertGapless(wav);
+      for (let i = 1; i < wavs.length; i++) assertMeetsAcrossPasses(wavs[i - 1]!, wavs[i]!, 4800);
       // The take opened for a pass the stop cut off before it began is
       // not left behind.
       const { recordings } = await client.recordings();
@@ -395,15 +424,8 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
   it('a session swap mid-loop carries the take region, and one it does not fit is refused', { timeout: 20_000 }, async () => {
     // A second song whose bed, three quarters of a second, ends before
     // the region does.
-    scaffoldSong(root, 'rill');
-    const src = join(root, '..', `field-punch-short-${Math.random()}.wav`);
-    writeWavFloat32(src, NULL_RATE, [new Float32Array(36000).fill(0.1)]);
-    await importAsset(root, 'rill', src, 'bed');
-    rmSync(src);
-    writeFileSync(
-      join(root, 'songs/rill/tracks/master.yaml'),
-      ['name: master', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
-    );
+    createSong(root, 'rill');
+    await bedSong('rill', 36000);
     const client = await AudiodClient.connect(root, { nullOutput: true });
     const takes: AnyTake[] = [];
     client.on('event', (e: AudiodEvent) => {
@@ -447,11 +469,10 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
   });
 
   it('field record --until lands the take and stops; --loop lands one per pass until ctrl-c', { timeout: 30_000 }, async () => {
-    createTrack(root, 'creek', 'lead-vocal');
-    writeFileSync(
-      join(root, 'songs/creek/tracks/lead-vocal.yaml'),
-      ['name: lead-vocal', 'inputs:', '  - record:', ''].join('\n'),
-    );
+    // A package's track records with no record entry to name.
+    writeCompactSong(root, 'creek', {
+      tracks: { bed: ['inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0'], 'lead-vocal': ['inputs: []'] },
+    });
     const project = loadProject(root);
     await expect(recordTake(root, project, 'creek/track:lead-vocal', { loop: true }, {})).rejects.toThrow(
       '--loop needs --until',
@@ -498,13 +519,28 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
     expect(lines[1]).toMatch(/to 2\.3\.1 \(0:03\.0\), looping — a take per pass$/);
     expect(looped.missed).toBe(0); // a bar-long region is well past the daemon's tick
     // Three full passes and the partial one ctrl-c ended, all landed, all
-    // at the region's top, the last one chosen.
+    // at the region's top, the last one on top.
     expect(looped.takes.length).toBeGreaterThanOrEqual(4);
     for (const { landed } of looped.takes) expect(landed.row.started_at_samples).toBe(96000);
     for (const { take } of looped.takes.slice(0, 3)) expect(take.frames).toBe(48000);
-    const takesYaml = readFileSync(join(root, 'songs/creek/audio/lead-vocal/takes.yaml'), 'utf8');
-    expect(takesYaml).toContain(`chosen: ${looped.takes.at(-1)!.landed.asset}\n`);
-    expect(takesYaml.split('  - asset: ')).toHaveLength(looped.takes.length + 2); // + the punch-out take
+    // Each take is the app's take on the track, with its own part; the
+    // punch-out take's is there too.
+    const pkg = join(root, 'songs/creek.field');
+    const assets = [punched.takes[0]!.landed.asset, ...looped.takes.map(({ landed }) => landed.asset)];
+    for (const asset of assets) {
+      expect(parse(readFileSync(join(pkg, 'audio', asset, 'audio.yaml'), 'utf8'))).toMatchObject({ type: 'take', track: 'lead-vocal' });
+    }
+    const parts = readdirSync(join(pkg, 'tracks/lead-vocal/parts')).filter((f) => f.endsWith('.yaml'));
+    expect(parts.sort()).toEqual(assets.map((a) => `${a}.yaml`).sort());
+    // The newest pass plays over the ones before it: where the region
+    // starts, the track plays the last take, which the stop cut short.
+    const raised = (asset: string) =>
+      Date.parse((parse(readFileSync(join(pkg, 'tracks/lead-vocal/parts', `${asset}.yaml`), 'utf8')) as { raised: { at: string } }).raised.at);
+    const last = looped.takes.at(-1)!.landed.asset;
+    for (const asset of assets.slice(0, -1)) expect(raised(asset)).toBeLessThan(raised(last));
+    const vocal = loadProject(root).songs[0]!.tracks.find((t) => t.data.name === 'lead-vocal')!.data.inputs;
+    expect(vocal.find((e) => e.at === 96000)?.audio).toBe(last);
+    expect(existsSync(join(root, '.field/recording', last))).toBe(false);
     client = await AudiodClient.connect(root, { spawnIfNeeded: false });
     const status = await client.status();
     expect(status.state).toBe('stopped');

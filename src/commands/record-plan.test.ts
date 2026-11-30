@@ -4,32 +4,33 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { controllersToChase, PUBLISHED_PATH, publishControllers, unpublishControllers } from '../keys/published.js';
 import { loadProject } from '../model/project.js';
-import { scaffoldSong, createTrack } from './create.js';
+import { writeCompactSong } from '../testing/compact-song.js';
+import { createSong } from './create.js';
 import { init } from './init.js';
 import { planArm } from './record.js';
 
 // What `field record` arms before it opens anything (arming.md §2.2): each
-// track's kind by its record entry, an input per audio track in the order
-// named, and the refusals that belong before a performance.
+// track's kind by its instrument, an input per audio track in the order
+// named, and the refusals that belong before a performance. A song
+// package's audio tracks record with no entry, and its MIDI track records
+// into the part holding its record entry.
 
 let root: string;
-
-function writeTrack(song: string, name: string, lines: string[]): void {
-  writeFileSync(join(root, 'songs', song, 'tracks', `${name}.yaml`), [`name: ${name}`, ...lines, ''].join('\n'));
-}
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-record-plan-'));
   init({ dir: root, name: 'plan' });
-  scaffoldSong(root, 'creek');
-  scaffoldSong(root, 'tall-grass');
+  createSong(root, 'creek');
+  createSong(root, 'tall-grass');
   writeFileSync(join(root, 'shared/instruments/juno.scd'), '// FIELD_MODE\n');
-  for (const name of ['vox', 'vox2', 'keys']) createTrack(root, 'creek', name);
-  createTrack(root, 'tall-grass', 'gtr');
-  writeTrack('creek', 'vox', ['inputs:', '  - record:']);
-  writeTrack('creek', 'vox2', ['inputs:', '  - record:']);
-  writeTrack('creek', 'keys', ['instrument: juno', 'inputs:', '  - record:']);
-  writeTrack('tall-grass', 'gtr', ['inputs:', '  - record:']);
+  writeCompactSong(root, 'creek', {
+    tracks: {
+      vox: ['inputs: []'],
+      vox2: ['inputs: []'],
+      keys: ['instrument: juno', 'inputs:', '  - record:'],
+    },
+  });
+  writeCompactSong(root, 'tall-grass', { tracks: { gtr: ['inputs: []'] } });
 });
 
 afterEach(() => {

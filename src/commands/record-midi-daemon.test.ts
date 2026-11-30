@@ -11,7 +11,8 @@ import { midiTakeLineSchema, midiTakeSchema, type AudiodEvent, type ChasedContro
 import { publishControllers } from '../keys/published.js';
 import { loadProject } from '../model/project.js';
 import { check } from './check.js';
-import { scaffoldSong, createTrack } from './create.js';
+import { createSong } from './create.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
 import { recordTake } from './record.js';
@@ -624,18 +625,19 @@ describe.skipIf(!binary)('MIDI takes through the daemon', () => {
       process.env['FIELD_AUDIOD_NULL'] = '1';
       try {
         init({ dir: root, name: 'keys' });
-        scaffoldSong(root, 'creek'); // 120 bpm 4/4: one beat = 24000 samples
+        createSong(root, 'creek'); // 120 bpm 4/4: one beat = 24000 samples
         const tone = join(root, '..', `field-record-midi-tone-${process.pid}.wav`);
         writeWavFloat32(tone, NULL_RATE, [new Float32Array(NULL_RATE * 6).fill(0.1)]);
         await importAsset(root, 'creek', tone, 'tone');
         rmSync(tone);
-        writeFileSync(
-          join(root, 'songs/creek/tracks/master.yaml'),
-          ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
-        );
-        createTrack(root, 'creek', 'keys');
-        writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'name: keys\ninstrument: pad\ninputs:\n  - record:\n');
         writeFileSync(join(root, 'shared/instruments/pad.scd'), '// a voice\n');
+        // The song package holds keys' record entry as a part holding it.
+        writeCompactSong(root, 'creek', {
+          tracks: {
+            bed: ['inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0'],
+            keys: ['instrument: pad', 'inputs:', '  - record:'],
+          },
+        });
         const project = loadProject(root);
 
         // The audio flags are refused before the daemon is touched.
@@ -689,14 +691,21 @@ describe.skipIf(!binary)('MIDI takes through the daemon', () => {
         expect(landed).toMatchObject({
           node: 'keys',
           file: `audio/keys/${take.id}.notes.yaml`,
-          placements: 1, // createTrack placed keys in main at 0
+          placements: 1, // the output places keys at 0
           placedAt: take.started_at_samples,
         });
         expect(landed.events).toBeGreaterThanOrEqual(2);
         expect(landed.row).toMatchObject({ latency: 0, musical_position: [1, 2] });
         expect(landed.row).toHaveProperty('sources', expect.arrayContaining([name]));
         expect(landed.row).not.toHaveProperty('device');
-        const notes = readFileSync(join(root, 'songs/creek', landed.file), 'utf8');
+        // The take is the app's take of kind midi, its record naming the
+        // notes file in its entry's folder, and the entry's takes choose it.
+        const pkg = join(root, 'songs/creek.field');
+        expect(readFileSync(join(pkg, `audio/${take.id}/audio.yaml`), 'utf8')).toMatch(
+          new RegExp(`^type: take\\nkind: midi\\nfile: \\.\\./keys/${take.id}\\.notes\\.yaml\\ntrack: keys\\n`),
+        );
+        expect(readFileSync(join(pkg, 'audio/keys/takes.yaml'), 'utf8')).toContain(`chosen: ${take.id}\n`);
+        const notes = readFileSync(join(pkg, landed.file), 'utf8');
         expect(notes).toMatch(new RegExp(`\\{at: \\d+, length: \\d+, note: ${NOTE}, velocity: 77, channel: 16\\}`));
         expect(notes).toContain('{at: 0, cc: 113, value: 23, channel: 16}');
         expect(existsSync(join(root, '.field/recording', take.id))).toBe(false);
