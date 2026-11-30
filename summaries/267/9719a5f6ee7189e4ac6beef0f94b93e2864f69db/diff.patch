@@ -1,0 +1,471 @@
+diff --git a/docs/build-graph.md b/docs/build-graph.md
+index a7f1ba89..c45539b0 100644
+--- a/docs/build-graph.md
++++ b/docs/build-graph.md
+@@ -229,9 +229,16 @@ re-renders the receiver and whatever consumes it, never the sender.
+ An entry's `loop:` map tiles its source to fill the window
+ ([projects/clip-looping/readme.md](projects/clip-looping/readme.md)):
+ repetitions expand into ordinary placement-plan entries — grid-locked
+-via `loop.every`, cut or rung-out per `loop.mode`, seams click-guarded
+-by `loop.fade` — so the renderer and action-key format don't know loops
+-exist, and a loop hashes identically to its hand-tiled equivalent.
++via `loop.every`, cut or rung-out per `loop.mode` — so the renderer and
++action-key format don't know loops exist, and a loop hashes identically
++to its hand-tiled equivalent. A `truncate` loop's seam crossfades for
++`loop.fade`, as the Field app's loop does: the repetition before it
++reads on into its source for the fade, or as much of it as half the
++next slot and the rest of the source allow, while the next fades in.
++Where nothing of the source is left past the slot, the seam dips out
++and back in instead, as it does where the plan can't know the source's
++length: a source that renders first, or a file at another rate than its
++track. A `fade` of 0 joins the repetitions with no fade.
+ 
+ ### `resample` — minted at rate edges
+ 
+diff --git a/docs/project-model.md b/docs/project-model.md
+index b38e02e3..9444acd5 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -251,8 +251,9 @@ hold yet:
+   on its receive, or that sends above +6 dB or below -96 dB, the app's
+   range;
+ - a tempo ramp, and a track's own `time:`;
+-- an `audio:` placement that loops, that pans inside its track, that
+-  overlaps another on its track, or that plays a shared asset.
++- an `audio:` placement that loops in `overlay` mode or over a file
++  at another rate, that pans inside its track, that overlaps another on
++  its track, or that plays a shared asset.
+ 
+ Field keeps what only it has in keys and files the app reads past:
+ 
+@@ -289,6 +290,9 @@ Field keeps what only it has in keys and files the app reads past:
+ - A cable is a send insert at the end of the chain it taps, before
+   the first insert for `pre` and after the last for `post`, with one
+   receive for each lane that plays its track.
++- A looping `audio:` placement is a part with the app's `loop`,
++  `every` and `fade` in flicks, whose comp holds the rest of the file
++  from the placement's read, so a seam can crossfade into it.
+ - An EQ holds `normalize: false`.
+ - field-cli's own effects keep their kinds: `limit`, `plate`, `hall`,
+   and `freeverb`, field-cli's Freeverb. `effect: reverb` is the Field
+diff --git a/docs/projects/clip-looping/readme.md b/docs/projects/clip-looping/readme.md
+index b77726bc..5e77568b 100644
+--- a/docs/projects/clip-looping/readme.md
++++ b/docs/projects/clip-looping/readme.md
+@@ -60,6 +60,13 @@ phrase tiles a section without hand-chained copies.
+    out/in dip at each cut; in `overlay` mode each repetition's head fade
+    (tails ring out naturally). Whole-clip `fade_in`/`fade_out` keep their
+    meaning: the first repetition's head, the window's tail.
++   *Updated 2026-11-29 (Justin):* a `truncate` seam now crossfades as the
++   Field app's loop does, so a loop sounds the same in both and converts
++   into a song package as the app's own loop. The repetition before the
++   seam reads on into its source for `fade`, capped at half the next slot
++   and the rest of the source, while the next fades in. It dips only
++   where nothing of the source is left to read on into
++   (song-packages.md §9.11).
+ 6. **Looping is placement expansion, not a new render path.** `planTrack`
+    expands a looped clip into the same resolved per-repetition entries
+    equivalent hand-written clips would produce, so the render code and the
+diff --git a/docs/projects/song-packages/readme.md b/docs/projects/song-packages/readme.md
+index 383fcdd6..43f584de 100644
+--- a/docs/projects/song-packages/readme.md
++++ b/docs/projects/song-packages/readme.md
+@@ -12,8 +12,9 @@ refusal to write, is built. Every song now moves to the package layout
+ `field generate`, and `field choose` write a package in place (step 3).
+ Sends read and write as cables (§9.9), and generated parts carry their
+ entries and bounce their renders to `renders/` (§9.7). Songs of several
+-segments read and write through the full time order (§9.10). Loops,
+-time-stretched segments, and `field ui` are next. Every session on the author's devices, ten
++segments read and write through the full time order (§9.10), and
++loops crossfade in both programs and convert (§9.11). Time-stretched
++segments and `field ui` are next. Every session on the author's devices, ten
+ at versions 16 and 17, passes `field check` and builds, and three tracks
+ match the app's frame counts exactly (§8).
+ 
+@@ -550,3 +551,24 @@ Not yet:
+ - **A take recorded into an edited song** is refused before it's
+   captured, and one armed before the edit is refused when it lands,
+   until landing maps a take's position through the time order.
++
++### 9.11 A loop crossfades at each repeat, in both programs (DECIDED, 2026-11-29, Justin)
++
++field-cli's `truncate` loop dipped at each repeat, fading one repetition
++out and the next in, where the Field app's loop crossfades, reading the
++earlier repetition on into its file. A loop written from one program
++would have sounded different at every seam in the other. Both now play
++the app's rule: a seam crossfades for the loop's `fade`, capped at half
++the next repetition and the rest of the file, and a `fade` of 0 joins
++the repetitions with none. field-cli keeps its 480-sample default, and
++dips only where nothing of the file is left past a slot to crossfade
++into.
++
++So `field song convert` writes a looping placement as a part with the
++app's `loop: {every, fade}` in flicks, whose comp holds the rest of the
++file from the read. It refuses an `overlay` loop, which the app doesn't
++play, a loop over a file at another rate, and a musical `every` that a
++tempo change inside the window would move. Rejected: keeping field-cli's
++dip and refusing loops until the app could play one, which leaves every
++looped song unable to move; and writing the app's crossfade only into
++packages, which would make a song sound different once converted.
+diff --git a/src/generators/stem.test.ts b/src/generators/stem.test.ts
+index 133e3f73..6ca71fd3 100644
+--- a/src/generators/stem.test.ts
++++ b/src/generators/stem.test.ts
+@@ -74,7 +74,7 @@ describe('loop expansion (clip-looping.md)', () => {
+   // One beat of kick (24000 samples at 120), looped over a four-beat window.
+   const frames = new Map([['kick', 24000]]);
+ 
+-  it('tiles at source length when every is omitted, seams click-guarded', () => {
++  it('tiles at source length when every is omitted, each seam dipping since nothing of the file is left to crossfade', () => {
+     const spec = planTrack(
+       track([clip({ at: 0, duration: 3840, loop: { enabled: true }, fade_in: 100, fade_out: 200 })]),
+       map120,
+@@ -89,6 +89,36 @@ describe('loop expansion (clip-looping.md)', () => {
+     ]);
+   });
+ 
++  it("crossfades each seam where the file runs on past its slot, as the Field app's loop does", () => {
++    // Four beats of kick behind a one-beat loop: each repetition reads on
++    // into the file for the loop's fade while the next fades in.
++    const spec = planTrack(
++      track([clip({ at: 0, duration: 2880, loop: { every: 960 } })]),
++      map120,
++      hashes,
++      new Map([['kick', 96000]]),
++    );
++    expect(spec.clips.map((c) => [c.start, c.duration, c.fade_in, c.fade_out])).toEqual([
++      [0, 24480, 0, 480],
++      [24000, 24480, 480, 480],
++      [48000, 24000, 480, 0],
++    ]);
++  });
++
++  it('joins repetitions with no fade where the loop has none', () => {
++    const spec = planTrack(
++      track([clip({ at: 0, duration: 2880, loop: { every: 960, fade: 0 } })]),
++      map120,
++      hashes,
++      new Map([['kick', 96000]]),
++    );
++    expect(spec.clips.map((c) => [c.start, c.duration, c.fade_in, c.fade_out])).toEqual([
++      [0, 24000, 0, 0],
++      [24000, 24000, 0, 0],
++      [48000, 24000, 0, 0],
++    ]);
++  });
++
+   it('every ticks keeps repeats on the grid, with a partial last slot', () => {
+     const spec = planTrack(
+       track([clip({ at: 0, duration: 2400, loop: { every: 960 } })]),
+diff --git a/src/generators/stem.ts b/src/generators/stem.ts
+index ec7f335b..a926a7dc 100644
+--- a/src/generators/stem.ts
++++ b/src/generators/stem.ts
+@@ -302,14 +302,28 @@ export function expandLoop(
+     for (let at = start; at < windowEnd; at += interval) bounds.push(at);
+   }
+ 
++  const slotEnd = (k: number) => (k === bounds.length - 1 ? windowEnd : bounds[k + 1]!);
++  // A truncate loop's seam crossfades as the Field app's does: the
++  // repetition before it reads on into its file for the loop's fade, or as
++  // much of it as half the next slot and the rest of the file allow, while
++  // the next fades in. With nothing left of the file to read on into, the
++  // seam dips out and back in; a fade of 0 joins the repetitions with none.
++  const seams = bounds.slice(0, -1).map((slotStart, k) => {
++    const nextSlot = slotEnd(k + 1) - slotEnd(k);
++    // A source whose length the plan doesn't know, one that renders first
++    // or converts at the edge, dips rather than fade past its end.
++    const rest = sourceFrames === undefined ? 0 : sourceFrames - (readOffset + slotEnd(k) - slotStart);
++    return Math.max(0, Math.min(loop.fade, Math.floor(nextSlot / 2), rest));
++  });
+   return bounds.map((slotStart, k) => {
+     const last = k === bounds.length - 1;
+-    const slotEnd = last ? windowEnd : bounds[k + 1]!;
+-    // truncate cuts each repetition at its slot; overlay lets it ring to
+-    // the window's edge — reads past the source's end are silence, so the
+-    // voice ends where its content does, and overlapping voices sum like
+-    // any overlapping windows.
+-    const repDuration = loop.mode === 'overlay' ? windowEnd - slotStart : slotEnd - slotStart;
++    const into = k > 0 ? seams[k - 1]! : 0;
++    const out = last ? 0 : seams[k]!;
++    // truncate cuts each repetition at its slot, or just past it where it
++    // crossfades into the next; overlay lets it ring to the window's edge —
++    // reads past the source's end are silence, so the voice ends where its
++    // content does, and overlapping voices sum like any overlapping windows.
++    const repDuration = loop.mode === 'overlay' ? windowEnd - slotStart : slotEnd(k) - slotStart + out;
+     return {
+       start: slotStart,
+       duration: repDuration,
+@@ -319,12 +333,11 @@ export function expandLoop(
+       // loops only became pannable when placement fields went uniform,
+       // and a repetition carries whatever the hand-tiled equivalent would.
+       ...(entry.pan !== 0 ? { pan: entry.pan } : {}),
+-      // Whole-entry fades keep their meaning (first head, window tail);
+-      // seams get the loop's click-guard. Overlay voices all end at the
+-      // window edge, so the window fade covers whatever is cut there.
+-      fade_in: k === 0 ? entry.fade_in : loop.fade,
+-      fade_out:
+-        loop.mode === 'overlay' ? entry.fade_out : last ? entry.fade_out : loop.fade,
++      // Whole-entry fades keep their meaning (first head, window tail).
++      // Overlay voices all end at the window edge, so the window fade
++      // covers whatever is cut there, and each head fades in by the loop's.
++      fade_in: k === 0 ? entry.fade_in : loop.mode === 'overlay' ? loop.fade : into > 0 ? into : loop.fade,
++      fade_out: loop.mode === 'overlay' || last ? entry.fade_out : out > 0 ? out : loop.fade,
+     };
+   });
+ }
+diff --git a/src/graph/graph.ts b/src/graph/graph.ts
+index 50fb15a4..8c0f51dd 100644
+--- a/src/graph/graph.ts
++++ b/src/graph/graph.ts
+@@ -382,20 +382,24 @@ export function buildGraph(project: LoadedProject): Graph {
+       const songTempoEvents = song.time.tempo;
+       const songMeterEvents = song.time.meter;
+       const tempoMap = new TempoMap(songTempoEvents, songRate);
+-      // Loops without `every` tile at the source's length, so the plan
+-      // needs frame counts — but only for the sources such loops touch.
++      // Loops without `every` tile at the source's length, and every
++      // loop's seam crossfades into what's left of its source past a slot,
++      // so the plan needs frame counts for the sources loops touch. A file
++      // at another rate than its track, which only a loop with `every`
++      // may loop, converts to a length no header holds, so its seams dip.
+       const framesBySource = new Map<string, number>();
+       for (const track of renderable) {
+         for (const entry of track.inputs) {
+-          if (entry.loop?.enabled && entry.loop.every === undefined) {
+-            const ref = entryRef(entry, track.name);
+-            const committed = fileBySource(ref);
+-            if (committed !== undefined && !framesBySource.has(ref)) {
+-              framesBySource.set(
+-                ref,
+-                wavFrameCount(join(project.root, committed.base, committed.file)),
+-              );
+-            }
++          if (!entry.loop?.enabled) continue;
++          const ref = entryRef(entry, track.name);
++          const committed = fileBySource(ref);
++          if (committed === undefined || framesBySource.has(ref)) continue;
++          const path = join(project.root, committed.base, committed.file);
++          if (entry.loop.every === undefined) {
++            framesBySource.set(ref, wavFrameCount(path));
++          } else {
++            const header = readWavHeader(path);
++            if (header.sampleRate === (track.rate ?? songRate)) framesBySource.set(ref, header.frames);
+           }
+         }
+       }
+diff --git a/src/model/project.test.ts b/src/model/project.test.ts
+index 02928914..489165c7 100644
+--- a/src/model/project.test.ts
++++ b/src/model/project.test.ts
+@@ -350,7 +350,9 @@ describe('check', () => {
+   it('diagnoses loop fades that outgrow their slots', async () => {
+     createSong(root, 'opener');
+     const wavPath = join(root, '..', `field-test-slot-${Date.now()}.wav`);
+-    writeWavFloat32(wavPath, 48000, [new Float32Array(48000)]);
++    // As long as one slot, so no seam has audio to crossfade into and
++    // each dips out and back in instead.
++    writeWavFloat32(wavPath, 48000, [new Float32Array(750)]);
+     await importAsset(root, 'opener', wavPath, 'hit');
+     rmSync(wavPath);
+     writeFileSync(
+@@ -363,7 +365,7 @@ describe('check', () => {
+         '    at: 0',
+         '    duration: 960',
+         '    loop:',
+-        '      every: 30', // 750-sample slots at 120; the default 480+480 seam fades overlap
++        '      every: 30', // 750-sample slots at 120; the default 480+480 seam dips overlap
+         '',
+       ].join('\n'),
+     );
+diff --git a/src/model/project.ts b/src/model/project.ts
+index d5430b11..d8bf40a1 100644
+--- a/src/model/project.ts
++++ b/src/model/project.ts
+@@ -1029,16 +1029,20 @@ function validate(project: LoadedProject): void {
+                 `(a ${kind}'s length is unknown before it builds)`,
+             );
+           } else {
+-            // Tiling at source length needs the frame count; the seek-based
+-            // header read costs no audio bytes (wav.ts).
++            // Tiling at source length needs the frame count, and so does a
++            // seam's crossfade, which reads on into what's left of the file;
++            // the seek-based header read costs no audio bytes (wav.ts).
+             let frames: number | undefined;
+             let sourceUnreadable = false;
+-            if (committed !== undefined && loop.every === undefined) {
++            if (committed !== undefined) {
+               const resolved = resolveAssetFile(project.root, committed.base, committed.file);
+               if (resolved.path) {
+                 try {
+                   const header = readWavHeader(resolved.path);
+-                  if (header.sampleRate !== trackSampleRate) {
++                  if (header.sampleRate !== trackSampleRate && loop.every !== undefined) {
++                    // With `every`, the slots don't need the length, and a
++                    // converted source's isn't known until it builds.
++                  } else if (header.sampleRate !== trackSampleRate) {
+                     // The edge conversion (multi-rate.md decision 4)
+                     // changes the source's length, so tiling at "its"
+                     // length would tile at the wrong one — the converted
+@@ -1055,10 +1059,12 @@ function validate(project: LoadedProject): void {
+                     frames = header.frames;
+                   }
+                 } catch (err) {
+-                  sourceUnreadable = true;
+-                  push(track.path, `${what} loop source: ${(err as Error).message}`);
++                  if (loop.every === undefined) {
++                    sourceUnreadable = true;
++                    push(track.path, `${what} loop source: ${(err as Error).message}`);
++                  }
+                 }
+-              } else {
++              } else if (loop.every === undefined) {
+                 sourceUnreadable = true; // the source itself is already diagnosed
+               }
+             }
+diff --git a/src/package/write.test.ts b/src/package/write.test.ts
+index 41c11480..752db93f 100644
+--- a/src/package/write.test.ts
++++ b/src/package/write.test.ts
+@@ -7,7 +7,7 @@ import { bounceRenders } from './renders.js';
+ import { yamlText } from './write.js';
+ import { daemonBinary } from '../audiod/client.js';
+ import { readWav, writeWavFloat32 } from '../audio/wav.js';
+-import { buildLabels } from '../commands/build.js';
++import { buildLabels, explainLabel } from '../commands/build.js';
+ import { check } from '../commands/check.js';
+ import { convertSong } from '../commands/convert.js';
+ import { createSong, createTrack } from '../commands/create.js';
+@@ -473,6 +473,30 @@ describe('field song convert', () => {
+     expect(loadProject(root).songs[0]!.time).toEqual(time);
+   });
+ 
++  it("plans a loop with every to dip where its file ends, and to crossfade where the file runs on", async () => {
++    const clips = async () =>
++      ((await explainLabel(root, '//songs/creek/track:keys')).parameters!['clips'] as { duration: number; fade_in: number; fade_out: number }[]).map(
++        (c) => [c.duration, c.fade_in, c.fade_out],
++      );
++    const loop = (name: string) => trackFile('creek', 'keys', ['inputs:', `  - audio: ${name}`, '    anchor: absolute', '    duration: 24000', '    loop:', '      every: 12000']);
++    await source('hit', 12000, () => 0.5);
++    await source('long', 30000, () => 0.5);
++    createTrack(root, 'creek', 'keys');
++    trackFile('creek', 'master', ['inputs:', '  - track: keys']);
++    // Nothing of the file is left past the first slot, so the seam dips.
++    loop('hit');
++    expect(await clips()).toEqual([
++      [12000, 0, 480],
++      [12000, 480, 0],
++    ]);
++    // Here the first repetition reads on into the file for the fade.
++    loop('long');
++    expect(await clips()).toEqual([
++      [12480, 0, 480],
++      [12000, 480, 0],
++    ]);
++  });
++
+   it("writes a cable as the app's send and one receive for each lane that plays the sender, and reads it back", async () => {
+     await source('riff', 48000, (i) => Math.sin(i / 20) * 0.5);
+     createTrack(root, 'creek', 'keys');
+@@ -578,6 +602,36 @@ describe('field song convert', () => {
+   });
+ 
+   describe.skipIf(binary === undefined)('rendered', () => {
++    it('renders a converted loop as the song did, each seam crossfading, but for the 5 ms fade where its take stops', async () => {
++      await source('riff', 30000, (i) => Math.sin(i / 7) * 0.5);
++      createTrack(root, 'creek', 'keys');
++      trackFile('creek', 'keys', [
++        'inputs:',
++        '  - audio: riff',
++        '    anchor: absolute',
++        '    at: 0',
++        '    duration: 48000',
++        '    loop:',
++        '      every: 12000',
++        '      fade: 480',
++      ]);
++      trackFile('creek', 'master', ['inputs:', '  - track: keys']);
++      expect((await check(root)).diagnostics).toEqual([]);
++      await buildLabels(root, ['//songs/creek/track:master']);
++      const before = readWav(join(root, '.field/out/songs/creek/track/master.wav'));
++      convertSong(root, 'creek');
++      const part = readFileSync(join(root, 'songs/creek.field/tracks/keys/parts/keys-1.yaml'), 'utf8');
++      expect(part).toContain(`loop: { every: ${12000 * 14700}, fade: ${480 * 14700} }`);
++      await buildLabels(root, ['//songs/creek/track:master']);
++      const after = readWav(join(root, '.field/out/songs/creek/track/master.wav'));
++      expect(after.channels[0]!.length).toBe(before.channels[0]!.length);
++      let worst = 0;
++      for (let c = 0; c < 2; c++) {
++        for (let i = 0; i < 48000 - 240; i++) worst = Math.max(worst, Math.abs(before.channels[c]![i]! - after.channels[c]![i]!));
++      }
++      expect(worst).toBeLessThan(1e-6);
++    });
++
+     it("renders the converted song's output as the song did, but for the app's 5 ms fades at each take's edges", async () => {
+       await legacySong(false);
+       await buildLabels(root, ['//songs/creek/track:master']);
+diff --git a/src/package/write.ts b/src/package/write.ts
+index de33b79b..dc5ac498 100644
+--- a/src/package/write.ts
++++ b/src/package/write.ts
+@@ -319,8 +319,9 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+       if (asset === undefined) return refuse(what, `plays "${entry.audio}", which isn't in the song's ledger`);
+       const from = fileFrom(asset);
+       if (from === undefined) return refuse(what, `plays ${asset.file}, outside audio/, where the package keeps audio`);
+-      if (entry.loop !== undefined) return refuse(what, "loops, which Field doesn't write yet");
+       if (entry.pan !== 0) return refuse(what, "pans inside its track, which a package can't hold");
++      const loop = entry.loop?.enabled ? entry.loop : undefined;
++      if (loop?.mode === 'overlay') return refuse(what, "loops in overlay mode, which the Field app doesn't play");
+       const toSamples = (t: number) => (entry.anchor === 'absolute' ? t : tempoMap.ticksToSamples(t));
+       const start = toSamples(entry.at);
+       // source_offset and slip count the file's own samples, which a file
+@@ -336,6 +337,26 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+             ? toTrack(Math.max(0, asset.frames - read))
+             : undefined;
+       if (length === undefined) return refuse(what, `plays ${asset.file}, whose length isn't in the ledger`);
++      // A loop repeats every so many samples, which the app holds in
++      // flicks: the source's length after the read when `every` is left
++      // out, as field-cli tiles one, and otherwise its span, which must
++      // land each repetition on the sample field-cli starts it at.
++      let every: number | undefined;
++      if (loop !== undefined) {
++        if (fileRate !== rate) return refuse(what, `loops a ${fileRate} Hz file on a ${rate} Hz track, which a package's loop can't hold`);
++        if (loop.every === undefined) {
++          if (asset.frames === undefined || asset.frames - read <= 0) return refuse(what, `loops ${asset.file}, whose length isn't in the ledger`);
++          every = asset.frames - read;
++        } else {
++          every = toSamples(entry.at + loop.every) - start;
++          for (let k = 1; start + k * every < start + length; k++) {
++            if (toSamples(entry.at + k * loop.every) !== start + k * every) {
++              return refuse(what, "loops on a grid a tempo change moves, which a package's loop can't hold");
++            }
++          }
++        }
++        if (!Number.isInteger(every) || every <= 0) return refuse(what, "loops on a span that isn't a whole number of samples, which a package's loop can't hold");
++      }
+       for (const other of placed) {
+         if (start < other.end && other.start < start + length) {
+           return refuse(what, `overlaps ${other.what}, and a package plays one placement where two meet`);
+@@ -358,7 +379,13 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+         yamlText({
+           inputs: [
+             read >= 0
+-              ? { audio: asset.name, ...(read !== 0 ? { source_offset: read } : {}), duration: flicks(length) }
++              ? {
++                  audio: asset.name,
++                  ...(read !== 0 ? { source_offset: read } : {}),
++                  // A loop repeats the file from its read, and a seam reads
++                  // on into the rest of it to crossfade.
++                  duration: flicks(every !== undefined && asset.frames !== undefined ? Math.max(length, asset.frames - read) : length),
++                }
+               : {
+                   audio: asset.name,
+                   at: flicksOf(-read, fileRate),
+@@ -377,6 +404,7 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+           ...(entry.anchor === 'musical' ? { anchor: 'bar', bar: musicalPosition(meterMap, entry.at) } : {}),
+           ...(start !== 0 ? { at: flicks(start) } : {}),
+           duration: flicks(length),
++          ...(every !== undefined ? { loop: { every: flicks(every), ...(loop!.fade !== 0 ? { fade: flicks(loop!.fade) } : {}) } } : {}),
+           ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
+           ...(entry.mute ? { muted: true } : {}),
+           ...(entry.fade_in !== 0 ? { fade_in: entry.fade_in } : {}),

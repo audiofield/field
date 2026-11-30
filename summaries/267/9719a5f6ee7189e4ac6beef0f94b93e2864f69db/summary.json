@@ -1,0 +1,147 @@
+{
+ "version": 1,
+ "name": "Song package compatibility",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 267,
+  "title": "Crossfade a loop's seams as the Field app does, and write a looping placement into a song package as the app's loop",
+  "head": "9719a5f6ee7189e4ac6beef0f94b93e2864f69db",
+  "headRef": "loops",
+  "base": "50aba275e025ce1523d843b022cb8d4738553cdd",
+  "baseRef": "loop-seams",
+  "basePr": 266
+ },
+ "overview": {
+  "summary": [
+   "Field repeats an audio placement to fill a longer window. This change makes each repeat use the app’s crossfade rule: the earlier repeat reads farther into its source while the next fades in, so supported loops can be written into song packages.",
+   "The intended overlap is limited by the requested fade, half the next repeat’s slot, and the audio remaining in the source. A slot is the time between consecutive repeat starts. With no source tail, the seam should dip out and back in; a zero fade joins the repeats directly.",
+   "The source-length finding from the previous review is fixed. The build graph now reads committed-source lengths for explicit repeat intervals too. Sources whose lengths are unavailable during planning retain the previous dip behavior rather than guessing that audio exists after the seam. A separate inherited generated-part rebuild defect is under review in the base change."
+  ],
+  "cards": [
+   {
+    "id": "result",
+    "title": "Review result",
+    "html": "<p><b>Clean review.</b> The earlier EOF finding is resolved and verified. Independent native renders cover explicit and inferred intervals, short and long remaining tails, child tracks, and real SuperCollider sources.</p>"
+   },
+   {
+    "id": "checks",
+    "title": "Checks at this head",
+    "html": "<p>The build, TypeScript check, project validation, and 365 tests across eight focused suites passed at <code>9719a5f</code>. The native daemon matches the tracked native inputs. Live audio playback and the app were not exercised.</p>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "contract",
+   "title": "Choose one loop seam rule",
+   "kicker": "The playback and conversion contract",
+   "intro": [
+    "A truncate loop ends each repeat near the next start. Previously the CLI faded each repeat out before that start and the next one in afterward. The chosen behavior now uses known source audio after the slot to overlap the two repeats, matching the package loop rule.",
+    "Overlay mode continues to let repetitions ring to the window’s end. The CLI keeps its 480-sample default fade; conversion refuses modes and timing that the package cannot preserve.",
+    "Loop seams affect selected audio only. The current design decision requires the app to use the same isolation for hidden loops; until that app change lands, a song with hidden loops can sound different in the two implementations."
+   ],
+   "checks": [
+    {
+     "kind": "context",
+     "text": "When no audio remains after a slot, the seam dips rather than overlapping into silence. Built and rate-converted sources also retain dip seams because their lengths are unavailable during planning; the living build-graph documentation now states this limit."
+    }
+   ],
+   "files": [
+    {
+     "path": "docs/build-graph.md",
+     "note": "Explains how loops expand into ordinary rendering windows and how the crossfade is bounded."
+    },
+    {
+     "path": "docs/projects/clip-looping/readme.md",
+     "note": "Records the updated seam decision beside the earlier loop design."
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Records the shared playback rule and the cases conversion must refuse."
+    }
+   ]
+  },
+  {
+   "id": "seams",
+   "title": "Expand repeats using source tails",
+   "kicker": "Resolved windows and validation",
+   "intro": [
+    "The stem planner turns a loop into ordinary audio windows. It extends an outgoing window by the overlap and gives the incoming window a matching fade. The overlap is capped at half the following slot, so it remains inside that slot.",
+    "Validation reads committed-source headers for all loops, including those with an explicit repeat interval. The build graph now supplies those same frame counts to the stem planner, so the render can distinguish a usable source tail from a source that ends at its slot."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "At a 12,000-frame source end, explicit and inferred repeat intervals produce identical dip windows and native samples. A 12,020-frame source produces a 20-frame overlap, and a 30,000-frame source retains the requested 480-frame overlap."
+    },
+    {
+     "kind": "verify",
+     "text": "Independent native renders through a child track and real SuperCollider programs confirm the documented unknown-length fallback. Both exact-EOF and longer generated sources retain dip seams."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/graph/graph.ts",
+     "note": "Supplies committed frame counts for every enabled loop, including explicit repeat intervals, while leaving converted sources unknown."
+    },
+    {
+     "path": "src/generators/stem.ts",
+     "note": "Computes overlap lengths and maps them onto repeat durations and fades.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 315,
+       "text": "The previous unlimited-tail assumption is removed. Unknown lengths now contribute zero available overlap; independent child-track and generated-source renders confirm that fades occur before the source end."
+      }
+     ]
+    },
+    {
+     "path": "src/model/project.ts",
+     "note": "Reads source lengths for loop-fade validation even when every is explicit."
+    },
+    {
+     "path": "src/generators/stem.test.ts",
+     "note": "Checks overlap windows, direct joins with zero fade, and source-end dips; a build-path case is added with the package tests."
+    },
+    {
+     "path": "src/model/project.test.ts",
+     "note": "Keeps the fade-fit rejection tied to a source with no tail available to overlap."
+    }
+   ]
+  },
+  {
+   "id": "package",
+   "title": "Write loops the package can play",
+   "kicker": "Serialization and round trips",
+   "intro": [
+    "A package part holds the placement and its loop settings; a comp holds the audio it reads. The writer converts repeat and fade lengths to flicks, the app’s time unit, and retains the source tail so the earlier repetition can read beyond its slot.",
+    "Conversion rejects overlay loops, source files at another sample rate, and musical repeat grids whose starts cannot be represented by one fixed interval. Supported audio loops now pass through the writer instead of being refused together with every other loop."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The native round-trip test passed for a 30,000-frame source repeating every 12,000 frames, comparing audio outside the final 240-sample app fade. The updated build-path test checks both exact EOF and a longer tail. All 365 tests across eight focused suites passed."
+    },
+    {
+     "kind": "context",
+     "text": "The base change in <a href=\"https://github.com/audiofield/field/pull/265\">#265</a> has a known stale-bounce rebuild defect: an old generated render can cap the first rebuild after a generator edit, while an identical second build plays its full length. That reader is unchanged by this layer; the finding is owned by the base review."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "note": "Writes repeat and fade settings, preserves source tails, and refuses unrepresentable loop cases."
+    },
+    {
+     "path": "src/package/write.test.ts",
+     "note": "Checks the real build graph at EOF and with a remaining tail, then exercises supported conversion and compares native audio."
+    },
+    {
+     "path": "docs/project-model.md",
+     "note": "Documents supported looping audio placements and their package representation."
+    }
+   ]
+  }
+ ]
+}
