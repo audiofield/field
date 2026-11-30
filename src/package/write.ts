@@ -362,8 +362,7 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
       // start, read from the entry's source offset less its slip, for
       // the window's length or to the take's end. The entry's edit moves
       // every take alike, so each sits in the comp where it would play if
-      // it were chosen. An entry with no takes plays nothing, and a
-      // package's track records without one, so it has nothing to write.
+      // it were chosen. An entry with no takes yet is a part holding it.
       if (entry.record !== undefined) {
         if (isOutput) return refuse(what, 'records on the output, where a package places only tracks — record onto a track of its own');
         const node = generatorName(entry, track.name);
@@ -408,7 +407,22 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
         }
         drop.push(`audio/${node}/takes.yaml`);
         const rows = record?.takes ?? [];
-        if (rows.length === 0) return;
+        // An entry with no takes yet plays nothing, so it has no comp to
+        // write. It is a part holding the entry, as a MIDI record entry
+        // is, so it reads back as the same entry and its node keeps its
+        // name (song-packages.md §9.17).
+        if (rows.length === 0) {
+          files.set(
+            `${folder}/parts/${claim(node)}.yaml`,
+            yamlText({
+              ...generatedPlacement(entry, tempoMap, meterMap, rate, songBars),
+              ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
+              ...(entry.mute ? { muted: true } : {}),
+              entry: (writtenFile.getIn(['inputs', i]) as { toJSON(): unknown } | undefined)?.toJSON() ?? entry,
+            }),
+          );
+          return;
+        }
         const chosen = rows.find((t) => t.asset === record!.chosen);
         if (chosen === undefined) return refuse(what, `has takes but none chosen, and a pick plays one — field choose ${song.name}/${node} --take <name> first`);
         const toSamples = (t: number) => (entry.anchor === 'absolute' ? t : tempoMap.ticksToSamples(t));

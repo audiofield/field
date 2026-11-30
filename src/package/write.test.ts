@@ -1183,6 +1183,19 @@ describe('a written package, read back', () => {
     expect(brook().song?.data.length).toBe(30720 + 4 * 3 * 960);
     expect(loadProject(root).diagnostics.filter((d) => d.file.startsWith('songs/brook'))).toEqual([]);
   });
+
+  it('keeps a record entry with no takes yet as a part holding the entry', () => {
+    const texts = { tracks: { vocal: ['inputs:', '  - id: lead', '    record:', '    at: [2]'] } };
+    writeCompactSong(root, 'brook', texts);
+    expect(parse(readFileSync(join(root, 'songs/brook.field/tracks/vocal/parts/vocal-lead.yaml'), 'utf8'))).toEqual({
+      anchor: 'bar',
+      bar: [2],
+      at: 2 * 705600000,
+      entry: { id: 'lead', record: null, at: [2] },
+    });
+    const read = (t: Track[]) => t.find((x) => x.name === 'vocal')!.inputs;
+    expect(read(brook().tracks.map((t) => t.data))).toEqual(read(compactSong(root, 'brook', texts).song.tracks.map((t) => t.data)));
+  });
 });
 
 describe('yamlText', () => {

@@ -324,7 +324,9 @@ Field keeps what only it has in keys and files the app reads past:
   nearly every take is, is a part anchored to its time, because a `bar`
   counts whole ticks. A take's record keeps its `musical_position`,
   `monitoring`, and `console_preset`, even where an `audio:` placement
-  also plays it, and the entry's `takes.yaml` goes.
+  also plays it, and the entry's `takes.yaml` goes. An entry with no
+  takes yet is a part with no `comp` holding the entry under `entry:`,
+  named for its generator, so it reads back as the same entry.
 - A `record:` entry on a track with an instrument records MIDI, which
   the app can't play yet, so it's a part holding the entry, as a render's
   is, and `field build` bounces its voice render to `renders/` and keeps

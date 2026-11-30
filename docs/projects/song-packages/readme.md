@@ -932,7 +932,13 @@ the package reader reports too.
   Field app plays it as it plays any render. The writer refuses one that
   loops, as it refuses a looping render.
 
-  Rejected for it: copying the asset into the package's `audio/` as an
+- **A record entry with no takes yet.** It is a part with no `comp`
+  holding the entry under `entry:`, named for its generator, as a MIDI
+  record entry is (§9.13), so it reads back as the same entry rather
+  than as nothing. An audio take `field record` lands still lands as the
+  app's take (§9.16), beside it.
+
+  Rejected for the shared asset: copying the asset into the package's `audio/` as an
   import with a comp, which puts a copy of the file in every song that
   places it and leaves each copy behind when the shared ledger moves on;
   and refusing the placement, which leaves no song able to use the
