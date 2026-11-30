@@ -739,6 +739,24 @@ describe('reading a song package', () => {
       ]);
     });
 
+    it("lets a loop another part hides change no seam it doesn't play", () => {
+      take('take-2', 1000, () => 0.5);
+      write('comps/c2.yaml', `inputs:\n  - audio: take-2\n    duration: ${f(1000)}\n`);
+      // A plays 0 to 300, and B, raised over it, 100 to 200.
+      write('tracks/track-1/parts/a.yaml', `comp: c1\nduration: ${f(300)}\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
+      write(
+        'tracks/track-1/parts/b.yaml',
+        `comp: c2\nat: ${f(100)}\nsource_offset: ${f(100)}\nduration: ${f(100)}\nraised: { at: 2026-11-04T14:32:00.000Z }\n`,
+      );
+      const heard = windows();
+      // A loop under both, with seams at 100 and 200, plays nowhere.
+      write(
+        'tracks/track-1/parts/hidden.yaml',
+        `comp: c1\nduration: ${f(300)}\nloop: { every: ${f(100)}, fade: ${f(10)} }\nraised: { at: 2026-11-04T14:30:00.000Z }\n`,
+      );
+      expect(windows()).toEqual(heard);
+    });
+
     it("crossfades each seam for the loop's fade, reading on into the file", () => {
       write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(300)}\nloop: { every: ${f(100)}, fade: ${f(10)} }\n`);
       expect(windows()).toEqual([

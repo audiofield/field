@@ -542,6 +542,11 @@ Not yet:
   bounced for it used, since that names the recipe it was built from. One
   with nothing after it in the song keeps no window at all and plays its
   whole render, so no length from an older build crops it.
+- **A loop another part hides.** The Field app marks a loop's seams
+  before it decides which part plays, so a hidden loop changes the
+  crossfades of the takes heard over it. field-cli applies a loop's seam
+  only where that loop plays on one side of it, pending Justin's call on
+  whether the app changes to match.
 - **A tempo or meter change past everything the song places** plays
   nothing in the app, whose last addition reaches only as far as the
   furthest part or marker on its source, so it doesn't survive a round
