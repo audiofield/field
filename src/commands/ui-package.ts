@@ -306,7 +306,9 @@ function editPart(clip: PackageClip, origin: Extract<InputOrigin, { kind: 'part'
   // Where the reader places the part now, in flicks on the song.
   const bar = Array.isArray(data['bar']) ? (data['bar'] as number[]) : undefined;
   const onSong = origin.bar && bar !== undefined ? barFlicks(bar) : int(data['at']) - grid.sourceStart;
-  const place = (doc: Document, edited: Record<string, number | undefined>) => {
+  // Where a half is placed, as flicks on the song, from its start to its
+  // end, open where it has no length.
+  const place = (doc: Document, edited: Record<string, number | undefined>): { from: number; end: number } => {
     const at = (edited['at'] ?? 0) - origin.slip;
     let from = onSong;
     if (at !== origin.at) {
@@ -321,8 +323,9 @@ function editPart(clip: PackageClip, origin: Extract<InputOrigin, { kind: 'part'
       else setValue(doc, 'at', from + grid.sourceStart);
     }
     const duration = edited['duration'];
-    if (duration === undefined) doc.delete('duration');
-    else setValue(doc, 'duration', flicksOf(framesOf(from, rate) + duration, rate) - from);
+    const length = duration === undefined ? undefined : flicksOf(framesOf(from, rate) + duration, rate) - from;
+    if (length === undefined) doc.delete('duration');
+    else setValue(doc, 'duration', length);
     const read = edited['source_offset'] ?? 0;
     if (read !== origin.sourceOffset) {
       if (read === 0) doc.delete('source_offset');
@@ -334,17 +337,49 @@ function editPart(clip: PackageClip, origin: Extract<InputOrigin, { kind: 'part'
       if (fade === 0) doc.delete(key);
       else setValue(doc, key, fade);
     }
+    return { from, end: length === undefined ? Infinity : from + length };
   };
-  place(part, first!);
+  // The ranges where the part is chosen over the parts raised above it
+  // follow its window, on its source like its `at`: a move moves them, a
+  // split gives each half those inside its own window, and a trim keeps
+  // those inside what's left. A range the first half kept past the cut
+  // would choose it where it no longer plays, so the parts above it would
+  // play there instead of the second half.
+  const ss = grid.sourceStart;
+  const placed = place(part, first!);
+  if (gesture.op === 'move') setOver(part, placed.from - onSong, -Infinity, Infinity);
+  else setOver(part, 0, placed.from + ss, placed.end + ss);
   const files = new Map([[path, fileText(part)]]);
   if (second !== undefined) {
     // A part of its own, placing the same comp, raised where the first is,
     // so it plays over and under what the first does.
-    place(original, second);
+    const half = place(original, second);
+    setOver(original, 0, half.from + ss, half.end + ss);
     original.delete('relocated');
     files.set(join(dirname(path), `${freshPartId(clip.songDir, basename(path, '.yaml'))}.yaml`), fileText(original));
   }
   return { ok: true, files };
+}
+
+// A part's `over` ranges, each on its source in flicks, moved by `shift`
+// and cut to [lo, hi), each value set on its own node so the file keeps
+// its spelling, and a range left empty dropped.
+function setOver(doc: Document, shift: number, lo: number, hi: number): void {
+  const seq = doc.get('over', true);
+  if (!isSeq(seq)) return;
+  seq.items = seq.items.filter((item) => {
+    if (!isMap(item)) return true;
+    const from = item.get('from', true);
+    const to = item.get('to', true);
+    if (!isScalar(from) || !isScalar(to) || !Number.isSafeInteger(from.value) || !Number.isSafeInteger(to.value)) return true;
+    const a = Math.max(lo, (from.value as number) + shift);
+    const b = Math.min(hi, (to.value as number) + shift);
+    if (a >= b) return false;
+    from.value = a;
+    to.value = b;
+    return true;
+  });
+  if (seq.items.length === 0) doc.delete('over');
 }
 
 // A part id no part, comp, or erasure in the song holds: part ids are one

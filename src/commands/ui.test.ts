@@ -281,6 +281,32 @@ describe('editing a clip in a song package', () => {
       });
     });
 
+    it('splits a part chosen over a newer one, each half chosen over it where it plays', async () => {
+      audioPart('vox', 'take-2', `comp: take-2\nat: ${f(BAR)}\nduration: ${f(2 * BAR)}\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
+      write(
+        'tracks/vox/parts/take-1.yaml',
+        `comp: take-1\nat: ${f(BAR)}\nduration: ${f(2 * BAR)}\nraised: { at: 2026-11-04T14:30:00.000Z }\nover:\n  - from: ${f(BAR)}\n    to: ${f(3 * BAR)}\n`,
+      );
+      const played = () => {
+        const loaded = song();
+        const owner = loaded.tracks.find((t) => t.data.name === 'vox')!;
+        const { tempo } = ownerClock(owner, loaded, RATE);
+        return owner.data.inputs.filter((e) => e.audio !== undefined).map((e) => [e.audio, placedWindow(e, tempo).start, placedWindow(e, tempo).duration]);
+      };
+      expect(played()).toEqual([['take-1', BAR, 2 * BAR]]);
+      expect(edit('vox', 0, { op: 'split', offset: BAR }).ok).toBe(true);
+      expect(read('tracks/vox/parts/take-1.yaml')).toContain(`over:\n  - from: ${f(BAR)}\n    to: ${f(2 * BAR)}\n`);
+      expect(read('tracks/vox/parts/take-1-2.yaml')).toContain(`over:\n  - from: ${f(2 * BAR)}\n    to: ${f(3 * BAR)}\n`);
+      expect(played()).toEqual([
+        ['take-1', BAR, BAR],
+        ['take-1', 2 * BAR, BAR],
+      ]);
+      // Moved, it is still chosen where it plays now.
+      expect(edit('vox', 1, { op: 'move', delta: -BEAT }).ok).toBe(true);
+      expect(read('tracks/vox/parts/take-1-2.yaml')).toContain(`over:\n  - from: ${f(2 * BAR - BEAT)}\n    to: ${f(3 * BAR - BEAT)}\n`);
+      await clean();
+    });
+
     it("refuses a part on a track at another rate than the session's", () => {
       write('tracks/vox/track.yaml', 'name: vox\nrate: 44100\n');
       expect(edit('vox', 0, { op: 'move', delta: BEAT })).toEqual({

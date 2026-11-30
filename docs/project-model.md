@@ -377,7 +377,10 @@ stays as it was:
     its fades in samples. A part with `anchor: bar` lands on the nearest
     tick, and its `bar` is set from where it lands, with its `at` kept in
     step. A split's second half is a part of its own, with a new id,
-    placing the same comp and raised where the first is.
+    placing the same comp and raised where the first is. The part's
+    `over` ranges, where it is chosen over the parts raised above it,
+    follow its window: a move moves them, a split gives each half the
+    ones inside it, and a trim keeps the ones inside what's left.
   - A generated part's `entry:`, edited as a track file's entry, and the
     `at`, `duration`, and `bar` the Field app places its render with. A
     split's second half is a part of its own whose entry has an `id` of
