@@ -1,0 +1,715 @@
+diff --git a/README.md b/README.md
+index 5f93e581..f9e1be59 100644
+--- a/README.md
++++ b/README.md
+@@ -147,7 +147,7 @@ from SuperCollider recipes alone. See the
+ `field-audiod` is a separate native binary (CMake and JUCE), built by
+ `./install.sh` or `field upgrade audiod`. Build it before playing **or
+ building** anything:
+-the daemon is also the renderer — `eq`, `limit` and `reverb` targets
++the daemon is also the renderer — `eq`, `limit` and `freeverb` targets
+ render by spawning it, so `field build` fails without it rather than
+ falling back to anything.
+ 
+diff --git a/docs/build-graph.md b/docs/build-graph.md
+index 6a5dd511..a7f1ba89 100644
+--- a/docs/build-graph.md
++++ b/docs/build-graph.md
+@@ -323,7 +323,7 @@ renders, and it hands the voice the checked copy in `FIELD_KNOBS`. The
+ harness adds nothing random, so an instrument that renders reproducibly
+ renders its notes reproducibly, bit for bit.
+ 
+-### `eq` / `limit` / `reverb` / `plate` / `hall` — the offline effects
++### `eq` / `limit` / `freeverb` / `plate` / `hall` — the offline effects
+ 
+ From [projects/effects/readme.md](projects/effects/readme.md): Fyra's
+ auto-normalizing EQ (RBJ biquads, bandwidth in octaves, response-based
+diff --git a/docs/cli.md b/docs/cli.md
+index 9eabac6c..6815f895 100644
+--- a/docs/cli.md
++++ b/docs/cli.md
+@@ -171,7 +171,7 @@ $ field explain tall-grass/track:room
+ //songs/tall-grass/track:room (rule)
+ type: stem v1
+ input: //songs/tall-grass/track:drums (not built)
+-parameters: {"clips":[{"input":0,"start":0,"read_offset":0,"gain_db":-10,"fade_in":0,"fade_out":0}],"inserts":[{"effect":"reverb","mix":1,"decay":1.2,"predelay_ms":10,"damping":0.7}]}
++parameters: {"clips":[{"input":0,"start":0,"read_offset":0,"gain_db":-10,"fade_in":0,"fade_out":0}],"inserts":[{"effect":"freeverb","mix":1,"decay":1.2,"predelay_ms":10,"damping":0.7}]}
+ reaches: track:master -6.0 dB
+ cable: receive "drum-verb" ← track:drums, -10.0 dB (tap post), arrives at sample 0
+ ```
+diff --git a/docs/project-model.md b/docs/project-model.md
+index 451e207b..d51ef8fa 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -227,10 +227,13 @@ Field keeps what only it has in keys and files the app reads past:
+   lane file of its own, `<child>.2.yaml`, that says `track: <child>`.
+ - A part holds `fade_in` and `fade_out`, in samples.
+ - An EQ holds `normalize: false`.
+-- Field's own effects keep their kinds, with its reverb as
+-  `effect: freeverb`, since the app's `reverb` is another algorithm.
++- field-cli's own effects keep their kinds: `limit`, `plate`, `hall`,
++  and `freeverb`, field-cli's Freeverb. `effect: reverb` is the Field
++  app's reverb, another algorithm, which field-cli warns that it doesn't
++  play yet.
+ 
+-The app opens a song with an effect kind it doesn't know read-only.
++The Field app opens a song with an effect kind it doesn't know
++read-only, until it learns to pass one through (song-packages.md §9.5).
+ 
+ Some of the commands that edit a song write a package in place, each
+ writing only the files it changes, so what the app wrote around them
+diff --git a/docs/projects/song-packages/readme.md b/docs/projects/song-packages/readme.md
+index 323bd376..3f225d98 100644
+--- a/docs/projects/song-packages/readme.md
++++ b/docs/projects/song-packages/readme.md
+@@ -318,24 +318,11 @@ goes where those rules let the app open the song and play the rest:
+ 
+ These need a decision before the layer that writes each one:
+ 
+-- **Placements in bars.** A part stores its place in flicks, so a tempo
+-  change moves it against the bars. Field's placements can hold bars
+-  instead (musical-time.md). Either a part keeps `at` in flicks and adds
+-  Field's musical position beside it, which Field rewrites into flicks
+-  whenever the tempo changes, or Field's musical placements move to
+-  flicks and give up following the tempo.
+-- **Effects the app doesn't know.** An insert kind the app doesn't play
+-  opens the song read-only there, so a song with Field's limiter or a
+-  hosted plugin can't be edited on the phone. Either the app learns to
+-  pass an unknown insert through, playing the chain without it, or Field
+-  stops writing those kinds into songs meant for the phone.
+-- **Field's reverb and the app's.** Both are `effect: reverb`, with
+-  different algorithms and parameters. One of them needs another name.
+-- **What the app plays for generated and written material.** The app
+-  plays nothing for a part with no `comp`. Field could write the chosen
+-  render beside the part as an import and a comp, which the app plays
+-  and Field ignores where the part's own key is present, at the cost of
+-  committing audio each time a render changes.
++- **Placements in bars.** Decided in §9.8.
++- **Effects the app doesn't know.** Decided in §9.5.
++- **Field's reverb and the app's.** Decided in §9.6.
++- **What the app plays for generated and written material.** Decided
++  in §9.7.
+ 
+ ### 9.4 Rollout, replacing §6's steps 3 and 4
+ 
+@@ -349,3 +336,104 @@ These need a decision before the layer that writes each one:
+ 4. **Field's own material** of §9.2, a kind to a layer, once §9.3 is
+    settled for it.
+ 5. **The old layout's loader goes.**
++
++### 9.5 The Field app passes through an effect it doesn't play (DECIDED, 2026-11-29, Justin)
++
++A song can hold an insert the Field app has no code for: field-cli's
++`limit`, `plate`, `hall`, and `freeverb`, and a hosted AU or VST3
++plugin. The Field app plays the chain without such an insert, keeps its
++file as it is, and keeps the song editable, as it already does with a
++key or a file it doesn't know. The phone then plays the song without
++that effect, and field-cli plays it with the effect. The change is the
++Field app's, filed in its repository. Rejected: field-cli refusing to
++write such an effect into a song, which would take Field's effects away
++from every song, and the Field app opening such a song read-only, which
++it did before.
++
++The Field app plans to host Audio Units, and its insert record for one
++should take field-cli's shape: `plugin`, `au:
++<type>/<subtype>/<manufacturer>`, `version`, `latency`, `state`, and
++`params`. An AU the phone has then plays there too.
++
++### 9.6 Field's Freeverb is `freeverb` (DECIDED, 2026-11-29, Justin)
++
++field-cli's Freeverb insert is `effect: freeverb`, in every song, and
++`effect: reverb` is the Field app's reverb, a different algorithm with
++its own parameters, which field-cli doesn't play yet. One name means one
++effect in the one format. Rejected: renaming the Field app's reverb
++instead, which would rename an effect every phone already writes.
++
++### 9.7 A generated part carries its render key (DECIDED, 2026-11-29, Justin)
++
++The Field app can't run field-cli's generators, write its notes, or
++play its MIDI takes, so a part that places one records the key of its
++render. The Field app plays the render for that key:
++
++- **With Audiofield Pro,** from the audiofield remote's cache, which
++  `field push` already fills with every render a machine holds, so the
++  phone plays what field-cli rendered and nothing is committed.
++- **Without Pro,** from the package's own `renders/<key>.wav`, which
++  field-cli writes when it builds the song and replaces when the key
++  changes, removing the render no part names any more. The bounce is a
++  carried render the Field app already knows how to play by its key: no
++  import, no extra track, and nothing in the take view. Each change to
++  a generated track commits a new render through Git LFS.
++
++Later, the Field app could ask a desktop running field-cli on the same
++network to render a key it lacks, so a song plays on the phone with no
++remote and no committed render. Rejected: placing a bounce as an import
++and a comp beside the part, which shows as a take the user didn't
++record and drifts from the part when it changes; and committing renders
++only on an explicit `field bounce`, which leaves the phone silent until
++someone remembers to run it.
++
++### 9.8 How a clip follows a tempo change (DECIDED, 2026-11-29, Justin)
++
++Justin asked for one way that field-cli and the Field app both handle a
++tempo change, in place of §9.3's first question, and approved this one
++the same day. Today they differ.
++With **STRETCH** off, the Field app's default, a tempo change leaves
++the audio where it is in time and moves the bars under it. With
++**STRETCH** on, the audio time-stretches with the bars, which the song
++holds as a segment that plays its source at another speed. field-cli
++places a clip "at bar 9" and moves its start to bar 9 after a change,
++playing its audio unstretched, which suits one-shots, hits, and loops.
++
++The proposal keeps the Field app's song-wide choice and adds a choice
++for each clip:
++
++- **A part's `anchor`** is `time`, the default and what every part is
++  today, or `bar`.
++  - A `time` part keeps its moment when the tempo changes with
++    **STRETCH** off, and stretches with the music with **STRETCH** on,
++    as the Field app's parts do now.
++  - A `bar` part keeps its place in the music either way: its start
++    lands on its bar, and its audio is never stretched. Under a segment
++    that plays at another speed, its start follows the segment, and the
++    audio plays at the part's own speed.
++- **A `bar` part's position** is `bar: [bar, beat, tick]`, with 960
++  ticks to a quarter note. It counts on the part's source, from where
++  that source's first segment starts its bars. Song bar numbers move
++  when bars are doubled or cut, but a source never moves. The part's
++  `at` stays in the file and is kept in step, so a reader that knows
++  only `at` plays it where it sounds now. Where the two disagree, `bar`
++  decides.
++- **A tempo or meter change** rewrites each `bar` part's `at` from its
++  `bar` under the new grid, in either program, in the same save as the
++  change.
++- **Moving a `bar` part** sets its `bar` from where it lands, snapped
++  to the grid as the Field app snaps a part today.
++- **What the user sees.** The Field app shows a part's anchor in its
++  part dialog, beside **STRETCH** and **GAIN**, and a new import's
++  anchor follows the file: a one-shot or a loop is `bar`, a recording
++  is `time`.
++- **field-cli's placements map directly.** A musical entry is
++  `anchor: bar`, an `anchor: absolute` entry is `anchor: time`, and
++  generated and written parts are always `bar`, because their renders
++  follow the tempo already.
++
++`STRETCH` stays a song-wide choice of how the tempo change itself is
++written, since stretching is a property of the segment, not of the
++part. A clip that must never stretch says `anchor: bar`. Rejected:
++storing only `bar`, which an older Field app build couldn't place; and
++song-wide bar numbers, which a double or a cut would make wrong.
+diff --git a/docs/tracks.md b/docs/tracks.md
+index 2f10525b..b06cb342 100644
+--- a/docs/tracks.md
++++ b/docs/tracks.md
+@@ -236,7 +236,7 @@ in an effect is a different track, cached per link.
+ 
+ An entry is a built-in effect, discriminated on `effect:` — EQ,
+ `gain`, a level in the chain from −96 to +24 dB that what follows it
+-hears, limiter, and the reverbs (`reverb`, the Freeverb classic; `plate`, the
++hears, limiter, and the reverbs (`freeverb`, the Freeverb classic; `plate`, the
+ Dattorro tank with a modulated tail; `hall`, the FDN whose lows and
+ highs decay on their own clocks) — or a **hosted plugin**,
+ discriminated on `plugin:` the way input entries are discriminated by
+@@ -362,7 +362,7 @@ inputs:
+ # songs/tall-grass/tracks/room.yaml (abridged)
+ name: room
+ inserts:
+-  - effect: reverb
++  - effect: freeverb
+     mix: 1.0
+     decay: 1.2
+ inputs:
+diff --git a/examples/bloom/README.md b/examples/bloom/README.md
+index a16959b4..0bbc1314 100644
+--- a/examples/bloom/README.md
++++ b/examples/bloom/README.md
+@@ -254,7 +254,7 @@ feature.
+ 
+ ## Shaping
+ 
+-Field's offline effects — `eq`, `limit`, `reverb` — appear in three
++Field's offline effects — `eq`, `limit`, `freeverb` — appear in three
+ places in creek, one of each:
+ 
+ - **A wrapper track**: `track:kit-punch` runs the kit *recipe* through
+@@ -264,7 +264,7 @@ places in creek, one of each:
+   shelf, and render → stem → sum rebuild in one pass. This was an `eq`
+   *sound* until sounds began folding into tracks (nested-tracks.md
+   §1.12, §17, §18); the render is bit-identical.
+-- **A track insert**: the pad carries a `reverb` insert, so the wash is
++- **A track insert**: the pad carries a `freeverb` insert, so the wash is
+   baked into its stem — and rings past the last clip (the stem simply
+   grows by the tail).
+ - **The master chain**: creek's `master` track ends in a `limit` at −1 dB —
+diff --git a/examples/bloom/songs/creek/tracks/lead-vocal.yaml b/examples/bloom/songs/creek/tracks/lead-vocal.yaml
+index 3ec9598a..57593244 100644
+--- a/examples/bloom/songs/creek/tracks/lead-vocal.yaml
++++ b/examples/bloom/songs/creek/tracks/lead-vocal.yaml
+@@ -20,7 +20,7 @@ inserts:
+     bands:
+       - type: lowpass
+         frequency: 700
+-  - effect: reverb
++  - effect: freeverb
+     mix: 0.3
+     decay: 1.8
+     predelay_ms: 40 # dry ahead of the wash; at 700 Hz that is body, not
+diff --git a/examples/bloom/songs/creek/tracks/pad.yaml b/examples/bloom/songs/creek/tracks/pad.yaml
+index 0cb694d9..aa4d59b1 100644
+--- a/examples/bloom/songs/creek/tracks/pad.yaml
++++ b/examples/bloom/songs/creek/tracks/pad.yaml
+@@ -1,7 +1,7 @@
+ name: pad
+ inserts:
+   # the wash is a track insert, so its tail rings past the last clip
+-  - effect: reverb
++  - effect: freeverb
+     mix: 0.25
+     decay: 3
+     damping: 0.6
+diff --git a/examples/bloom/songs/creek/tracks/space.yaml b/examples/bloom/songs/creek/tracks/space.yaml
+index e73e1846..04aa55ec 100644
+--- a/examples/bloom/songs/creek/tracks/space.yaml
++++ b/examples/bloom/songs/creek/tracks/space.yaml
+@@ -11,7 +11,7 @@
+ # room for bed would be its own return.
+ name: space
+ inserts:
+-  - effect: reverb
++  - effect: freeverb
+     mix: 1.0
+     decay: 2.5
+     predelay_ms: 20
+diff --git a/examples/bloom/songs/tall-grass/tracks/room.yaml b/examples/bloom/songs/tall-grass/tracks/room.yaml
+index eb86d46d..1b255581 100644
+--- a/examples/bloom/songs/tall-grass/tracks/room.yaml
++++ b/examples/bloom/songs/tall-grass/tracks/room.yaml
+@@ -5,7 +5,7 @@
+ # instead of putting the kit in a space.
+ name: room
+ inserts:
+-  - effect: reverb
++  - effect: freeverb
+     mix: 1.0
+     decay: 1.2
+     predelay_ms: 10
+diff --git a/native/audiod/src/dsp-check.cpp b/native/audiod/src/dsp-check.cpp
+index 323c8b4a..9ffc5770 100644
+--- a/native/audiod/src/dsp-check.cpp
++++ b/native/audiod/src/dsp-check.cpp
+@@ -167,7 +167,7 @@ bool checkReverb (const Buffer& signal)
+     Buffer whole = extended;
+     field::dsp::Reverb (settings, whole.size()).process (whole);
+ 
+-    return check ("reverb", whole, [&] (long blockSize) {
++    return check ("freeverb", whole, [&] (long blockSize) {
+         Buffer out (extended.size());
+         field::dsp::Reverb processor (settings, extended.size());
+         for (size_t at = 0; at < extended[0].size(); at += (size_t) blockSize)
+diff --git a/native/audiod/src/live.cpp b/native/audiod/src/live.cpp
+index 90d14d69..f80173cd 100644
+--- a/native/audiod/src/live.cpp
++++ b/native/audiod/src/live.cpp
+@@ -221,7 +221,7 @@ LiveSession::LiveSession (const juce::var& session, const juce::File& projectRoo
+                 spec.limiter.sampleRate = (double) track.rate;
+                 spec.horizonDb = requireNumber (insert, "horizon_db", "limit insert");
+             }
+-            else if (effect == "reverb")
++            else if (effect == "freeverb")
+             {
+                 spec.kind = 2;
+                 spec.reverb.mix = requireNumber (insert, "mix", "reverb insert");
+diff --git a/native/audiod/src/plan.cpp b/native/audiod/src/plan.cpp
+index 1d66b29b..3c529d92 100644
+--- a/native/audiod/src/plan.cpp
++++ b/native/audiod/src/plan.cpp
+@@ -212,7 +212,7 @@ void validateInsert (const juce::var& insert, const std::string& path)
+                        { "lookahead_ms", Kind::number, true, limits::limitLookaheadMsMin, limits::limitLookaheadMsMax },
+                        { "release_ms", Kind::number, true, limits::limitReleaseMsMin, limits::limitReleaseMsMax } });
+     }
+-    else if (effect == "reverb")
++    else if (effect == "freeverb")
+     {
+         checkObject (insert,
+                      path,
+diff --git a/native/audiod/src/render.cpp b/native/audiod/src/render.cpp
+index f73ebcf3..a3f3556b 100644
+--- a/native/audiod/src/render.cpp
++++ b/native/audiod/src/render.cpp
+@@ -137,7 +137,7 @@ void applyInsert (const juce::var& insert,
+         settings.sampleRate = sampleRate;
+         dsp::limit (channels, settings);
+     }
+-    else if (effect == "reverb")
++    else if (effect == "freeverb")
+     {
+         dsp::ReverbSettings settings;
+         settings.mix = requireNumber (insert, "mix", "reverb insert");
+diff --git a/src/audio/render-daemon.test.ts b/src/audio/render-daemon.test.ts
+index 23a2250d..b29f4245 100644
+--- a/src/audio/render-daemon.test.ts
++++ b/src/audio/render-daemon.test.ts
+@@ -97,7 +97,7 @@ describe.skipIf(!binary)('render subprocess', () => {
+           normalize: true,
+           bands: [{ type: 'bell', frequency: 777.7, gain_db: 6.6, bandwidth: 1.1 }],
+         },
+-        { effect: 'reverb', mix: 0.29, decay: 0.9, predelay_ms: 17.5, damping: 0.63 },
++        { effect: 'freeverb', mix: 0.29, decay: 0.9, predelay_ms: 17.5, damping: 0.63 },
+         { effect: 'limit', ceiling_db: -2.5, lookahead_ms: 4.1, release_ms: 88.8 },
+       ],
+       length_samples: 18000,
+@@ -372,7 +372,7 @@ describe.skipIf(!binary)('render subprocess', () => {
+       ['gain beyond ±24', fx([{ effect: 'eq', normalize: true, bands: [band({ gain_db: 99 })] }]), /gain_db: out of range/],
+       ['ceiling above 0 dB (no-op limiter)', fx([{ effect: 'limit', ceiling_db: 1, lookahead_ms: 5, release_ms: 100 }]), /ceiling_db: out of range/],
+       ['zero lookahead', fx([{ effect: 'limit', ceiling_db: -1, lookahead_ms: 0, release_ms: 100 }]), /lookahead_ms: out of range/],
+-      ['zero decay', fx([{ effect: 'reverb', mix: 0.3, decay: 0, predelay_ms: 0, damping: 0.5 }]), /decay: out of range/],
++      ['zero decay', fx([{ effect: 'freeverb', mix: 0.3, decay: 0, predelay_ms: 0, damping: 0.5 }]), /decay: out of range/],
+       ['nine bands', fx([{ effect: 'eq', normalize: true, bands: Array.from({ length: 9 }, () => band()) }]), /must hold 1–8 bands/],
+       ['unsupported sample rate', { ...stem, sample_rate: 12345, clips: [clip()] }, /is not a rate this project supports/],
+       // normalize takes rate and depth and nothing else. The depth set is
+diff --git a/src/audiod/live-input.test.ts b/src/audiod/live-input.test.ts
+index f13e2cdc..31a3112e 100644
+--- a/src/audiod/live-input.test.ts
++++ b/src/audiod/live-input.test.ts
+@@ -179,7 +179,7 @@ async function splitScaffold(root: string): Promise<void> {
+       [
+         'name: wash',
+         'inserts:',
+-        '  - effect: reverb',
++        '  - effect: freeverb',
+         '    mix: 0.5',
+         '    decay: 0.4',
+         '    predelay_ms: 5',
+diff --git a/src/audiod/live-session.test.ts b/src/audiod/live-session.test.ts
+index 0ec311f8..0615ee85 100644
+--- a/src/audiod/live-session.test.ts
++++ b/src/audiod/live-session.test.ts
+@@ -87,7 +87,7 @@ async function scaffold(root: string): Promise<void> {
+     [
+       'name: wash',
+       'inserts:',
+-      '  - effect: reverb',
++      '  - effect: freeverb',
+       '    mix: 0.5',
+       '    decay: 0.4',
+       '    predelay_ms: 5',
+diff --git a/src/audiod/session.ts b/src/audiod/session.ts
+index a042e6c2..2d475775 100644
+--- a/src/audiod/session.ts
++++ b/src/audiod/session.ts
+@@ -118,7 +118,7 @@ export const sessionInsertSchema = z.discriminatedUnion('effect', [
+     gain_db: z.number(),
+   }),
+   z.strictObject({
+-    effect: z.literal('reverb'),
++    effect: z.literal('freeverb'),
+     mix: z.number().min(0).max(1),
+     decay: z.number().positive(),
+     predelay_ms: z.number().min(0),
+@@ -200,7 +200,7 @@ export const sessionInsertSchema = z.discriminatedUnion('effect', [
+ // zero). The compiler only sums these.
+ export function insertGrowth(insert: SessionInsert, rate: number): number {
+   switch (insert.effect) {
+-    case 'reverb':
++    case 'freeverb':
+     case 'plate':
+       return Math.round((insert.predelay_ms / 1000) * rate) + Math.round(insert.decay * rate);
+     case 'hall':
+diff --git a/src/commands/plugins.test.ts b/src/commands/plugins.test.ts
+index 109c7177..8a256a7b 100644
+--- a/src/commands/plugins.test.ts
++++ b/src/commands/plugins.test.ts
+@@ -144,13 +144,13 @@ describe('pinProject (decision 2)', () => {
+   });
+ 
+   it('keeps the built-in arms their own diagnostics through the dispatch (minjudd)', () => {
+-    writeTrack('name: lead\ninserts:\n  - effect: reverb\n    decayy: 2.0\ninputs: []\n');
++    writeTrack('name: lead\ninserts:\n  - effect: freeverb\n    decayy: 2.0\ninputs: []\n');
+     const typo = loadProject(root).diagnostics.map((d) => d.message);
+     expect(typo.some((m) => m.includes('decayy'))).toBe(true);
+ 
+     writeTrack('name: lead\ninserts:\n  - effect: revrb\n    mix: 0.3\ninputs: []\n');
+     const wrongEffect = loadProject(root).diagnostics.map((d) => d.message);
+-    expect(wrongEffect.some((m) => m.includes('reverb'))).toBe(true);
++    expect(wrongEffect.some((m) => m.includes('freeverb'))).toBe(true);
+   });
+ 
+   it('updates a drifted version only under --update (decision 9)', () => {
+diff --git a/src/commands/ui-edits.test.ts b/src/commands/ui-edits.test.ts
+index d3411108..16b6b7b2 100644
+--- a/src/commands/ui-edits.test.ts
++++ b/src/commands/ui-edits.test.ts
+@@ -379,13 +379,13 @@ describe('insert ops', () => {
+ 
+   it('appends to an existing chain rather than replacing it', () => {
+     const raw = track(['name: bass', 'inserts:', '  - effect: limit', 'inputs:', '  - audio: bass']);
+-    const result = applyInsertAdd(raw, 'reverb');
++    const result = applyInsertAdd(raw, 'freeverb');
+     if (!result.ok) throw new Error(result.message);
+-    expect(result.text.indexOf('effect: limit')).toBeLessThan(result.text.indexOf('effect: reverb'));
++    expect(result.text.indexOf('effect: limit')).toBeLessThan(result.text.indexOf('effect: freeverb'));
+   });
+ 
+   it('writes an off-default parameter and deletes one set back to default', () => {
+-    const raw = track(['name: bass', 'inserts:', '  - effect: reverb', 'inputs:', '  - audio: bass']);
++    const raw = track(['name: bass', 'inserts:', '  - effect: freeverb', 'inputs:', '  - audio: bass']);
+     const wet = applyInsertEdit(raw, 0, { mix: 0.5 });
+     if (!wet.ok) throw new Error(wet.message);
+     expect(wet.text).toContain('mix: 0.5');
+@@ -400,7 +400,7 @@ describe('insert ops', () => {
+     const raw = track([
+       'name: room',
+       'inserts:',
+-      '  - effect: reverb',
++      '  - effect: freeverb',
+       '    decay: 1.2',
+       '    predelay_ms: 10',
+       '    damping: 0.7',
+@@ -413,7 +413,7 @@ describe('insert ops', () => {
+       track([
+         'name: room',
+         'inserts:',
+-        '  - effect: reverb',
++        '  - effect: freeverb',
+         '    mix: 0.9',
+         '    decay: 1.2',
+         '    predelay_ms: 10',
+@@ -465,7 +465,7 @@ describe('insert ops', () => {
+   });
+ 
+   it('rejects a parameter the schema would refuse', () => {
+-    const raw = track(['name: bass', 'inserts:', '  - effect: reverb', 'inputs:', '  - audio: bass']);
++    const raw = track(['name: bass', 'inserts:', '  - effect: freeverb', 'inputs:', '  - audio: bass']);
+     const result = applyInsertEdit(raw, 0, { mix: 2 });
+     expect(result.ok).toBe(false);
+   });
+diff --git a/src/commands/ui-edits.ts b/src/commands/ui-edits.ts
+index 1d4b4630..02a4a008 100644
+--- a/src/commands/ui-edits.ts
++++ b/src/commands/ui-edits.ts
+@@ -332,7 +332,7 @@ export function applyStretch(
+ const effectParamSchemas = {
+   eq: z.strictObject(eqParams).partial(),
+   limit: z.strictObject(limitParams).partial(),
+-  reverb: z.strictObject(reverbParams).partial(),
++  freeverb: z.strictObject(reverbParams).partial(),
+   plate: z.strictObject(plateParams).partial(),
+   hall: z.strictObject(hallParams).partial(),
+ };
+@@ -348,7 +348,7 @@ export type EffectName = keyof typeof effectParamSchemas;
+ const effectDefaults: Record<EffectName, Record<string, unknown>> = {
+   eq: z.strictObject(eqParams).omit({ bands: true }).parse({}),
+   limit: z.strictObject(limitParams).parse({}),
+-  reverb: z.strictObject(reverbParams).parse({}),
++  freeverb: z.strictObject(reverbParams).parse({}),
+   plate: z.strictObject(plateParams).parse({}),
+   hall: z.strictObject(hallParams).parse({}),
+ };
+diff --git a/src/commands/ui.ts b/src/commands/ui.ts
+index fc294aee..54d642da 100644
+--- a/src/commands/ui.ts
++++ b/src/commands/ui.ts
+@@ -89,7 +89,7 @@ const insertAddSchema = z.object({
+   type: z.literal('insert-add'),
+   file: z.string(),
+   sha256: z.string().regex(/^[0-9a-f]{64}$/),
+-  effect: z.enum(['eq', 'limit', 'reverb', 'plate', 'hall']),
++  effect: z.enum(['eq', 'limit', 'freeverb', 'plate', 'hall']),
+ });
+ const insertEditSchema = z.object({
+   type: z.literal('insert-edit'),
+diff --git a/src/generators/effect-properties.test.ts b/src/generators/effect-properties.test.ts
+index e2631169..01f174ad 100644
+--- a/src/generators/effect-properties.test.ts
++++ b/src/generators/effect-properties.test.ts
+@@ -442,7 +442,7 @@ describe('reverb properties', () => {
+     const decay = 1;
+     await importSource('imp', impulse(1));
+     writeSound('tail', [
+-      'type: reverb',
++      'type: freeverb',
+       'source: imp',
+       `decay: ${decay}`,
+       'mix: 1',
+@@ -481,7 +481,7 @@ describe('reverb properties', () => {
+     // (render-pipeline.md §2.4). This is the cheap guard on that.
+     await importSource('imp', impulse(1));
+     writeSound('pre', [
+-      'type: reverb',
++      'type: freeverb',
+       'source: imp',
+       'decay: 0.5',
+       'mix: 1',
+@@ -516,7 +516,7 @@ describe('reverb properties', () => {
+     const combTunings = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
+     const decay = 1;
+     await importSource('imp', impulse(1));
+-    writeSound('bank', ['type: reverb', 'source: imp', `decay: ${decay}`, 'mix: 1', 'damping: 0']);
++    writeSound('bank', ['type: freeverb', 'source: imp', `decay: ${decay}`, 'mix: 1', 'damping: 0']);
+     const rendered = await render('bank');
+ 
+     const predicted =
+@@ -539,7 +539,7 @@ describe('reverb properties', () => {
+     // 1215. Deleting the spread leaves both channels identical, which
+     // every mono assertion in this file is blind to.
+     await importSource('imp', impulse(1), impulse(1));
+-    writeSound('wide', ['type: reverb', 'source: imp', 'decay: 0.5', 'mix: 1', 'damping: 0']);
++    writeSound('wide', ['type: freeverb', 'source: imp', 'decay: 0.5', 'mix: 1', 'damping: 0']);
+     const [left, right] = await renderChannels('wide');
+ 
+     const scaled = (tuning: number) => Math.max(1, Math.round((tuning * RATE) / 44100));
+@@ -564,7 +564,7 @@ describe('reverb properties', () => {
+     const renderAtMix = (mix: number) => {
+       const label = `mix${String(mix).replace('.', '')}`;
+       writeSound(label, [
+-        'type: reverb',
++        'type: freeverb',
+         'source: imp',
+         'decay: 0.5',
+         `mix: ${mix}`,
+@@ -594,7 +594,7 @@ describe('reverb properties', () => {
+     await importSource('imp', impulse(1));
+     for (const damping of [0, 0.5, 1]) {
+       writeSound(`d${String(damping).replace('.', '')}`, [
+-        'type: reverb',
++        'type: freeverb',
+         'source: imp',
+         'decay: 1',
+         'mix: 1',
+diff --git a/src/generators/effects.test.ts b/src/generators/effects.test.ts
+index 7cbbf407..01158945 100644
+--- a/src/generators/effects.test.ts
++++ b/src/generators/effects.test.ts
+@@ -70,7 +70,7 @@ describe('effect chains', () => {
+       'tone-eq': eqWrapper('audio: tone', -6),
+       'tone-verb': [
+         'inserts:',
+-        '  - effect: reverb',
++        '  - effect: freeverb',
+         '    decay: 0.5',
+         'inputs:',
+         '  - track: tone-eq',
+diff --git a/src/generators/inserts.test.ts b/src/generators/inserts.test.ts
+index 862c0cd0..305a21dc 100644
+--- a/src/generators/inserts.test.ts
++++ b/src/generators/inserts.test.ts
+@@ -109,7 +109,7 @@ describe('track inserts', () => {
+   it('a reverb insert grows the stem by its tail', async () => {
+     writeFileSync(
+       join(root, 'songs/creek/tracks/drums.yaml'),
+-      trackYaml(['inserts:', '  - effect: reverb', '    decay: 0.5']),
++      trackYaml(['inserts:', '  - effect: freeverb', '    decay: 0.5']),
+     );
+     const outcomes = await buildLabels(root, ['//songs/creek/track:drums']);
+     const stem = outcomes.find((o) => o.label.endsWith(':drums'))!;
+diff --git a/src/graph/pan-law.test.ts b/src/graph/pan-law.test.ts
+index 80d82d8d..e5f520e8 100644
+--- a/src/graph/pan-law.test.ts
++++ b/src/graph/pan-law.test.ts
+@@ -153,7 +153,7 @@ describe('pan_law', () => {
+     createTrack(root, 'creek', 'voice');
+     writeFileSync(
+       join(root, 'songs/creek/tracks/voice.yaml'),
+-      'name: voice\ninserts:\n  - effect: reverb\ninputs:\n  - audio: mono\n',
++      'name: voice\ninserts:\n  - effect: freeverb\ninputs:\n  - audio: mono\n',
+     );
+     placing('master', '  - track: voice\n    pan: 0.25\n    pan_law: equal_power\n');
+     expect(await clips('//songs/creek/track:master')).toEqual([expect.not.objectContaining({ pan_law: 'equal_power' })]);
+diff --git a/src/package/read.ts b/src/package/read.ts
+index 14bed9ed..2e726a0f 100644
+--- a/src/package/read.ts
++++ b/src/package/read.ts
+@@ -618,10 +618,10 @@ const NOT_YET = 'which this Field does not play yet — the song plays without i
+ // holds beside the app's level, pan, and mute.
+ const LANE_WINDOW = ['anchor', 'at', 'duration', 'source_offset', 'slip', 'fade_in', 'fade_out', 'loop'];
+ 
+-// Field's own effects, which a package holds under these kinds, beside
+-// their place in the chain: its reverb is Freeverb, which the app's
+-// `reverb` isn't, so it takes its own name.
+-const FIELD_EFFECTS: Record<string, string> = { freeverb: 'reverb', limit: 'limit', plate: 'plate', hall: 'hall' };
++// Field's own effects, which a package holds under their own kinds,
++// beside their place in the chain. The app's `reverb` is another
++// algorithm, which Field doesn't play yet.
++const FIELD_EFFECTS: Record<string, string> = { freeverb: 'freeverb', limit: 'limit', plate: 'plate', hall: 'hall' };
+ 
+ function fieldInsert(data: Yaml): Yaml {
+   const { position: _position, effect, ...rest } = data;
+diff --git a/src/package/write.test.ts b/src/package/write.test.ts
+index a2f6da06..297340e3 100644
+--- a/src/package/write.test.ts
++++ b/src/package/write.test.ts
+@@ -79,7 +79,7 @@ async function legacySong(reverbs = true): Promise<void> {
+     '    bands:',
+     '      - type: highpass',
+     '        frequency: 60',
+-    ...(reverbs ? ['  - effect: reverb', '    mix: 0.2'] : []),
++    ...(reverbs ? ['  - effect: freeverb', '    mix: 0.2'] : []),
+     'inputs:',
+     '  - audio: riff',
+     '    at: [2]',
+diff --git a/src/package/write.ts b/src/package/write.ts
+index 5efeb804..06c13432 100644
+--- a/src/package/write.ts
++++ b/src/package/write.ts
+@@ -82,12 +82,10 @@ function eqRecord(insert: Extract<Insert, { effect: 'eq' }>, position: number, e
+ const APP_GAIN_MAX = 12;
+ 
+ // Any other insert keeps Field's own keys, beside its place in the chain.
+-// Field's reverb is Freeverb, which the app's `reverb` isn't, so it takes
+-// its own name.
+ function insertRecord(insert: Insert, position: number): Record<string, unknown> {
+   if (isHostedInsert(insert)) return { ...insert, position };
+   const { effect, ...params } = insert;
+-  return { effect: effect === 'reverb' ? 'freeverb' : effect, position, ...params };
++  return { effect, position, ...params };
+ }
+ 
+ // Where an `audio:` placement's file sits from the folder of the audio
+diff --git a/src/schema/effects.ts b/src/schema/effects.ts
+index 79fbdc5c..93fa4e7f 100644
+--- a/src/schema/effects.ts
++++ b/src/schema/effects.ts
+@@ -94,7 +94,7 @@ export const effectInsertSchema = z.discriminatedUnion('effect', [
+   z.strictObject({ effect: z.literal('eq'), ...eqParams }),
+   z.strictObject({ effect: z.literal('limit'), ...limitParams }),
+   z.strictObject({ effect: z.literal('gain'), ...gainParams }),
+-  z.strictObject({ effect: z.literal('reverb'), ...reverbParams }),
++  z.strictObject({ effect: z.literal('freeverb'), ...reverbParams }),
+   z.strictObject({ effect: z.literal('plate'), ...plateParams }),
+   z.strictObject({ effect: z.literal('hall'), ...hallParams }),
+ ]);
+diff --git a/ui/src/App.tsx b/ui/src/App.tsx
+index b1a198d5..d64b6ef6 100644
+--- a/ui/src/App.tsx
++++ b/ui/src/App.tsx
+@@ -151,7 +151,7 @@ export function App() {
+   // Everywhere else, a focused button included, space plays or pauses
+   // and the browser's own default — pressing the focused button, or
+   // scrolling — is cancelled on both key events, since a button presses
+-  // on key-up. Otherwise space after "+ reverb" would add a second one.
++  // on key-up. Otherwise space after "+ freeverb" would add a second one.
+   const typesHere = (target: EventTarget | null): boolean => {
+     if (!(target instanceof HTMLElement)) return false;
+     if (target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') return true;
+diff --git a/ui/src/Inserts.tsx b/ui/src/Inserts.tsx
+index 06b95aff..3f771d77 100644
+--- a/ui/src/Inserts.tsx
++++ b/ui/src/Inserts.tsx
+@@ -19,7 +19,7 @@ import { autoGainDb, responseDb, type EqBandLike } from '../../src/audio/eq-resp
+ // gain and frequency; bandwidth and type sit in the band strip below,
+ // because two axes is what a drag has.
+ 
+-const EFFECTS = ['eq', 'limit', 'reverb', 'plate', 'hall'] as const;
++const EFFECTS = ['eq', 'limit', 'freeverb', 'plate', 'hall'] as const;
+ 
+ // Knob ranges, mirrored from schema/effects.ts. The schema stays the
+ // authority — the server revalidates every write against it — these
+@@ -30,7 +30,7 @@ const KNOBS: Record<string, { key: string; min: number; max: number; step: numbe
+     { key: 'lookahead_ms', min: 0.1, max: 50, step: 0.1 },
+     { key: 'release_ms', min: 1, max: 2000, step: 1 },
+   ],
+-  reverb: [
++  freeverb: [
+     { key: 'mix', min: 0, max: 1, step: 0.01 },
+     { key: 'decay', min: 0.05, max: 30, step: 0.05 },
+     { key: 'predelay_ms', min: 0, max: 500, step: 1 },
