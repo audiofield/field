@@ -241,8 +241,20 @@ stays as it was:
 - **`field insert`** writes the insert's own file, with a `position`
   between its neighbours'.
 
-`field record`, `field choose`, `field generate`, and edits in
-`field ui` don't write a package yet. They refuse one and name it, and
+- **`field record`** arms a track of a package with no `record:`
+  entry, as the app records on any track, but not the output, whose
+  parts the app doesn't play, and not a track with an `instrument`,
+  since a package can't hold a MIDI take yet. Both refuse before
+  anything is captured. It lands each audio take as the app does: its file
+  and its record, with its pin and where it started, in
+  `audio/<take>/`, then a comp that places the whole file, then a part
+  raised above every other part on the track, so the newest take plays
+  on top where it sounds. Audio heard before the song's start doesn't
+  play, so its part begins at the song's start. A MIDI take is refused
+  until a package can hold one.
+
+`field choose`, `field generate`, and edits in `field ui` don't write a
+package yet. They refuse one and name it, and
 `field fmt` leaves its files alone.
 
 ## Tracks

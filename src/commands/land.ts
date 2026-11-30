@@ -1,23 +1,25 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Document, isSeq, parseDocument } from 'yaml';
 import { readWavHeader } from '../audio/wav.js';
 import { anyTakeSchema, midiTakeLineSchema, type AnyTake, type MidiTake, type Take } from '../audiod/protocol.js';
 import { DEFAULT_SAMPLE_RATE } from '../constants.js';
 import { generatorName, placedWindow } from '../generators/stem.js';
-import { sha256File } from '../hash.js';
+import { sha256File, sha256FileSync } from '../hash.js';
 import { parseLabel, SONG_OUTPUT_NAME } from '../labels.js';
 import { takenSongNames } from '../model/namespace.js';
 import type { TrackTime } from '../graph/graph.js';
 import { loadProject, recordTakesPath, songNamed, songOfPkg, type LoadedProject, type LoadedSong } from '../model/project.js';
-import { recordTakesOrder, recordTakesSchema, type InputEntry, type RecordedTake } from '../schema/index.js';
+import { inputEntrySchema, recordTakesOrder, recordTakesSchema, type InputEntry, type RecordedTake } from '../schema/index.js';
 import { formatNotesFile, notesFromMessages, type CapturedMessage, type TimedNotes } from '../schema/notes.js';
 import { entryTick } from '../time/notes.js';
 import { MeterMap, TempoMap } from '../time/tempo.js';
 import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
 import { appendLedgerRow, openLedger } from './import.js';
 import { songAtDir, songDirOfPath } from './transport.js';
-import { refusePackageWrite } from '../package/read.js';
+import { refusePackageWrite, songOrigin } from '../package/read.js';
+import { writePackageTake } from '../package/edit.js';
+import { flicksOf } from '../package/flicks.js';
 
 // Landing a take (recording.md §3, chunk 2): the daemon finalized a
 // transaction under .field/recording/<id>/ — bytes, manifest, journal —
@@ -48,6 +50,24 @@ export function recordNodeFor(project: LoadedProject, trackLabel: string): Recor
   const track = song?.tracks.find((t) => t.data.name === label.name);
   if (song === undefined || track === undefined) {
     throw new Error(`no such track ${trackLabel}`);
+  }
+  // A song package's tracks all record, as the app's do, with no entry
+  // to say so: a take lands as audio of its own on the track, counted
+  // from the song's start.
+  if (song.package !== undefined) {
+    // The app plays no parts on the output, and a package can't hold a
+    // MIDI take yet, so neither arms: a performance must never be
+    // captured where it can't land.
+    if (track.data.name === SONG_OUTPUT_NAME) {
+      throw new Error(`the output, ${SONG_OUTPUT_NAME}, doesn't record in a song package — record onto a track and place it`);
+    }
+    if (track.data.instrument !== undefined) {
+      throw new Error(
+        `${track.data.name} records MIDI for ${track.data.instrument}, which a song package can't hold yet (song-packages.md §9.3)`,
+      );
+    }
+    const entry = inputEntrySchema.parse({ record: {} }) as InputEntry;
+    return { song, trackName: track.data.name, node: track.data.name, entry, instrument: track.data.instrument };
   }
   const entries = track.data.inputs.filter((e) => e.record !== undefined);
   if (entries.length === 0) {
@@ -201,11 +221,18 @@ function beginLanding(root: string, take: AnyTake): Landing {
     throw new Error(`${take.id} is an audio take, and ${trackName} records MIDI for ${instrument}`);
   }
   const songDir = join(root, song.dir);
-  refusePackageWrite(songDir, 'field record');
+  if (song.package !== undefined && midi) {
+    throw new Error(`${take.id} is a MIDI take, which a song package can't hold yet (song-packages.md §9.3)`);
+  }
   const track = song.tracks.find((t) => t.data.name === trackName)!.data;
   if (!existsSync(join(root, take.file))) throw new Error(`${take.file} is missing — nothing to land`);
-  const { doc: ledger, assets } = openLedger(songDir);
-  if (assets.some((a) => a.name === take.id) || takenSongNames(songDir).has(take.id)) {
+  const { doc: ledger, assets } =
+    song.package !== undefined ? { doc: new Document({ assets: [] }), assets: [] } : openLedger(songDir);
+  if (
+    assets.some((a) => a.name === take.id) ||
+    takenSongNames(songDir).has(take.id) ||
+    (song.package !== undefined && packageTakeTaken(songDir, trackName, take.id, captureOf(root, take)))
+  ) {
     throw new Error(`"${take.id}" is already a name in ${song.name} — was this take landed already?`);
   }
 
@@ -334,6 +361,7 @@ function sharedRow(landing: Landing, latency: number) {
 
 export async function landTake(root: string, take: Take, options: LandOptions = {}): Promise<LandedTake> {
   const landing = beginLanding(root, take);
+  if (landing.node.song.package !== undefined) return landPackageTake(landing, take);
   // The bytes, into the song's ledger under the record node's directory.
   const { file, dest, sha256, bytes } = await placeFile(landing, '.wav', (to) => copyFileSync(join(root, take.file), to));
   const header = readWavHeader(dest);
@@ -352,6 +380,125 @@ export async function landTake(root: string, take: Take, options: LandOptions = 
   };
   finishLanding(landing, { name: take.id, file, sha256, bytes, header }, row);
   return landed(landing, file, row, header.frames, header.sampleRate);
+}
+
+// What makes a capture this one: when it started, and its bytes, as its
+// record would pin them, hashed only when there's a record to compare.
+function captureOf(root: string, take: AnyTake): { sha256: () => string; recordedAt: string } {
+  return { sha256: () => sha256FileSync(join(root, take.file)), recordedAt: take.started_wall };
+}
+
+// Whether a take's id is already used in a package, so landing it would
+// overwrite audio. A landing writes the take's file, its record, its comp,
+// then its part. Anything that names the take or its comp means it landed,
+// and the app may since have moved or reused it: a part of that name or
+// placing that comp on any track, or a comp other than its own placing its
+// audio or nesting its comp. With nothing naming it, a take whose record
+// exists may still be a completed capture whose part was erased, so the
+// record must be this capture's own, on this track, with this file's pin
+// and this start, for the landing to be done again. A take with no record
+// pins nothing, so its file is only a landing that stopped partway. Files
+// are read as the app reads them, leniently, so one it would skip can't
+// stop a landing.
+function packageTakeTaken(
+  songDir: string,
+  trackName: string,
+  id: string,
+  capture: { sha256: () => string; recordedAt: string },
+): boolean {
+  const read = (path: string): Record<string, unknown> => {
+    try {
+      const value: unknown = parseDocument(readFileSync(path, 'utf8')).toJS();
+      return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  };
+  const yamls = (dir: string) => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.yaml') && !f.startsWith('.')) : []);
+  const entries = (v: unknown): Record<string, unknown>[] =>
+    Array.isArray(v) ? v.filter((e): e is Record<string, unknown> => e !== null && typeof e === 'object') : [];
+  const tracks = join(songDir, 'tracks');
+  for (const track of existsSync(tracks) ? readdirSync(tracks) : []) {
+    const parts = join(tracks, track, 'parts');
+    for (const file of yamls(parts)) {
+      if (file === `${id}.yaml` || read(join(parts, file))['comp'] === id) return true;
+    }
+  }
+  const comps = join(songDir, 'comps');
+  for (const file of yamls(comps)) {
+    if (file === `${id}.yaml`) continue;
+    const comp = read(join(comps, file));
+    if (entries(comp['inputs']).some((input) => input['audio'] === id)) return true;
+    if (entries(comp['parts']).some((part) => part['comp'] === id)) return true;
+  }
+  const record = join(songDir, 'audio', id, 'audio.yaml');
+  if (!existsSync(record)) return false;
+  const own = read(record);
+  return own['track'] !== trackName || own['recorded_at'] !== capture.recordedAt || own['sha256'] !== capture.sha256();
+}
+
+// A take into a song package, as the app lands one an outside tool
+// recorded: the take's audio and its record in audio/<take>/, a comp
+// that places the whole file, and a part raised above every other part
+// on the track, so it plays on top where it sounds. Audio before the
+// song's start never plays, so the part begins at the song's start and
+// the comp reads on from there.
+async function landPackageTake(landing: Landing, take: Take): Promise<LandedTake> {
+  const { root, songDir, trackRate } = landing;
+  const trackName = landing.node.trackName;
+  const file = `audio/${take.id}/${take.id}.wav`;
+  const dest = join(songDir, file);
+  mkdirSync(dirname(dest), { recursive: true });
+  copyFileSync(join(root, take.file), dest);
+  const header = readWavHeader(dest);
+  const sha256 = await sha256File(dest);
+  const bytes = statSync(dest).size;
+  const latency = Math.round(((take.input_latency + take.output_latency) * trackRate) / take.sample_rate);
+  const placedAt = landing.windowStart + landing.startedAt - latency;
+  const frames = Math.round((header.frames * trackRate) / header.sampleRate);
+  const skipped = Math.max(0, -placedAt);
+  const flicks = (samples: number) => flicksOf(samples, trackRate);
+  // Song time 0 is where the song's addition starts on its source, so a
+  // take's source position counts from there.
+  const { source, start: sourceStart } = songOrigin(songDir);
+  writePackageTake(songDir, trackName, {
+    id: take.id,
+    record: {
+      type: 'take',
+      recording: 'punch',
+      file: `${take.id}.wav`,
+      track: trackName,
+      started: { source, at: sourceStart + flicks(placedAt) },
+      latency,
+      device: take.device,
+      input: take.input,
+      recorded_at: take.started_wall,
+      sha256,
+      bytes,
+      sample_rate: header.sampleRate,
+      bit_depth: header.bitsPerSample,
+      channels: header.channels,
+      frames: header.frames,
+    },
+    comp: {
+      inputs: [
+        {
+          audio: take.id,
+          ...(skipped > 0 ? { source_offset: Math.round((skipped * header.sampleRate) / trackRate) } : {}),
+          duration: flicks(frames - skipped),
+        },
+      ],
+    },
+    part: {
+      source,
+      comp: take.id,
+      ...(sourceStart + flicks(Math.max(0, placedAt)) !== 0 ? { at: sourceStart + flicks(Math.max(0, placedAt)) } : {}),
+      duration: flicks(frames - skipped),
+    },
+  });
+  rmSync(join(root, '.field', 'recording', take.id), { recursive: true, force: true });
+  const row: RecordedTake = { ...sharedRow(landing, latency), device: take.device, input: take.input };
+  return { ...landed(landing, file, row, header.frames, header.sampleRate), placedAt };
 }
 
 // A MIDI take (keyboard-instrument.md §12.1, sequencer.md §2.4): the
