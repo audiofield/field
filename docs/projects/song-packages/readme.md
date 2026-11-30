@@ -614,6 +614,17 @@ they write, which keeps two layouts' worth of code to move a song nobody
 has; and keeping both layouts loadable, which keeps two loaders in step
 forever.
 
+The tests' half changed on 2026-11-29. The tests keep writing compact
+one-file-per-track YAML, because it is short to write, and a test helper, `writeCompactSong` in
+`src/testing/compact-song.ts`, writes it as a package through the writer
+`field song convert` uses, `packageFiles`. Production still keeps no
+reader of the old layout. The helper reads its texts in memory through
+the pipeline every song loads through, `readSong`, so a test reads its
+song as field-cli reads any other, and the compact fill and the writer
+move into test code when the loader goes. Rejected: a helper for each
+kind of package file, which would need a second writer kept in step with
+`packageFiles`.
+
 ### 9.13 field-cli's own keys, read but not converted (2026-11-29)
 
 With the old layout going (§9.12), `field song convert` gains no more
