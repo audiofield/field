@@ -1,0 +1,101 @@
+{
+ "version": 1,
+ "name": "Song package playback",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 266,
+  "title": "Join a looped part's repetitions as the Field app does: with no fade when its loop has none, and otherwise crossfading for its fade",
+  "head": "140a94804a5755f00e2d60dba97f4fb88e25f1dd",
+  "headRef": "loop-seams",
+  "base": "3d9f16c5dd14629e44b3673e71aa8042a04cf553",
+  "baseRef": "time-order",
+  "basePr": 265
+ },
+ "overview": {
+  "summary": [
+   "A song package stores recorded and imported audio as parts that place takes on a track. A loop repeats one part; at the boundary between repetitions, a short fade can soften the join. The package reader previously applied its ordinary 5 ms fades there, which produced dips even when the loop requested no fade.",
+   "This change remembers each loop boundary while reading the arrangement, then uses the loop’s fade when creating the audio windows that playback and builds consume. A zero fade joins repetitions directly. A positive fade overlaps them, with the earlier repetition reading farther into its source file.",
+   "The exact-head review found one regression: a fully hidden loop can change the fades of unrelated parts that actually play. The normal checks and 237 focused tests pass; independent native render controls reproduce that regression. The review also records an existing missing fade before an imported loop’s internal gap as a follow-up."
+  ],
+  "cards": [
+   {
+    "id": "fade-rules",
+    "title": "How a repetition meets the next",
+    "html": "<ul class=\"tight\"><li><b>No loop fade:</b> join repetitions without fades at their shared boundary.</li><li><b>Positive loop fade:</b> crossfade for the requested length, capped at half the next audio run and the source audio remaining after the boundary.</li><li><b>No room to overlap:</b> use the ordinary seam rule.</li><li><b>Envelope shape:</b> Field keeps linear fades.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "loop-boundaries",
+   "title": "Carry loop boundaries into audio windows",
+   "kicker": "The package reader chooses fades after deciding which audio plays.",
+   "intro": [
+    "The arrangement reader expands a part into repetitions, then resolves overlaps so the last-raised part plays. An audio window is a continuous span of one selected take. Previously the final window pass treated every discontinuity alike; this change gives loop boundaries their own fade settings.",
+    "During expansion, the reader records each repetition’s start, end, and slot end at its position after slip. The final pass uses those positions to extend the earlier audio window and apply matching fades. The new metadata is shared across all parts on the track, which is why its ownership matters when parts overlap."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/arrangement.ts",
+     "note": "Collects loop boundary positions and applies the requested fade while turning selected takes into audio windows.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 201,
+       "text": "Loop metadata is recorded before overlap selection and keyed only by frame. A muted loop hidden beneath two nonlooping parts changes their 50-frame crossfades to 10 frames; valid-package native controls show frame 112 changing from 0.365 to 0.75. The base and a hidden part without a loop preserve the original sound. Carry the selected loop’s ownership with the boundary."
+      },
+      {
+       "kind": "context",
+       "text": "The review’s separate follow-up concerns an existing case: an imported repetition that ends at its file boundary before an internal silence gap still has no outgoing fade. Base/head controls confirm that this first-gap behavior predates this change."
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.ts",
+     "note": "Creates fresh loop-boundary collections for each track’s arrangement lowering.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 633,
+       "text": "Traced the single playedWindows caller: each track receives fresh maps, so boundary metadata does not persist between tracks or project loads."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "contract-and-tests",
+   "title": "Document and test the repetition joins",
+   "kicker": "The saved-package contract distinguishes loop fades from ordinary seams.",
+   "intro": [
+    "The living project-model documentation now describes no-fade joins and crossfades that read on into the earlier repetition’s file. Two package-reader tests make those rules concrete with three 100-frame repetitions from a longer take.",
+    "Both added tests passed in the focused run. They cover an isolated loop with no fade and with a 10-frame fade; the review’s independent controls add overlapping hidden parts and an imported source that reaches its end before a loop gap."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/read.test.ts",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 598,
+       "text": "Both added loop-seam tests pass: zero-fade repetitions meet without fades, and a 10-frame fade extends each earlier window by 10 frames while leaving the final window’s ordinary end fade."
+      }
+     ]
+    },
+    {
+     "path": "docs/project-model.md",
+     "checks": [
+      {
+       "kind": "context",
+       "line": 182,
+       "text": "The documented loop fade controls repetition joins. The existing rule that the last-raised part plays is also the selection contract behind the hidden-loop finding."
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
