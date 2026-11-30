@@ -179,7 +179,10 @@ on it as on any song:
   plays, and inside a comp the take listed last plays unless a pick names
   another. Field resolves that into a row of `audio:` inputs, absolute in
   samples at the track's rate, each with the 5 ms fade the app puts at a
-  seam. The app's fades are equal power, and Field's are linear.
+  seam. A looped part's repetitions meet as its loop says: with no fade
+  when its `fade` is 0, and otherwise crossfading for its `fade`, the
+  earlier repetition reading on into its file. The app's fades are equal
+  power, and Field's are linear.
 - **Each EQ** is an `eq` insert with loudness compensation on, from its
   selected bank's enabled bands. A channel holds one EQ of its own, and
   any other says `control: own`, so `field check` fails a channel with

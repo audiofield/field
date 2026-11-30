@@ -720,6 +720,64 @@ describe('reading a song package', () => {
     });
   });
 
+  describe("a looped part's seams", () => {
+    // The last repetition fades out where the take stops, as any part does.
+    const windows = () => audio('track-1').map((e) => [e.at ?? 0, e.duration, e.source_offset, e.fade_in, e.fade_out]);
+    beforeEach(() => {
+      take('take-1', 1000, () => 0.25);
+      write('tracks/track-1/track.yaml', 'name: track-1\n');
+      write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(1000)}\n`);
+      lane('master', 'track-1');
+    });
+
+    it('joins repetitions with no fade where the loop has none', () => {
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(300)}\nloop: { every: ${f(100)} }\n`);
+      expect(windows()).toEqual([
+        [0, 100, 0, 0, 0],
+        [100, 100, 0, 0, 0],
+        [200, 100, 0, 0, 50],
+      ]);
+    });
+
+    it("lets a loop another part hides change no seam it doesn't play", () => {
+      take('take-2', 1000, () => 0.5);
+      write('comps/c2.yaml', `inputs:\n  - audio: take-2\n    duration: ${f(1000)}\n`);
+      // A plays 0 to 300, and B, raised over it, 100 to 200.
+      write('tracks/track-1/parts/a.yaml', `comp: c1\nduration: ${f(300)}\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
+      write(
+        'tracks/track-1/parts/b.yaml',
+        `comp: c2\nat: ${f(100)}\nsource_offset: ${f(100)}\nduration: ${f(100)}\nraised: { at: 2026-11-04T14:32:00.000Z }\n`,
+      );
+      const heard = windows();
+      // A loop under both, with seams at 100 and 200, plays nowhere.
+      write(
+        'tracks/track-1/parts/hidden.yaml',
+        `comp: c1\nduration: ${f(300)}\nloop: { every: ${f(100)}, fade: ${f(10)} }\nraised: { at: 2026-11-04T14:30:00.000Z }\n`,
+      );
+      expect(windows()).toEqual(heard);
+    });
+
+    it('keeps apart two loops of one take at one frame in different comps', () => {
+      // A comp's audio loops in the file's own frames.
+      write('comps/plain.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(300)}\n    loop: { every: 100 }\n`);
+      write('comps/faded.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(300)}\n    loop: { every: 100, fade: 10 }\n`);
+      write('tracks/track-1/parts/heard.yaml', `comp: plain\nduration: ${f(300)}\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
+      const heard = windows();
+      // The same loop with a fade, muted and under it, is heard nowhere.
+      write('tracks/track-1/parts/hidden.yaml', `comp: faded\nduration: ${f(300)}\nmuted: true\nraised: { at: 2026-11-04T14:30:00.000Z }\n`);
+      expect(windows()).toEqual(heard);
+    });
+
+    it("crossfades each seam for the loop's fade, reading on into the file", () => {
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(300)}\nloop: { every: ${f(100)}, fade: ${f(10)} }\n`);
+      expect(windows()).toEqual([
+        [0, 110, 0, 0, 10],
+        [100, 110, 0, 10, 10],
+        [200, 100, 0, 10, 50],
+      ]);
+    });
+  });
+
   it('warns of a loop past the 4096 repetitions the app plays, and plays those', async () => {
     take('take-1', 100, () => 0.25);
     write('tracks/track-1/track.yaml', 'name: track-1\n');
