@@ -3,9 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PluginInfo } from '../audio/plugins.js';
-import { scaffoldSong } from './create.js';
+import { createSong, scaffoldSong } from './create.js';
 import { init } from './init.js';
 import { addInsert, chooserItems, positionLabels } from './insert.js';
+import { packageChain } from '../package/edit.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 
 const entry = (
   name: string,
@@ -32,30 +34,46 @@ describe('field insert add', () => {
     writeFileSync(join(root, '.field/plugins.json'), JSON.stringify({ plugins, failed: [] }));
   };
 
+  // opener's track lead, with the lines after its name.
+  const writeLead = (lines: string[] = []): void => {
+    writeCompactSong(root, 'opener', { tracks: { lead: ['name: lead', ...lines] } });
+  };
+  const pkg = (): string => join(root, 'songs/opener.field');
+  // The lead's chain, in order, each insert's file as it stands.
+  const chain = (): string[] =>
+    packageChain(pkg(), 'lead').map((r) => readFileSync(join(pkg(), 'tracks/lead/inserts', `${r.id}.yaml`), 'utf8'));
+
+  // opener as a song directory, for what only a track file does: backfill
+  // the ids of a chain's incumbents, which a package's chain refuses.
   const lead = (): string => join(root, 'songs/opener/tracks/lead.yaml');
+  const directoryOpener = (): void => {
+    rmSync(pkg(), { recursive: true });
+    scaffoldSong(root, 'opener');
+  };
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'field-insert-add-'));
     init({ dir: root, name: 'test-album' });
-    scaffoldSong(root, 'opener');
-    writeFileSync(lead(), 'name: lead\n');
+    createSong(root, 'opener');
+    writeLead();
   });
 
   afterEach(() => {
     rmSync(root, { recursive: true, force: true });
   });
 
-  it('writes a pinned insert and keeps hand-written comments', async () => {
-    writeFileSync(lead(), '# keep me\nname: lead # and me\n');
+  it("writes a pinned insert in a file of its own, and leaves the track's file as it was", async () => {
+    const track = join(pkg(), 'tracks/lead/track.yaml');
+    writeFileSync(track, '# keep me\nname: lead # and me\n');
     writeInventory([entry('Verbatron', 'au', 'aufx/vrbt/test', { latency: 64 })]);
     const outcome = await addInsert(root, 'lead', { plugin: 'Verbatron' });
     expect(outcome.position).toBe(1);
     expect(outcome.chainLength).toBe(1);
     expect(outcome.handle).toBe('Verbatron');
     expect(outcome.address).toBe('lead'); // bare while unique (§2's grammar)
-    const text = readFileSync(lead(), 'utf8');
-    expect(text).toContain('# keep me');
-    expect(text).toContain('# and me');
+    expect(readFileSync(track, 'utf8')).toBe('# keep me\nname: lead # and me\n');
+    expect(outcome.file!.startsWith('songs/opener.field/tracks/lead/inserts/')).toBe(true);
+    const text = readFileSync(join(root, outcome.file!), 'utf8');
     expect(text).toContain('plugin: Verbatron');
     expect(text).toContain('au: aufx/vrbt/test');
     expect(text).toContain('version: 2.1.0');
@@ -65,14 +83,11 @@ describe('field insert add', () => {
   it('omits latency when the scan reports zero', async () => {
     writeInventory([entry('Verbatron', 'au', 'aufx/vrbt/test')]);
     await addInsert(root, 'lead', { plugin: 'Verbatron' });
-    expect(readFileSync(lead(), 'utf8')).not.toContain('latency');
+    expect(chain()).toEqual([expect.not.stringContaining('latency')]);
   });
 
   it('appends at the end by default and honors --at', async () => {
-    writeFileSync(
-      lead(),
-      ['name: lead', 'inserts:', '  - effect: eq', '    bands:', '      - type: highshelf', '        frequency: 8000', '        gain_db: 2', ''].join('\n'),
-    );
+    writeLead(['inserts:', '  - effect: eq', '    bands:', '      - type: highshelf', '        frequency: 8000', '        gain_db: 2']);
     writeInventory([entry('Verbatron', 'au', 'aufx/vrbt/test'), entry('Alpha', 'au', 'aufx/alfa/test')]);
     const appended = await addInsert(root, 'lead', { plugin: 'Verbatron' });
     expect(appended.position).toBe(2); // non-TTY, no flag: the end, silently
@@ -81,6 +96,7 @@ describe('field insert add', () => {
     await expect(addInsert(root, 'lead', { plugin: 'Verbatron', at: '9', id: 'x' })).rejects.toThrow(
       /not a position in a chain of 3/,
     );
+    expect(chain().map((t) => /^(?:plugin|effect): (.+)$/m.exec(t)![1])).toEqual(['Alpha', 'eq', 'Verbatron']);
   });
 
   it('refuses without an inventory, naming the scan', async () => {
@@ -118,10 +134,7 @@ describe('field insert add', () => {
   });
 
   it('sorts chooser rows recents-first and disables versionless rows', async () => {
-    writeFileSync(
-      lead(),
-      ['name: lead', 'inserts:', '  - plugin: Zeta', '    au: aufx/zeta/test', '    version: 2.1.0', ''].join('\n'),
-    );
+    writeLead(['inserts:', '  - plugin: Zeta', '    au: aufx/zeta/test', '    version: 2.1.0']);
     writeInventory([
       entry('Alpha', 'au', 'aufx/alfa/test'),
       entry('NoVersion', 'au', 'aufx/nver/test', { version: '' }),
@@ -141,7 +154,7 @@ describe('field insert add', () => {
     // Zeta is pinned in the project already, so it sorts above Alpha.
     expect(seen[0]!.startsWith('Zeta')).toBe(true);
     // A cancelled chooser writes nothing.
-    expect(readFileSync(lead(), 'utf8')).not.toContain('Alpha');
+    expect(chain()).toEqual([expect.stringContaining('plugin: Zeta')]);
   });
 
   it('adds the identifier to rows that collide on name, format, and version', () => {
@@ -154,17 +167,7 @@ describe('field insert add', () => {
   });
 
   it('offers positions by name with the end as default, and places the pick', async () => {
-    writeFileSync(
-      lead(),
-      [
-        'name: lead',
-        'inserts:',
-        '  - plugin: Zeta',
-        '    au: aufx/zeta/test',
-        '    version: 2.1.0',
-        '',
-      ].join('\n'),
-    );
+    writeLead(['inserts:', '  - plugin: Zeta', '    au: aufx/zeta/test', '    version: 2.1.0']);
     writeInventory([entry('Alpha', 'au', 'aufx/alfa/test'), entry('Zeta', 'au', 'aufx/zeta/test')]);
     const outcome = await addInsert(root, 'lead', {
       plugin: 'Alpha',
@@ -177,11 +180,11 @@ describe('field insert add', () => {
       },
     });
     expect(outcome.position).toBe(1);
-    const text = readFileSync(lead(), 'utf8');
-    expect(text.indexOf('Alpha')).toBeLessThan(text.indexOf('Zeta'));
+    expect(chain()).toEqual([expect.stringContaining('plugin: Alpha'), expect.stringContaining('plugin: Zeta')]);
   });
 
   it('prompts ids for the whole identity group and discloses the backfill', async () => {
+    directoryOpener();
     writeFileSync(
       lead(),
       ['name: lead', 'inserts:', '  - plugin: Verbatron', '    au: aufx/vrbt/test', '    version: 2.1.0', ''].join('\n'),
@@ -212,6 +215,7 @@ describe('field insert add', () => {
     // pinBeforeCheck pins the incumbent — matching only the identity
     // let a hand-authored `- plugin: X` slip past, and the command
     // wrote exactly the file §2 promises it will not.
+    directoryOpener();
     writeFileSync(lead(), ['name: lead', 'inserts:', '  - plugin: Verbatron', ''].join('\n'));
     writeInventory([entry('Verbatron', 'au', 'aufx/vrbt/test')]);
     const answers = ['crush', 'slap'];
@@ -227,10 +231,7 @@ describe('field insert add', () => {
   });
 
   it('refuses the duplicate case without a TTY, and takes --id when incumbents are id-ed', async () => {
-    writeFileSync(
-      lead(),
-      ['name: lead', 'inserts:', '  - plugin: Verbatron', '    id: crush', '    au: aufx/vrbt/test', '    version: 2.1.0', ''].join('\n'),
-    );
+    writeLead(['inserts:', '  - plugin: Verbatron', '    id: crush', '    au: aufx/vrbt/test', '    version: 2.1.0']);
     writeInventory([entry('Verbatron', 'au', 'aufx/vrbt/test')]);
     await expect(addInsert(root, 'lead', { plugin: 'Verbatron' })).rejects.toThrow(
       /every instance needs an id/,
@@ -243,6 +244,8 @@ describe('field insert add', () => {
   });
 
   it('resolves bare track names project-wide and demands a qualifier on collision', async () => {
+    // closer is a song directory: a package's insert reports its track's
+    // bare name as the address, even where the name collides.
     scaffoldSong(root, 'closer');
     writeFileSync(join(root, 'songs/closer/tracks/lead.yaml'), 'name: lead\n');
     writeInventory([entry('Verbatron', 'au', 'aufx/vrbt/test')]);

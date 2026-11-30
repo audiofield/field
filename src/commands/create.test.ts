@@ -3,10 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { check } from './check.js';
-import { convertSong } from './convert.js';
-import { createSong, createTrack, scaffoldSong } from './create.js';
+import { createSong, createTrack } from './create.js';
 import { init } from './init.js';
 import { loadProject } from '../model/project.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 
 let root: string;
 
@@ -33,15 +33,17 @@ describe('field song create', () => {
     expect((await check(root)).diagnostics).toEqual([]);
   });
 
-  it('writes the files a conversion of an empty song writes', () => {
+  it('writes the files the package writer writes for an empty song', () => {
     createSong(root, 'creek');
-    scaffoldSong(root, 'brook');
-    convertSong(root, 'brook');
+    writeCompactSong(root, 'brook', {});
+    // The YAML is the writer's; audio/.gitkeep is the song's own, which
+    // keeps the empty audio directory in Git.
+    expect(existsSync(join(root, 'songs/creek.field/audio/.gitkeep'))).toBe(true);
     const files = (name: string) => {
       const dir = join(root, 'songs', `${name}.field`);
       return Object.fromEntries(
         (readdirSync(dir, { recursive: true }) as string[])
-          .filter((f) => !statSync(join(dir, f)).isDirectory())
+          .filter((f) => f.endsWith('.yaml') && !statSync(join(dir, f)).isDirectory())
           .sort()
           .map((f) => [f, readFileSync(join(dir, f), 'utf8').replace(/^(id|created_at): .*$/gm, '$1: ~').replace(name, 'song')]),
       );

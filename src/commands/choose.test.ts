@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Document } from 'yaml';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { check } from './check.js';
-import { scaffoldSong } from './create.js';
+import { createSong, scaffoldSong } from './create.js';
 import { init } from './init.js';
 import { chooseVariant, generateVariants } from './generate.js';
 import { explainLabel } from './build.js';
@@ -19,6 +19,7 @@ import {
   type GenerativeTakes,
 } from '../schema/index.js';
 import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
+import { compactSong, writeCompactSong } from '../testing/compact-song.js';
 
 // Generative requests as project citizens (project-layout.md §1.4, §4):
 // a leaf track carries the request, the takes beside the audio pin the
@@ -32,7 +33,9 @@ let root: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-choose-'));
   init({ dir: root, name: 'test-album' });
-  scaffoldSong(root, 'opener');
+  createSong(root, 'opener');
+  tracks = {};
+  directory = false;
   writeGenerateLeaf('keys', ['fake wav one', 'fake wav two'], { chosen: 1 });
 });
 
@@ -40,23 +43,33 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+// The song's tracks so far, which writeTracks writes again as the
+// package with whatever the test adds.
+let tracks: Record<string, string>;
+// Whether opener is a song directory, for the few tests of what only
+// that layout has (directoryOpener).
+let directory: boolean;
+const songDir = () => join(root, directory ? 'songs/opener' : 'songs/opener.field');
+function writeTracks(more: Record<string, string> = {}, opts: { allowErrors?: boolean } = {}): void {
+  Object.assign(tracks, more);
+  writeCompactSong(root, 'opener', { tracks }, opts);
+}
+
 // A generative leaf with takes on disk, written through the same
-// schema+canonicalize path the command uses: the request in
-// tracks/<name>.yaml, variants in audio/<name>/. `chosen` is settable
-// because some guards below are about the unchosen state, which no
-// command produces — `field generate` chooses its first take — so
-// reaching it means a hand edit.
+// schema+canonicalize path the command uses: the request in the track's
+// part, variants in audio/<name>/. `chosen` is settable because some
+// guards below are about the unchosen state, which no command produces —
+// `field generate` chooses its first take — so reaching it means a hand
+// edit.
 function writeGenerateLeaf(
   name: string,
   variantContents: string[],
   opts: { chosen?: number } = {},
 ): void {
-  const songDir = join(root, 'songs/opener');
-  mkdirSync(join(songDir, 'audio', name), { recursive: true });
-  mkdirSync(join(songDir, 'tracks'), { recursive: true });
+  mkdirSync(join(songDir(), 'audio', name), { recursive: true });
   const variants = variantContents.map((content, i) => {
     const file = `audio/${name}/${i + 1}.wav`;
-    writeFileSync(join(songDir, file), content);
+    writeFileSync(join(songDir(), file), content);
     return {
       file,
       model: 'acestep-v15-turbo',
@@ -65,21 +78,33 @@ function writeGenerateLeaf(
       generated_at: '2026-08-05T21:00:00.000Z',
     };
   });
-  writeFileSync(
-    join(songDir, 'tracks', `${name}.yaml`),
-    `name: ${name}\ninputs:\n  - generative:\n      prompt: warm keys over still water\n` +
-      `      bpm: 96\n      duration_seconds: 10\n      bars: 4\n`,
-  );
   const takes = new Document(
     generativeTakesSchema.parse({ gen: name, ...(opts.chosen !== undefined ? { chosen: opts.chosen } : {}), variants }),
   );
   canonicalizeDocument(takes, generativeTakesOrder);
-  writeFileSync(join(songDir, 'audio', name, TAKES_FILENAME), stringifyDocument(takes));
+  writeFileSync(join(songDir(), 'audio', name, TAKES_FILENAME), stringifyDocument(takes));
+  const request =
+    'inputs:\n  - generative:\n      prompt: warm keys over still water\n      bpm: 96\n      duration_seconds: 10\n      bars: 4\n';
+  if (directory) {
+    mkdirSync(join(songDir(), 'tracks'), { recursive: true });
+    writeFileSync(join(songDir(), 'tracks', `${name}.yaml`), `name: ${name}\n${request}`);
+    return;
+  }
+  // Takes with none chosen are an error the package still holds.
+  writeTracks({ [name]: request }, { allowErrors: opts.chosen === undefined });
+}
+
+// Opener as a song directory holding the same leaf.
+function directoryOpener(): void {
+  rmSync(join(root, 'songs/opener.field'), { recursive: true });
+  directory = true;
+  scaffoldSong(root, 'opener');
+  writeGenerateLeaf('keys', ['fake wav one', 'fake wav two'], { chosen: 1 });
 }
 
 // The fixture's takes file, which most of these tests edit — the request
 // and the takes are separate files (bloom-in-tree.md §7).
-const takesPath = () => join(root, 'songs/opener/audio/keys', TAKES_FILENAME);
+const takesPath = () => join(songDir(), 'audio/keys', TAKES_FILENAME);
 
 function loadedTakes(name = 'keys'): GenerativeTakes {
   const takes = loadProject(root).songs[0]!.genTakes.get(name);
@@ -88,7 +113,7 @@ function loadedTakes(name = 'keys'): GenerativeTakes {
 }
 
 const placementYaml = (source: string) =>
-  `name: piano\ninputs:\n  - id: intro\n    track: ${source}\n    at: 0\n    duration: 960\n`;
+  `inputs:\n  - id: intro\n    track: ${source}\n    at: 0\n    duration: 960\n`;
 
 describe('generative requests in the project model', () => {
   it('loads, validates, and formats canonically', async () => {
@@ -102,7 +127,9 @@ describe('generative requests in the project model', () => {
     // The takes file is a schema-validated project file, so it is fmt's
     // to cover — it was invisible to allFiles until the gen-takes fix,
     // valid YAML in the wrong canonical order sailing through as
-    // "already canonical".
+    // "already canonical". `field fmt` leaves a package's files alone, so
+    // this is a song directory's.
+    directoryOpener();
     const raw = readFileSync(takesPath(), 'utf8');
     // Same data with `gen:` moved to the end — valid, non-canonical.
     writeFileSync(takesPath(), raw.replace('gen: keys\n', '') + 'gen: keys\n');
@@ -111,13 +138,16 @@ describe('generative requests in the project model', () => {
     expect(result.unformatted).toContain('songs/opener/audio/keys/variants.yaml');
   });
 
-  it('diagnoses name/filename mismatch, dangling files, and bad chosen', async () => {
-    const leafPath = join(root, 'songs/opener/tracks/keys.yaml');
-    const leaf = readFileSync(leafPath, 'utf8');
-    writeFileSync(leafPath, leaf.replace('name: keys', 'name: pads'));
+  it('diagnoses a name/filename mismatch', async () => {
+    // A package names each track by its folder, so only a song directory
+    // has a filename to mismatch.
+    directoryOpener();
+    const leafPath = join(songDir(), 'tracks/keys.yaml');
+    writeFileSync(leafPath, readFileSync(leafPath, 'utf8').replace('name: keys', 'name: pads'));
     expect((await check(root)).diagnostics.some((d) => d.message.includes('must match filename'))).toBe(true);
-    writeFileSync(leafPath, leaf);
+  });
 
+  it('diagnoses dangling files and bad chosen', async () => {
     const raw = readFileSync(takesPath(), 'utf8');
     writeFileSync(takesPath(), raw.replace('audio/keys/2.wav', 'audio/keys/missing.wav'));
     expect((await check(root)).diagnostics.some((d) => d.message.includes('file not found'))).toBe(true);
@@ -142,7 +172,7 @@ describe('generative requests in the project model', () => {
   it('rejects variant paths outside audio/<name>/', async () => {
     // choose's repoint and the graph's resolution both assume containment
     // (#18 review, re-based on audio/<name>/ by project-layout.md §1.4).
-    const escapee = join(root, 'songs/opener/escapee.wav');
+    const escapee = join(songDir(), 'escapee.wav');
     writeFileSync(escapee, 'fake wav one');
     const raw = readFileSync(takesPath(), 'utf8');
     writeFileSync(takesPath(), raw.replace('audio/keys/1.wav', 'escapee.wav'));
@@ -154,7 +184,7 @@ describe('generative requests in the project model', () => {
   });
 
   it('check catches variant content drift', async () => {
-    writeFileSync(join(root, 'songs/opener/audio/keys/1.wav'), 'tampered');
+    writeFileSync(join(songDir(), 'audio/keys/1.wav'), 'tampered');
     const result = await check(root);
     expect(
       result.diagnostics.some((d) => d.message.includes('does not match its recorded sha256')),
@@ -180,7 +210,7 @@ describe('generative requests in the project model', () => {
   it('variants are auditionable by number under the gen package', async () => {
     const playables = await resolvePlayables(root, ['//songs/opener/gen:keys-2']);
     expect(playables).toHaveLength(1);
-    expect(playables[0]!.path).toBe(join(root, 'songs/opener/audio/keys/2.wav'));
+    expect(playables[0]!.path).toBe(join(songDir(), 'audio/keys/2.wav'));
   });
 
   it('takes with nothing picked are diagnosed — choose is named', () => {
@@ -197,32 +227,26 @@ describe('generative requests in the project model', () => {
     // placement may reference its track. `check` answers "is this
     // project coherent", not "is this machine ready" — so it stays quiet
     // here and `build` is what refuses.
-    writeFileSync(
-      join(root, 'songs/opener/tracks/topline.yaml'),
-      'name: topline\ninputs:\n  - generative:\n      text: the water knows the way\n',
-    );
-    writeFileSync(join(root, 'songs/opener/tracks/piano.yaml'), placementYaml('topline'));
+    writeTracks({ topline: 'inputs:\n  - generative:\n      text: the water knows the way\n', piano: placementYaml('topline') });
     const result = await check(root);
     expect(result.diagnostics).toEqual([]);
     // Not by accident of the name being unknown: a genuinely unknown
-    // placement is still an error, which is what tells the two apart.
-    writeFileSync(join(root, 'songs/opener/tracks/piano.yaml'), placementYaml('ghost'));
-    expect(
-      (await check(root)).diagnostics.some((d) => d.message.includes('unknown track "ghost"')),
-    ).toBe(true);
+    // placement is still an error, which is what tells the two apart. A
+    // package can't place a track that isn't there, so the song is read
+    // in memory.
+    const { project } = compactSong(root, 'opener', { tracks: { ...tracks, piano: placementYaml('ghost') } });
+    expect(project.diagnostics.some((d) => d.message.includes('unknown track "ghost"'))).toBe(true);
   });
 
   it('a generative entry may not mint an asset\'s name: one directory per claimant', async () => {
-    writeFileSync(join(root, 'songs/opener/audio/keys.wav'), 'recorded keys');
-    writeFileSync(
-      join(root, 'songs/opener/assets.yaml'),
-      `assets:\n  - name: keys\n    file: audio/keys.wav\n    sha256: ${sha256Text('recorded keys')}\n    bytes: ${'recorded keys'.length}\n`,
-    );
-    expect(
-      loadProject(root).diagnostics.some((d) =>
-        d.message.includes('both claim audio/keys/'),
-      ),
-    ).toBe(true);
+    // A package names an asset by its folder, which the takes already
+    // hold, so the clash is read in memory.
+    writeFileSync(join(songDir(), 'audio/keys.wav'), 'recorded keys');
+    const { project } = compactSong(root, 'opener', {
+      tracks,
+      assets: `assets:\n  - name: keys\n    file: audio/keys.wav\n    sha256: ${sha256Text('recorded keys')}\n    bytes: ${'recorded keys'.length}\n`,
+    });
+    expect(project.diagnostics.some((d) => d.message.includes('both claim audio/keys/'))).toBe(true);
   });
 
   it('import pre-flights the namespace: a gen node name refuses', async () => {
@@ -230,6 +254,10 @@ describe('generative requests in the project model', () => {
     // the guard the copy succeeds and check goes red afterwards. The
     // audition labels live in the gen: package and reserve nothing here —
     // an asset named keys-2 claims audio/keys-2/, not audio/keys/.
+    //
+    // A song directory's: importing into a package doesn't pre-flight a
+    // generation's name yet.
+    directoryOpener();
     const src = join(root, 'water.wav');
     writeFileSync(src, 'not really a wav');
     await expect(importAsset(root, 'opener', src, 'keys')).rejects.toThrow('one namespace');
@@ -241,10 +269,8 @@ describe('generative requests in the project model', () => {
   it('generate pre-flights the audition labels its variants would mint', async () => {
     // A generator named other-2 exists, so generating "other" with two
     // variants would mint gen:other-2 as an audition label over it.
-    writeFileSync(
-      join(root, 'songs/opener/tracks/other-2.yaml'),
-      'name: other-2\ninputs:\n  - supercollider:\n      source: keys.scd\n      seed: 1\n      duration: 1\n',
-    );
+    writeFileSync(join(root, 'shared/instruments/keys.scd'), '{ SinOsc.ar(220) }');
+    writeTracks({ 'other-2': 'inputs:\n  - supercollider:\n      source: keys.scd\n      seed: 1\n      duration: 1\n' });
     await expect(
       generateVariants(root, 'other', {
         song: 'opener',
@@ -271,7 +297,7 @@ describe('field choose', () => {
     const project = loadProject(root);
     expect(project.diagnostics).toEqual([]);
     // No ledger entry: the takes file itself pins its variants.
-    expect(project.songs[0]!.assets).toBeUndefined();
+    expect(project.songs[0]!.assets?.data.assets ?? []).toEqual([]);
     expect(loadedTakes('hum').chosen).toBe(1);
     // The rewritten file must still be canonically formatted.
     expect((await check(root)).unformatted).toEqual([]);
@@ -281,9 +307,9 @@ describe('field choose', () => {
     await chooseVariant(root, 'keys', { song: 'opener', variant: 2 });
 
     const playables = await resolvePlayables(root, ['//songs/opener/gen:keys']);
-    expect(playables[0]!.path).toBe(join(root, 'songs/opener/audio/keys/2.wav'));
+    expect(playables[0]!.path).toBe(join(songDir(), 'audio/keys/2.wav'));
 
-    writeFileSync(join(root, 'songs/opener/tracks/piano.yaml'), placementYaml('keys'));
+    writeTracks({ piano: placementYaml('keys') });
     expect(loadProject(root).diagnostics).toEqual([]);
   });
 
@@ -294,7 +320,7 @@ describe('field choose', () => {
     expect(loadedTakes().chosen).toBe(2);
 
     const playables = await resolvePlayables(root, ['//songs/opener/gen:keys']);
-    expect(playables[0]!.path).toBe(join(root, 'songs/opener/audio/keys/2.wav'));
+    expect(playables[0]!.path).toBe(join(songDir(), 'audio/keys/2.wav'));
   });
 
   it('rejects non-slug names before building any path', async () => {
@@ -310,17 +336,15 @@ describe('field choose', () => {
     await expect(chooseVariant(root, 'keys', { song: 'opener', variant: 3 })).rejects.toThrow(
       'variant 3 does not exist',
     );
-    writeFileSync(join(root, 'songs/opener/audio/keys/1.wav'), 'tampered');
+    writeFileSync(join(songDir(), 'audio/keys/1.wav'), 'tampered');
     await expect(chooseVariant(root, 'keys', { song: 'opener', variant: 1 })).rejects.toThrow(
       'refusing to choose',
     );
   });
 
   it('refuses choosing on a supercollider generator', async () => {
-    writeFileSync(
-      join(root, 'songs/opener/tracks/verse.yaml'),
-      'name: verse\ninputs:\n  - supercollider:\n      source: keys.scd\n      seed: 1\n      duration: 1\n',
-    );
+    writeFileSync(join(root, 'shared/instruments/keys.scd'), '{ SinOsc.ar(220) }');
+    writeTracks({ verse: 'inputs:\n  - supercollider:\n      source: keys.scd\n      seed: 1\n      duration: 1\n' });
     await expect(chooseVariant(root, 'verse', { song: 'opener', variant: 1 })).rejects.toThrow(
       'built by a rule, and has no takes to choose',
     );
