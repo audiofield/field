@@ -204,10 +204,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     if (first !== undefined) {
       const data = first.data;
       tempo = fraction(data['tempo']) ?? 120;
-      const m = map(data['meter']);
-      const n = int(m['numerator']);
-      const d = int(m['denominator']);
-      if (n !== undefined && n > 0 && d !== undefined && [1, 2, 4, 8, 16, 32].includes(d)) meter = { numerator: n, denominator: d };
+      meter = recordMeter(data)[0] ?? meter;
       ({ source, start: sourceStart } = origin(data));
       const range = list(data['range']);
       sourceEnd = int(range[1]) ?? Infinity;
@@ -221,11 +218,6 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   // or meter, plays its sources through the full time order, as stretches
   // of song time. A song of one plain addition plays its one stretch as it
   // always has.
-  const order = additions.length > 1 || additions.some((a) => a.data['type'] === 'removal' || a.data['replaces'] !== undefined)
-    ? timeOrder(at, additions, songRate, { tempo, meter }, warn)
-    : undefined;
-  const derive = () =>
-    order !== undefined ? songTimeOf(order, { tempo, meter }, warn) : { tempo: [{ at: 0, bpm: tempo }], meter: [{ at: 0, ...meter }] };
   // field-cli's exact time, a tempo ramp the app plays as steady stretches,
   // holds while the time records are the ones it was written beside; once
   // the app edits the time, the records say what plays.
@@ -237,14 +229,19 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       return '';
     }
   });
-  const kept =
-    Array.isArray(exact['tempo']) && Array.isArray(exact['meter']) && songFile['time_sha256'] === timeHash(records)
-      ? (exact as { tempo: { at: number; bpm: number }[]; meter: MeterEvent[] })
-      : undefined;
-  if (kept === undefined && songFile['time_sha256'] !== undefined) {
+  const current = songFile['time_sha256'] === timeHash(records);
+  const kept = current ? validTime(exact) : undefined;
+  if (!current && songFile['time_sha256'] !== undefined) {
     warn('song.yaml', "keeps a tempo ramp for time records the app has since changed, so the song plays the records' steady tempos");
+  } else if (current && kept === undefined) {
+    warn('song.yaml', "keeps a tempo ramp that isn't a tempo and meter field-cli can play, so the song plays the records' steady tempos");
   }
-  const songTime = kept ?? derive();
+  const order = additions.length > 1 || additions.some((a) => a.data['type'] === 'removal' || a.data['replaces'] !== undefined)
+    ? timeOrder(at, additions, songRate, { tempo, meter }, kept, warn)
+    : undefined;
+  const songTime =
+    kept ??
+    (order !== undefined ? songTimeOf(order, { tempo, meter }, warn) : { tempo: [{ at: 0, bpm: tempo }], meter: [{ at: 0, ...meter }] });
 
   // A position on the source, in flicks, as the song positions it plays
   // at: outside the addition's range it plays nowhere, and in doubled bars
@@ -257,25 +254,34 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         : [];
   // A bar as a position on a source, through the song's own maps, where
   // the stretch that plays it is on that source.
-  const songBars = order !== undefined ? { tempo: new TempoMap(songTime.tempo, FLICKS_PER_SECOND), meter: new MeterMap(songTime.meter) } : undefined;
-  const barOnSource = (position: number[], onSource: string): number | undefined => {
+  const songBars = { tempo: new TempoMap(songTime.tempo, FLICKS_PER_SECOND), meter: new MeterMap(songTime.meter) };
+  // A bar as flicks from the song's start, through the song's own maps,
+  // which hold a kept tempo ramp as the build plays it.
+  const barFlicks = (position: number[]): number | undefined => {
     try {
-      const onSong = Math.round(songBars!.tempo.ticksToSamples(songBars!.meter.positionTicks(position[0]!, position[1] ?? 1, position[2] ?? 1)));
-      const there = order!.sourcePositionAt(BigInt(onSong));
+      return Math.round(songBars.tempo.ticksToSamples(songBars.meter.positionTicks(position[0]!, position[1] ?? 1, position[2] ?? 1)));
+    } catch {
+      return undefined;
+    }
+  };
+  const barOnSource = (position: number[], onSource: string): number | undefined => {
+    const onSong = barFlicks(position);
+    try {
+      const there = onSong !== undefined ? order!.sourcePositionAt(BigInt(onSong)) : undefined;
       return there !== undefined && there.source === onSource ? Number(there.position) : undefined;
     } catch {
       return undefined;
     }
   };
   // A notes part's length as song time from where it starts in the song,
-  // through its track's tempo and meter there: the track's own time where it
-  // has one, as the build plays it, and the song's otherwise.
+  // through its track's tempo and meter from there, a bar at a time in the
+  // meter that holds at it, as the build plays it: the track's own time
+  // where it has one, and the song's otherwise.
   const notesClockAt = (songStart: number, own?: TrackTime): NotesClock => {
-    const tempoMap = own?.tempo !== undefined ? new TempoMap(own.tempo, FLICKS_PER_SECOND) : songBars!.tempo;
-    const meters = own?.meter ?? songTime.meter;
+    const tempoMap = own?.tempo !== undefined ? new TempoMap(own.tempo, FLICKS_PER_SECOND) : songBars.tempo;
+    const bars = own?.meter !== undefined ? new MeterMap(own.meter) : songBars.meter;
     const from = tempoMap.samplesToTicks(songStart);
-    const held = [...meters].reverse().find((e) => e.at <= from) ?? meters[0]!;
-    return { meter: held, flicksOf: (ticks) => tempoMap.ticksToSamples(from + ticks) - songStart };
+    return { bars, from, flicksOf: (ticks) => tempoMap.ticksToSamples(from + ticks) - songStart };
   };
   // Where each source plays, as spans of song frames at a rate.
   const spanCache = new Map<string, SongSpan[]>();
@@ -293,18 +299,6 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       spanCache.set(key, spans);
     }
     return spans;
-  };
-
-  // A position in bars, beats, and ticks, as flicks from the song's start,
-  // through the song's one tempo and meter.
-  const barTempo = new TempoMap([{ at: 0, bpm: tempo }], FLICKS_PER_SECOND);
-  const barMeter = new MeterMap([{ at: 0, ...meter } as MeterEvent]);
-  const barFlicks = (position: number[]): number | undefined => {
-    try {
-      return Math.round(barTempo.ticksToSamples(barMeter.positionTicks(position[0]!, position[1] ?? 1, position[2] ?? 1)));
-    } catch {
-      return undefined;
-    }
   };
 
   const song: Yaml = {
@@ -855,15 +849,43 @@ function joinRuns<T extends { sourceStart: bigint; sourceEnd: bigint; songStart:
   return runs;
 }
 
+// A time record's meter, where it holds one a meter can be.
+function recordMeter(data: Yaml): { numerator: number; denominator: number }[] {
+  const m = map(data['meter']);
+  const n = int(m['numerator']);
+  const d = int(m['denominator']);
+  return n !== undefined && n > 0 && d !== undefined && [1, 2, 4, 8, 16, 32].includes(d) ? [{ numerator: n, denominator: d }] : [];
+}
+
+// A song's tempo and meter maps, in ticks.
+type SongTime = { tempo: { at: number; bpm: number }[]; meter: MeterEvent[] };
+
+// A song's exact `time:`, where it is a tempo map and a meter map the
+// build can play.
+function validTime(value: Yaml): SongTime | undefined {
+  const time = ownTime(value);
+  return time?.tempo !== undefined && time.meter !== undefined ? (value as SongTime) : undefined;
+}
+
 // A track's own tempo and meter, from its record's `time:`, each where the
-// schema reads it, so the track keeps the song's where it gives none.
+// schema reads it and it makes a map, so the track keeps the song's where
+// it gives none.
 type TrackTime = { tempo?: { at: number; bpm: number }[]; meter?: MeterEvent[] };
 function ownTime(value: unknown): TrackTime | undefined {
   const parsed = trackSchema.shape.time.safeParse(value);
   if (!parsed.success || parsed.data === undefined) return undefined;
+  const makes = (build: () => unknown): boolean => {
+    try {
+      build();
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const { tempo, meter } = parsed.data;
   return {
-    ...(parsed.data.tempo !== undefined ? { tempo: parsed.data.tempo } : {}),
-    ...(parsed.data.meter !== undefined ? { meter: parsed.data.meter } : {}),
+    ...(tempo !== undefined && makes(() => new TempoMap(tempo, FLICKS_PER_SECOND)) ? { tempo } : {}),
+    ...(meter !== undefined && makes(() => new MeterMap(meter)) ? { meter } : {}),
   };
 }
 
@@ -909,7 +931,7 @@ function renderFacts(
     // past the last note for the voices to release.
     const file = readYaml(at(`notes/${notes}.yaml`)) ?? {};
     const own = num(file['sample_rate']);
-    const length = notesTicks(file, clock.meter);
+    const length = notesTicks(file, clock.bars, clock.from);
     if (length !== undefined) {
       const flicks = (own !== undefined && own > 0 ? (length * FLICKS_PER_SECOND) / own : clock.flicksOf(length)) + RELEASE_TAIL_SECONDS * FLICKS_PER_SECOND;
       render = { frames: Math.round((flicks * trackRate) / FLICKS_PER_SECOND), rate: trackRate };
@@ -927,15 +949,16 @@ function renderFacts(
     const notes = file !== undefined ? readYaml(at(file)) : undefined;
     if (notes !== undefined) {
       const own = num(notes['sample_rate']);
-      const length = notesTicks(notes, clock.meter);
       const ticks = int(row['started_at_ticks']);
-      const lead =
-        own === undefined && ticks !== undefined
-          ? clock.flicksOf(ticks)
-          : (((int(row['started_at_samples']) ?? 0) - (int(row['latency']) ?? 0)) * FLICKS_PER_SECOND) / trackRate;
+      const inTicks = own === undefined && ticks !== undefined;
+      // A take in ticks resolves from where it starts, which is its own
+      // bars' start; its end is then that far through the track's tempo.
+      const length = notesTicks(notes, clock.bars, clock.from + (inTicks ? ticks : 0));
+      const lead = inTicks ? 0 : (((int(row['started_at_samples']) ?? 0) - (int(row['latency']) ?? 0)) * FLICKS_PER_SECOND) / trackRate;
       if (length !== undefined) {
-        const flicks =
-          lead + (own !== undefined && own > 0 ? (length * FLICKS_PER_SECOND) / own : clock.flicksOf(length)) + RELEASE_TAIL_SECONDS * FLICKS_PER_SECOND;
+        const played =
+          own !== undefined && own > 0 ? (length * FLICKS_PER_SECOND) / own : clock.flicksOf((inTicks ? ticks : 0) + length);
+        const flicks = lead + played + RELEASE_TAIL_SECONDS * FLICKS_PER_SECOND;
         render = { frames: Math.max(0, Math.round((flicks * trackRate) / FLICKS_PER_SECOND)), rate: trackRate };
       }
     }
@@ -948,41 +971,54 @@ function renderFacts(
   return { rate: render.rate, flicks: Math.round((Math.max(0, render.frames - read) * FLICKS_PER_SECOND) / render.rate) };
 }
 
-// How a notes part's musical length becomes song time: the meter its
-// bars count in, and its ticks as flicks from where the part starts.
+// How a notes part's musical length becomes song time: its bars and beats,
+// each counted in the meter that holds where it falls, as a meter map
+// spans them; the tick on its track where the part starts; and its ticks
+// as flicks from there.
 interface NotesClock {
-  meter: { numerator: number; denominator: number };
+  bars: { spanTicks: (from: number, span: number[]) => number };
+  from: number;
   flicksOf: (ticks: number) => number;
 }
 
-// A notes file's length in ticks: its `length`, or, left out, where its
-// last note ends, as a notes file documents.
-function notesTicks(file: Yaml, meter: { numerator: number; denominator: number }): number | undefined {
-  if (file['length'] !== undefined) return spanTicks(file['length'], meter);
+// A notes file's length in ticks from `from`, where it is placed: its
+// `length`, or, left out, where its last note ends, as a notes file
+// documents and the build resolves it.
+function notesTicks(file: Yaml, bars: NotesClock['bars'], from: number): number | undefined {
+  if (file['length'] !== undefined) return spanTicks(file['length'], bars, from);
   const ends = list(file['notes']).map((raw) => {
     const note = map(raw);
-    const start = positionTicks(note['at'], meter);
-    const length = spanTicks(note['length'], meter);
+    const start = positionTicks(note['at'], bars, from);
+    const length = start !== undefined ? spanTicks(note['length'], bars, from + start) : undefined;
     return start !== undefined && length !== undefined ? start + length : undefined;
   });
   return ends.length > 0 && ends.every((e) => e !== undefined) ? Math.max(...(ends as number[])) : undefined;
 }
 
-// A position in ticks, or as bar, beat, and tick, each counted from 1.
-function positionTicks(at: unknown, meter: { numerator: number; denominator: number }): number | undefined {
+// A position in ticks after `from`, or as bar, beat, and tick, each
+// counted from 1: whole bars from `from`, then beats and ticks in the bar
+// that reaches.
+function positionTicks(at: unknown, bars: NotesClock['bars'], from: number): number | undefined {
   if (int(at) !== undefined) return int(at);
   if (!Array.isArray(at) || at.length === 0 || !at.every((v) => Number.isSafeInteger(v) && (v as number) >= 1)) return undefined;
   const [bar, beat = 1, tick = 1] = at as number[];
-  return spanTicks([bar! - 1, beat - 1, tick - 1], meter);
+  const barStart = bars.spanTicks(from, [bar! - 1]);
+  return barStart + bars.spanTicks(from + barStart, [0, beat - 1, tick - 1]);
 }
 
-// A length in ticks, or as bars, beats, and ticks in a meter.
-function spanTicks(length: unknown, meter: { numerator: number; denominator: number }): number | undefined {
+// A length in ticks, or as bars, beats, and ticks from `from`.
+function spanTicks(length: unknown, bars: NotesClock['bars'], from: number): number | undefined {
   if (int(length) !== undefined) return int(length);
   if (!Array.isArray(length) || length.length === 0 || !length.every((v) => Number.isSafeInteger(v) && (v as number) >= 0)) return undefined;
-  const [bars, beats = 0, ticks = 0] = length as number[];
-  const beat = (PPQ * 4) / meter.denominator;
-  return bars! * beat * meter.numerator + beats * beat + ticks;
+  return bars.spanTicks(from, length as number[]);
+}
+
+// Bars and beats no shorter than any of these meters' wherever they fall,
+// for a reach that has to hold before it is known where a part starts.
+function longestBars(meters: { numerator: number; denominator: number }[]): NotesClock['bars'] {
+  const bar = Math.max(...meters.map((m) => (m.numerator * PPQ * 4) / m.denominator));
+  const beat = Math.max(...meters.map((m) => (PPQ * 4) / m.denominator));
+  return { spanTicks: (_from, [bars = 0, beats = 0, ticks = 0]) => bars * bar + beats * beat + ticks };
 }
 
 // The song's time order from its records, with the extent each source
@@ -993,12 +1029,19 @@ function timeOrder(
   additions: { id: string; data: Yaml }[],
   songRate: number,
   first: { tempo: number; meter: { numerator: number; denominator: number } },
+  kept: SongTime | undefined,
   warn: Report,
 ): SongOrder {
   // Before the order exists, a notes part's length counts at the slowest
-  // tempo any record holds, so its reach is never short of where it plays.
-  const slowest = Math.min(first.tempo, ...additions.map((a) => fraction(a.data['tempo']) ?? first.tempo));
-  const bound: NotesClock = { meter: first.meter, flicksOf: (ticks) => (ticks * 60 * FLICKS_PER_SECOND) / (slowest * PPQ) };
+  // tempo its track plays at and in the longest bars it counts, so its
+  // reach is never short of where it plays: the track's own time where it
+  // has one, and otherwise any the song's records or its kept ramp hold.
+  const songTempos = [first.tempo, ...additions.map((a) => fraction(a.data['tempo']) ?? first.tempo), ...(kept?.tempo.map((e) => e.bpm) ?? [])];
+  const songMeters = [first.meter, ...additions.flatMap((a) => recordMeter(a.data)), ...(kept?.meter ?? [])];
+  const boundFor = (own: TrackTime | undefined): NotesClock => {
+    const slowest = Math.min(...(own?.tempo?.map((e) => e.bpm) ?? songTempos));
+    return { bars: longestBars(own?.meter ?? songMeters), from: 0, flicksOf: (ticks) => (ticks * 60 * FLICKS_PER_SECOND) / (slowest * PPQ) };
+  };
   const records: TimeRecord[] = [];
   for (const { id, data } of additions) {
     const record = parseTimeRecord(id, data);
@@ -1016,12 +1059,14 @@ function timeOrder(
     if (now === undefined || BigInt(end) > now) extent.set(onSource, BigInt(end));
   };
   for (const track of folders(at('tracks'))) {
+    const record = readYaml(at(`tracks/${track}/track.yaml`)) ?? {};
+    const own = num(record['rate']);
+    const trackRate = own !== undefined && RATES.has(own) ? own : songRate;
+    const bound = boundFor(ownTime(record['time']));
     for (const id of yamlNames(at(`tracks/${track}/parts`))) {
       const part = readYaml(at(`tracks/${track}/parts/${id}.yaml`)) ?? {};
       const start = int(part['at']) ?? 0;
       // A generated part with no window of its own plays its whole render.
-      const own = num(readYaml(at(`tracks/${track}/track.yaml`))?.['rate']);
-      const trackRate = own !== undefined && RATES.has(own) ? own : songRate;
       const length = int(part['duration']) ?? (part['comp'] === undefined ? renderFacts(at, track, part, trackRate, bound).flicks : undefined);
       reach(str(part['source']) ?? 's1', start + (length ?? 0));
     }

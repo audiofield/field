@@ -446,6 +446,36 @@ describe('reading a song package', () => {
       expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, 6 * 48000 + 4 * 48000]]);
     });
 
+    it("measures a notes part's bars through each meter its track's own time changes to", () => {
+      // 60 on the track, 4/4 for bar 1 and 16/4 from bar 2: a note two
+      // bars long is 4 s and then 16 s.
+      write(
+        'tracks/track-2/track.yaml',
+        'name: track-2\ninstrument: pad\ntime:\n  tempo:\n    - { at: 0, bpm: 60 }\n  meter:\n    - { at: 0, numerator: 4, denominator: 4 }\n    - { at: 3840, numerator: 16, denominator: 4 }\n',
+      );
+      lane('master', 'track-2', 'position: 2\n');
+      write('notes/long.yaml', 'notes:\n  - {at: [1], length: [2], note: C3}\ncontrols: []\nbends: []\n');
+      write('tracks/track-2/parts/track-2.yaml', 'entry:\n  notes: long\n  anchor: absolute\n  at: 0\n');
+      write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(30 * RATE)}, ${f(31 * RATE)}]\n`);
+      write('markers/after.yaml', `start: { source: s1, position: ${f(40 * RATE)} }\n`);
+      // On past the note for the voices' 4 s release.
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[0, (20 + 4) * RATE]]);
+    });
+
+    it("bounds a notes part by its track's own slower tempo, so a cut within its reach still cuts it", async () => {
+      // 60 on the track against the song's 120: 32 beats are 32 s there,
+      // and a cut at 25 s falls inside them.
+      write('tracks/track-2/track.yaml', 'name: track-2\ninstrument: pad\ntime:\n  tempo:\n    - { at: 0, bpm: 60 }\n');
+      lane('master', 'track-2', 'position: 2\n');
+      write('notes/long.yaml', 'notes:\n  - {at: 0, length: 30720, note: C3}\ncontrols: []\nbends: []\n');
+      write('tracks/track-2/parts/track-2.yaml', 'entry:\n  notes: long\n  anchor: absolute\n  at: 0\n');
+      write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(25 * RATE)}, ${f(26 * RATE)}]\n`);
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[0, 25 * RATE]]);
+      expect(await messages()).toContain(
+        "songs/creek.field/tracks/track-2/parts/track-2.yaml: warning: crosses where the song's time cuts or repeats it, which this Field plays only up to the first edit",
+      );
+    });
+
     it("skips a generated window's cut start in its render's own frames, and reaches its whole render", async () => {
       write('tracks/track-2/track.yaml', 'name: track-2\n');
       lane('master', 'track-2', 'position: 2\n');
@@ -916,6 +946,20 @@ describe('reading a song package', () => {
       expect(await messages()).toEqual([
         "songs/creek.field/song.yaml: warning: keeps a tempo ramp for time records the app has since changed, so the song plays the records' steady tempos",
       ]);
+    });
+
+    it('places a part anchored to its bar through a kept tempo ramp', () => {
+      write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n');
+      const hash = timeHash([readFileSync(join(pkg, 'time/a.yaml'), 'utf8')]);
+      const ramp = { tempo: [{ at: 0, bpm: 120, ramp: 'linear' }, { at: 7680, bpm: 60 }], meter: [{ at: 0, numerator: 4, denominator: 4 }] };
+      write('song.yaml', `name: creek\nversion: 16\nrate: 48000\ntime: ${JSON.stringify(ramp)}\ntime_sha256: ${hash}\n`);
+      take('take-1', 6000, () => 0.25);
+      write('tracks/track-1/track.yaml', 'name: track-1\n');
+      write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(6000)}\n`);
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [2]\nat: ${f(100)}\nduration: ${f(4000)}\n`);
+      lane('master', 'track-1');
+      // Four beats slowing from 120 by 7.5 a beat: 8 ln(4/3) s.
+      expect(audio('track-1')[0]).toMatchObject({ at: Math.round(8 * Math.log(4 / 3) * RATE), duration: 4000 });
     });
 
     describe('a MIDI take', () => {

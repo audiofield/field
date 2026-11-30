@@ -608,4 +608,9 @@ can write them: a track's own `time:` in `track.yaml`, a part's `pan` and
 `pan_law`, a song's exact `time:` beside `time_sha256` for a tempo ramp,
 and a MIDI take as the app's take of `kind: midi`, which the Field app is
 to skip rather than open the song read-only. A notes part on a track with
-its own time is measured by that time, as the build plays it.
+its own time is measured by that time, as the build plays it: by its
+tempo, and bar by bar through its meter changes. Before the song's time
+order exists, the reach that sets how far a source plays counts such a
+part at the slowest tempo and in the longest bars its track holds, so a
+cut inside its notes still cuts it. A kept tempo ramp places bar-anchored
+parts as well as notes, in a song of one record as in one of several.
