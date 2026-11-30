@@ -1,0 +1,117 @@
+{
+ "version": 1,
+ "name": "Song package playback",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 266,
+  "title": "Join a looped part's repetitions as the Field app does: with no fade when its loop has none, and otherwise crossfading for its fade",
+  "head": "50aba275e025ce1523d843b022cb8d4738553cdd",
+  "headRef": "loop-seams",
+  "base": "9e2d42523d58e947f1da3811ab8baada1f4df59d",
+  "baseRef": "time-order",
+  "basePr": 265
+ },
+ "overview": {
+  "summary": [
+   "A song package stores audio as parts that place takes or comps on a track. A comp groups takes and other parts; a loop repeats one placement. The package reader previously applied ordinary 5 ms fades between repetitions, producing dips even when the loop requested no fade.",
+   "The reader now uses the loop’s own fade when creating audio windows, the continuous spans of files consumed by playback and builds. A zero fade joins repetitions directly; a positive fade overlaps them while the earlier repetition reads farther into its source file.",
+   "Each expanded loop now gets a distinct identity from a counter. That identity follows its selected audio, preventing a hidden loop from supplying fades for another placement of the same take. The original and nested ownership controls both pass with independent valid packages and native output. The current head has a clean review; all 249 focused tests pass.",
+   "Section 9.10 now records the isolation rule as decided on 2026-11-30: a hidden loop must not change selected audio, and the app is to adopt the same rule. The CLI implements that decision. Songs with hidden loops can still differ between the two programs until the app transition is complete."
+  ],
+  "cards": [
+   {
+    "id": "fade-rules",
+    "title": "How a repetition meets the next",
+    "html": "<ul class=\"tight\"><li><b>No loop fade:</b> join repetitions without fades at their shared boundary.</li><li><b>Positive loop fade:</b> crossfade for the requested length, capped at half the next audio run and the source audio remaining after the boundary.</li><li><b>No room to overlap:</b> use the ordinary seam rule.</li><li><b>Envelope shape:</b> Field keeps linear fades.</li></ul>"
+   },
+   {
+    "id": "review-controls",
+    "title": "Ownership controls now pass",
+    "html": "<ul class=\"tight\"><li><b>Top-level hidden loop:</b> adding it preserves selected windows and native output.</li><li><b>Nested loops of one take:</b> the selected loop keeps its zero-fade 100-frame windows when a hidden muted comp requests a 10-frame fade. Native samples at frames 100 and 105 stay at 0.25.</li><li><b>Base comparison:</b> adding the hidden loop also preserves the base output; the new head additionally removes the ordinary fades at the selected repetition joins.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "loop-boundaries",
+   "title": "Associate repetition boundaries with selected loops",
+   "kicker": "Each selected audio piece carries the loop that supplies its seam rules.",
+   "intro": [
+    "The arrangement reader expands parts into repetitions, then resolves overlap so the last-raised part plays. An audio window is a continuous span of one selected take. The final window pass uses the recorded loop boundary to extend the earlier window and apply matching fades.",
+    "A counter on the track’s lowering state gives every expanded loop a distinct identity, including two comps that loop the same take at the same frame. Descendant audio pieces carry that identity, and the seam pass accepts metadata from a loop present on one side. A join with no fade requires the same loop on both sides."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/arrangement.ts",
+     "note": "Tracks each loop through expansion and chooses its fade after resolving which audio plays.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 195,
+       "text": "Independent native controls confirm that both reported ownership cases are fixed: adding a fully hidden loop leaves selected windows and samples unchanged, including when two different comps loop the same take at the same frame. The earlier finding is fixed and resolved."
+      },
+      {
+       "kind": "context",
+       "text": "The earlier follow-up remains separate: an imported repetition that reaches its file end before an internal silence gap still has no outgoing fade. Base/head controls confirm that this first-gap behavior predates the change."
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.ts",
+     "note": "Creates fresh loop-boundary collections for each track’s arrangement lowering.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 686,
+       "text": "Traced the single playedWindows caller: each track receives fresh maps, so metadata does not persist between tracks or project loads."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "contract-and-tests",
+   "title": "Check repetition joins and document the isolation decision",
+   "kicker": "Four regression cases cover the loop fade and both ownership reports.",
+   "intro": [
+    "The package-reader tests check repetitions with no fade, a 10-frame crossfade, a lower loop hidden under nonlooping parts, and two comps looping the same take at the same frame. All four pass. Independent valid-package controls verify both ownership cases through the native renderer.",
+    "The living project model describes repetition joins. Section 9.10 of the song-packages plan records the decision that both programs isolate a loop’s seam metadata to audio that actually plays. The CLI implements that rule; the app transition remains. The plan stays in progress."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/read.test.ts",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 728,
+       "text": "The new nested same-take regression test passes, and independent native output preserves the same 0.25 samples with and without the hidden loop. The focused package/time/live/stem run passes all 249 tests."
+      }
+     ]
+    },
+    {
+     "path": "docs/project-model.md",
+     "checks": [
+      {
+       "kind": "context",
+       "line": 182,
+       "text": "The saved-package contract now distinguishes the loop’s own fade from the ordinary 5 ms seam fade."
+      }
+     ]
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "checks": [
+      {
+       "kind": "context",
+       "line": 540,
+       "text": "Section 9.10 records the 2026-11-30 decision that both programs isolate hidden-loop seams. The CLI implements it; the app transition remains."
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
