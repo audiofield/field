@@ -5,9 +5,10 @@ import { readWavHeader } from '../audio/wav.js';
 import { isSlug } from '../ids.js';
 import { SONG_OUTPUT_NAME } from '../labels.js';
 import { labelName } from '../schema/common.js';
+import { trackSchema } from '../schema/index.js';
 import { playedWindows, type Audio, type Comp, type Loop, type Pick, type Placement, type SongSpan } from './arrangement.js';
 import { cableName, SEND_GAIN } from './cable.js';
-import { parseTimeRecord, songOrder, songPieces, type SongOrder, type TimeRecord } from './time.js';
+import { parseTimeRecord, songOrder, songPieces, timeHash, type SongOrder, type TimeRecord } from './time.js';
 import { PPQ, RELEASE_TAIL_SECONDS } from '../constants.js';
 import { CHANNEL_BANDS, eqInsert, MASTER_BANDS } from './eq.js';
 import { MeterMap, TempoMap, type MeterEvent } from '../time/tempo.js';
@@ -223,8 +224,27 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   const order = additions.length > 1 || additions.some((a) => a.data['type'] === 'removal' || a.data['replaces'] !== undefined)
     ? timeOrder(at, additions, songRate, { tempo, meter }, warn)
     : undefined;
-  const songTime =
+  const derive = () =>
     order !== undefined ? songTimeOf(order, { tempo, meter }, warn) : { tempo: [{ at: 0, bpm: tempo }], meter: [{ at: 0, ...meter }] };
+  // field-cli's exact time, a tempo ramp the app plays as steady stretches,
+  // holds while the time records are the ones it was written beside; once
+  // the app edits the time, the records say what plays.
+  const exact = map(songFile['time']);
+  const records = yamlNames(at('time')).map((id) => {
+    try {
+      return readFileSync(at(`time/${id}.yaml`), 'utf8');
+    } catch {
+      return '';
+    }
+  });
+  const kept =
+    Array.isArray(exact['tempo']) && Array.isArray(exact['meter']) && songFile['time_sha256'] === timeHash(records)
+      ? (exact as { tempo: { at: number; bpm: number }[]; meter: MeterEvent[] })
+      : undefined;
+  if (kept === undefined && songFile['time_sha256'] !== undefined) {
+    warn('song.yaml', "keeps a tempo ramp for time records the app has since changed, so the song plays the records' steady tempos");
+  }
+  const songTime = kept ?? derive();
 
   // A position on the source, in flicks, as the song positions it plays
   // at: outside the addition's range it plays nowhere, and in doubled bars
@@ -248,11 +268,14 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     }
   };
   // A notes part's length as song time from where it starts in the song,
-  // through the song's own tempo and meter there.
-  const notesClockAt = (songStart: number): NotesClock => {
-    const from = songBars!.tempo.samplesToTicks(songStart);
-    const held = [...songTime.meter].reverse().find((e) => e.at <= from) ?? songTime.meter[0]!;
-    return { meter: held, flicksOf: (ticks) => songBars!.tempo.ticksToSamples(from + ticks) - songStart };
+  // through its track's tempo and meter there: the track's own time where it
+  // has one, as the build plays it, and the song's otherwise.
+  const notesClockAt = (songStart: number, own?: TrackTime): NotesClock => {
+    const tempoMap = own?.tempo !== undefined ? new TempoMap(own.tempo, FLICKS_PER_SECOND) : songBars!.tempo;
+    const meters = own?.meter ?? songTime.meter;
+    const from = tempoMap.samplesToTicks(songStart);
+    const held = [...meters].reverse().find((e) => e.at <= from) ?? meters[0]!;
+    return { meter: held, flicksOf: (ticks) => tempoMap.ticksToSamples(from + ticks) - songStart };
   };
   // Where each source plays, as spans of song frames at a rate.
   const spanCache = new Map<string, SongSpan[]>();
@@ -336,6 +359,15 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     }
     if (!isSlug(id)) {
       warn(`audio/${id}/audio.yaml`, `"${id}" is not a name Field can place`);
+      continue;
+    }
+    // A MIDI take is a take of kind midi, its file the notes a record
+    // entry plays through the track's instrument: in the ledger, where its
+    // entry's takes find it, and never placed as audio.
+    if (type === 'take' && rec['kind'] === 'midi') {
+      if (str(rec['sha256']) !== undefined && int(rec['bytes']) !== undefined) {
+        assets.push({ name: id, file, sha256: rec['sha256'], bytes: rec['bytes'] });
+      }
       continue;
     }
     // A file's facts are trusted only when each is one a file can have, so
@@ -428,7 +460,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   // other, at its `at`, and plays where a stretch plays that: nowhere in a
   // cut, and in doubled bars only the first time, since a generator
   // placed twice would need a second name, and its takes go by its name.
-  const trackGenerated = (trackId: string, rate: number): Yaml[] =>
+  const trackGenerated = (trackId: string, rate: number, own: TrackTime | undefined): Yaml[] =>
     yamlNames(at(`tracks/${trackId}/parts`))
       .filter((id) => winners.get(id) === `tracks/${trackId}/parts/${id}.yaml`)
       .map((id) => ({ file: `tracks/${trackId}/parts/${id}.yaml`, data: readYaml(at(`tracks/${trackId}/parts/${id}.yaml`)) ?? {} }))
@@ -443,7 +475,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         const start = framesOf(from, rate);
         // With no window of its own, it reaches as far as its render does by
         // its current recipe, where the package says how far that is.
-        const clock = notesClockAt(songFlicks(str(data['source']) ?? 's1', from)[0] ?? 0);
+        const clock = notesClockAt(songFlicks(str(data['source']) ?? 's1', from)[0] ?? 0, own);
         const inferred = length === undefined ? renderFacts(at, trackId, data, rate, clock).flicks : undefined;
         const end =
           length !== undefined ? framesOf(from + length, rate) : inferred !== undefined ? framesOf(from + inferred, rate) : Number.MAX_SAFE_INTEGER;
@@ -501,13 +533,15 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     const inserts = channelInserts(at, `tracks/${id}`, false, warn, error, sends, insertOrigins);
     const lanes = lanesOf(id, id);
     const audioInputs = trackAudio(id, rate);
-    const generated = trackGenerated(id, rate);
+    const generated = trackGenerated(id, rate, ownTime(record['time']));
     out.push({
       path,
       data: {
         name: id,
         ...(ownRate !== undefined && ownRate !== songRate ? { rate: ownRate } : {}),
         ...(record['instrument'] !== undefined ? { instrument: record['instrument'] } : {}),
+        // field-cli's own time on the track, which the app reads past.
+        ...(record['time'] !== undefined ? { time: record['time'] } : {}),
         inserts,
         inputs: [...lanes, ...audioInputs, ...generated],
       },
@@ -661,6 +695,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     const sourceOf = new Map<string, string>();
     const spansOf = (p: Placement): SongSpan[] =>
       order !== undefined ? spansOn(sourceOf.get(p.id) ?? 's1', rate) : [{ shift: 0, lo: 0, hi: songEndFrames }];
+    const panOf = new Map<string, { pan: number; law: 'equal_power' | undefined }>();
     const parts: { raised: [number, string, string]; p: Placement; over: Pick[]; fades: [number, number] }[] = [];
     for (const id of yamlNames(at(`tracks/${trackId}/parts`))) {
       if (winners.get(id) !== `tracks/${trackId}/parts/${id}.yaml`) continue;
@@ -693,6 +728,10 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         warn(file, `is anchored to bar ${bar.join('.')}, which the song's meter doesn't have, so it plays at its \`at\``);
       }
       const onSong = atBar ?? (int(data['at']) ?? 0) - (order === undefined ? sourceStart : 0);
+      // field-cli's own pan inside the track, which the app plays without.
+      if (num(data['pan']) !== undefined && num(data['pan']) !== 0) {
+        panOf.set(id, { pan: num(data['pan'])!, law: data['pan_law'] === 'equal_power' ? 'equal_power' : undefined });
+      }
       const raised = map(data['raised']);
       const stamp = Date.parse(String(raised['at']));
       parts.push({
@@ -788,12 +827,25 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
           ...(w.gainDb !== 0 ? { gain_db: w.gainDb } : {}),
           ...(w.fadeIn > 0 ? { fade_in: w.fadeIn } : {}),
           ...(w.fadeOut > 0 ? { fade_out: w.fadeOut } : {}),
+          ...(panOf.has(w.part) ? { pan: panOf.get(w.part)!.pan, ...(panOf.get(w.part)!.law ? { pan_law: 'equal_power' } : {}) } : {}),
         };
       });
   }
 }
 
 const isOne = (f: { numerator: bigint; denominator: bigint }) => f.numerator === f.denominator;
+
+// A track's own tempo and meter, from its record's `time:`, each where the
+// schema reads it, so the track keeps the song's where it gives none.
+type TrackTime = { tempo?: { at: number; bpm: number }[]; meter?: MeterEvent[] };
+function ownTime(value: unknown): TrackTime | undefined {
+  const parsed = trackSchema.shape.time.safeParse(value);
+  if (!parsed.success || parsed.data === undefined) return undefined;
+  return {
+    ...(parsed.data.tempo !== undefined ? { tempo: parsed.data.tempo } : {}),
+    ...(parsed.data.meter !== undefined ? { meter: parsed.data.meter } : {}),
+  };
+}
 
 // What a generated entry's render is, where the package says, by its
 // current recipe before any render a build bounced, which names the
@@ -841,6 +893,31 @@ function renderFacts(
     if (length !== undefined) {
       const flicks = (own !== undefined && own > 0 ? (length * FLICKS_PER_SECOND) / own : clock.flicksOf(length)) + RELEASE_TAIL_SECONDS * FLICKS_PER_SECOND;
       render = { frames: Math.round((flicks * trackRate) / FLICKS_PER_SECOND), rate: trackRate };
+    }
+  }
+  if (render === undefined && entry['record'] !== undefined) {
+    // A MIDI take's render starts where the take does, after the part's
+    // start: by its ticks through the tempo where the part plays, or, for
+    // a take in samples, by its start less its latency. So the part
+    // reaches that far past its start, and the render's own length on.
+    const takes = readYaml(at(`audio/${name}/takes.yaml`)) ?? {};
+    const chosen = str(takes['chosen']);
+    const row = map(list(takes['takes']).find((t) => chosen !== undefined && str(map(t)['asset']) === chosen));
+    const file = chosen !== undefined ? resolveFile(str(readYaml(at(`audio/${chosen}/audio.yaml`))?.['file']), chosen) : undefined;
+    const notes = file !== undefined ? readYaml(at(file)) : undefined;
+    if (notes !== undefined) {
+      const own = num(notes['sample_rate']);
+      const length = notesTicks(notes, clock.meter);
+      const ticks = int(row['started_at_ticks']);
+      const lead =
+        own === undefined && ticks !== undefined
+          ? clock.flicksOf(ticks)
+          : (((int(row['started_at_samples']) ?? 0) - (int(row['latency']) ?? 0)) * FLICKS_PER_SECOND) / trackRate;
+      if (length !== undefined) {
+        const flicks =
+          lead + (own !== undefined && own > 0 ? (length * FLICKS_PER_SECOND) / own : clock.flicksOf(length)) + RELEASE_TAIL_SECONDS * FLICKS_PER_SECOND;
+        render = { frames: Math.max(0, Math.round((flicks * trackRate) / FLICKS_PER_SECOND)), rate: trackRate };
+      }
     }
   }
   // A key names a file in renders/, and nothing outside it.

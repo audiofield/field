@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { FLICKS_PER_SECOND } from './flicks.js';
 
 // A song package's time, as the Field app orders it (docs/project-model.md
@@ -1275,4 +1277,10 @@ export function songPieces(
     const hi = big(small(end, limitHi), limitLo);
     return lo < hi && plays(m, lo) ? [piece(m, lo, hi)] : [];
   });
+}
+
+// What a package's time records hold, in id order, as the hash a song's
+// exact time is kept beside.
+export function timeHash(texts: string[]): string {
+  return createHash('sha256').update(texts.join('\0')).digest('hex');
 }
