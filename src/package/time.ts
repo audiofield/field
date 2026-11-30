@@ -1214,6 +1214,7 @@ export function barsOf(stretches: readonly Stretch[]): SongBars {
 // Material an earlier stretch covers, as a double's second pass plays,
 // adds no lines.
 interface SourceBarRun {
+  start: bigint; // where its stretch takes over the source
   downbeat: bigint;
   numerator: bigint; // flicks of source in a bar, as a reduced ratio
   denominator: bigint;
@@ -1256,26 +1257,51 @@ function sourceBarRuns(stretches: readonly Stretch[], source: string, materialSt
       if (end === undefined) break;
       count = big(0n, end - first);
     }
-    runs.push({ downbeat: s.downbeat, numerator, denominator, beatsPerBar: beats, ticksPerBeat: WHOLE_NOTE_TICKS / unit, firstLine: first, count, firstNumber: number });
+    runs.push({ start, downbeat: s.downbeat, numerator, denominator, beatsPerBar: beats, ticksPerBeat: WHOLE_NOTE_TICKS / unit, firstLine: first, count, firstNumber: number });
     number += count ?? 0n;
   }
   return runs;
+}
+
+// Where tick `tick` of a run's grid, counted from its downbeat, lies on
+// the source.
+function runPosition(run: SourceBarRun, tick: bigint): bigint | undefined {
+  const top = product128(tick, run.numerator);
+  const bottom = product128(run.denominator, run.beatsPerBar * run.ticksPerBeat);
+  const offset = top === undefined || bottom === undefined ? undefined : roundedQuotient(top, bottom);
+  const at = offset === undefined ? undefined : run.downbeat + offset;
+  return at !== undefined && fits64(at) ? at : undefined;
+}
+
+// The tick of a run's grid nearest `position` on the source.
+function runTick(run: SourceBarRun, position: bigint): bigint | undefined {
+  const scaledOffset = product128(position - run.downbeat, run.denominator);
+  const top = scaledOffset === undefined ? undefined : product128(scaledOffset, run.beatsPerBar * run.ticksPerBeat);
+  return top === undefined ? undefined : roundedQuotient(top, run.numerator);
 }
 
 function sourceBarPosition(runs: readonly SourceBarRun[], position: number[]): bigint | undefined {
   const [bar, beat = 1n, tick = 1n] = position.map(BigInt);
   if (bar === undefined) return undefined;
   const holds = (run: SourceBarRun, line: bigint) => line >= run.firstLine && (run.count === undefined || line < run.firstLine + run.count);
-  const run = runs.find((r) => r.firstNumber <= bar && holds(r, r.firstLine + bar - r.firstNumber));
+  const k = runs.findIndex((r) => r.firstNumber <= bar && holds(r, r.firstLine + bar - r.firstNumber));
+  const run = runs[k];
   if (run === undefined || beat > run.beatsPerBar || tick > run.ticksPerBeat) return undefined;
-  const ticksPerBar = run.beatsPerBar * run.ticksPerBeat;
-  const lineTicks = product128(run.firstLine + bar - run.firstNumber, ticksPerBar);
+  const lineTicks = product128(run.firstLine + bar - run.firstNumber, run.beatsPerBar * run.ticksPerBeat);
   if (lineTicks === undefined) return undefined;
-  const top = product128(lineTicks + (beat - 1n) * run.ticksPerBeat + tick - 1n, run.numerator);
-  const bottom = product128(run.denominator, ticksPerBar);
-  const offset = top === undefined || bottom === undefined ? undefined : roundedQuotient(top, bottom);
-  const at = offset === undefined ? undefined : run.downbeat + offset;
-  return at !== undefined && fits64(at) ? at : undefined;
+  // A bar's line is in the run it starts in, but a tempo change can take
+  // over part way through the bar, so each beat after it counts at the
+  // tempo of the run that holds it.
+  let ticks = lineTicks + (beat - 1n) * run.ticksPerBeat + tick - 1n;
+  let at = runPosition(run, ticks);
+  for (let current = run, next = runs[k + 1], j = k + 1; next !== undefined && at !== undefined && at > next.start; current = next, next = runs[++j]) {
+    const left = runTick(current, next.start);
+    const resumed = runTick(next, next.start);
+    if (left === undefined || resumed === undefined) return undefined;
+    ticks = resumed + ticks - left;
+    at = runPosition(next, ticks);
+  }
+  return at;
 }
 
 // MARK: Pieces
