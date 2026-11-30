@@ -3,7 +3,7 @@ import { basename, dirname, join, posix, relative, resolve, sep } from 'node:pat
 import { parseDocument } from 'yaml';
 import { readWavHeader } from '../audio/wav.js';
 import { isSlug } from '../ids.js';
-import { SONG_OUTPUT_NAME } from '../labels.js';
+import { sharedAssetName, SONG_OUTPUT_NAME } from '../labels.js';
 import { labelName } from '../schema/common.js';
 import { trackSchema } from '../schema/index.js';
 import {
@@ -23,7 +23,7 @@ import { parseTimeRecord, songOrder, songPieces, timeHash, type SongOrder, type 
 import { PPQ, RELEASE_TAIL_SECONDS } from '../constants.js';
 import { CHANNEL_BANDS, eqInsert, MASTER_BANDS } from './eq.js';
 import { MeterMap, TempoMap, type MeterEvent } from '../time/tempo.js';
-import { convertFrames, FLICKS_PER_SECOND, framesOf } from './flicks.js';
+import { convertFrames, FLICKS_PER_SECOND, flicksOf, framesOf } from './flicks.js';
 
 // A song package, the layout the Field app saves a song in (docs/
 // project-model.md "Song packages"): a folder for each track, a file for
@@ -345,9 +345,14 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
   } else if (current && kept === undefined) {
     warn('song.yaml', "keeps a tempo ramp that isn't a tempo and meter field-cli can play, so the song plays the records' steady tempos");
   }
+  // A shared asset's part with no window of its own plays its file to the
+  // end, as long as the file the shared ledger pins now, never by a length
+  // written beside it, which is the Field app's to read and a build keeps
+  // in step.
+  const sharedSpan = sharedSpanOf(songDirAbs);
   const order = additions.length > 1 ||
     additions.some((a) => a.data['type'] === 'removal' || a.data['replaces'] !== undefined || (fraction(a.data['speed']) ?? 1) !== 1)
-    ? timeOrder(at, additions, songRate, { tempo, meter }, kept, songFile['length'], warn)
+    ? timeOrder(at, additions, songRate, { tempo, meter }, kept, songFile['length'], sharedSpan, warn)
     : undefined;
   const songTime =
     kept ??
@@ -645,7 +650,7 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
         // The window on its source, in frames, as the time order plays it:
         // its first piece, read from where that piece starts in it.
         const from = int(data['at']) ?? 0;
-        const length = int(data['duration']);
+        const length = sharedSpan(data, rate) ?? int(data['duration']);
         const start = framesOf(from, rate);
         // With no window of its own, it reaches as far as its render does by
         // its current recipe, where the package says how far that is,
@@ -1384,6 +1389,7 @@ function timeOrder(
   first: { tempo: number; meter: { numerator: number; denominator: number } },
   kept: SongTime | undefined,
   length: unknown,
+  sharedSpan: SharedSpan,
   warn: Report,
 ): SongOrder {
   // Before the order exists, a notes part's length counts at the slowest
@@ -1421,7 +1427,8 @@ function timeOrder(
       const part = readYaml(at(`tracks/${track}/parts/${id}.yaml`)) ?? {};
       const start = int(part['at']) ?? 0;
       // A generated part with no window of its own plays its whole render.
-      const length = int(part['duration']) ?? (part['comp'] === undefined ? renderFacts(at, track, part, trackRate, bound).flicks : undefined);
+      const length =
+        sharedSpan(part, trackRate) ?? int(part['duration']) ?? (part['comp'] === undefined ? renderFacts(at, track, part, trackRate, bound).flicks : undefined);
       reach(str(part['source']) ?? 's1', start + (length ?? 0));
     }
   }
@@ -1517,6 +1524,81 @@ function songTimeOf(
   // Two changes waiting at one bar line leave the later.
   const meters = meter.filter((e, i) => i + 1 === meter.length || meter[i + 1]!.at !== e.at);
   return { tempo, meter: meters };
+}
+
+// How long a part placing a shared asset plays, in flicks, where its
+// entry has no window of its own: its file from the entry's read to the
+// end, at a track's rate, by the file the shared ledger pins now.
+// Undefined for any other part, for an entry with a window or a loop, and
+// where the ledger or the file can't say.
+type SharedSpan = (part: Yaml, rate: number) => number | undefined;
+
+function sharedSpanOf(songDirAbs: string): SharedSpan {
+  // The project's shared ledger, beside songs/, read once and only when a
+  // part places a shared asset.
+  let ledger: Map<string, SharedFile> | undefined;
+  const assets = () => {
+    if (ledger === undefined) {
+      const root = dirname(dirname(songDirAbs));
+      ledger = new Map(
+        list(readSharedYaml(join(root, 'shared', 'assets.yaml'))?.['assets'])
+          .map(map)
+          .flatMap((a) =>
+            str(a['name']) !== undefined && str(a['file']) !== undefined
+              ? [[a['name'] as string, { root, file: a['file'] as string, frames: int(a['frames']), sample_rate: int(a['sample_rate']) }] as const]
+              : [],
+          ),
+      );
+    }
+    return ledger;
+  };
+  return (part, rate) => {
+    if (str(part['comp']) !== undefined) return undefined;
+    const entry = map(part['entry']);
+    const name = typeof entry['audio'] === 'string' ? sharedAssetName(entry['audio']) : undefined;
+    if (name === undefined || entry['duration'] !== undefined || map(entry['loop'])['enabled'] === true) return undefined;
+    const asset = assets().get(name);
+    const read = (int(entry['source_offset']) ?? 0) - (int(entry['slip']) ?? 0);
+    const samples = asset !== undefined ? sharedFileSamples(asset, read, rate) : undefined;
+    return samples !== undefined ? flicksOf(samples, rate) : undefined;
+  };
+}
+
+// The shared ledger, read as the project's loader reads it but with
+// nothing reported: field check reports that file itself.
+function readSharedYaml(abs: string): Yaml | undefined {
+  const outer = unusable;
+  unusable = undefined;
+  try {
+    return readYaml(abs);
+  } finally {
+    unusable = outer;
+  }
+}
+
+// A shared asset's file as its ledger row gives it, under the project
+// root's shared/.
+export interface SharedFile {
+  root: string;
+  file: string;
+  frames?: number | undefined;
+  sample_rate?: number | undefined;
+}
+
+// How many samples of a track at `rate` a shared asset's file plays from
+// `read`, a sample of its own: by the ledger's facts, or the WAV's header
+// where the ledger leaves them out. Undefined where neither can say.
+export function sharedFileSamples(asset: SharedFile, read: number, rate: number): number | undefined {
+  let facts = asset.frames !== undefined && asset.sample_rate !== undefined ? { frames: asset.frames, rate: asset.sample_rate } : undefined;
+  if (facts === undefined) {
+    try {
+      const header = readWavHeader(join(asset.root, 'shared', asset.file));
+      facts = { frames: header.frames, rate: header.sampleRate };
+    } catch {
+      return undefined;
+    }
+  }
+  return Math.round((Math.max(0, facts.frames - read) * rate) / facts.rate);
 }
 
 // A part's `bar`: one to three positive whole numbers, bar, beat, and tick,

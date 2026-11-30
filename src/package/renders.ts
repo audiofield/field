@@ -99,10 +99,11 @@ export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]):
         // other keys and its comments stay as they were.
         const placement = (e: InputEntry) =>
           (shared !== undefined ? sharedPlacement(project, e, tempoMap, meterMap, rate, track.data.time === undefined) : generatedPlacement(e, tempoMap, meterMap, rate, track.data.time === undefined));
-        // In a song whose time was edited, a shared asset's part with no
-        // window of its own still plays its file to the end, so its length
-        // follows the file the shared ledger pins now, from where the
-        // part's entry reads it.
+        // A shared asset's part with no window of its own plays its file to
+        // the end, which field-cli reads from the file itself. The length
+        // written in the part is the Field app's, kept in step here with
+        // the file the shared ledger pins now, in a song whose time was
+        // edited as in one whose time wasn't.
         const own = raw as Record<string, unknown>;
         const sharedSpan =
           shared !== undefined && !plain && own['duration'] === undefined && map(own['loop'])['enabled'] !== true

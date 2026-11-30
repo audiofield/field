@@ -928,12 +928,16 @@ the package reader reports too.
   part with no `comp` that holds the entry under `entry:`, as a render's
   part does (§9.7), named `<track>-<n>` for its place in the track's
   inputs, as an audio part is. field-cli reads it back as the same entry.
-  Where the entry has no window of its own, the part's `duration` is the
-  asset's length after the entry's read, from the shared ledger or the
-  WAV's header, since a song of several time records reaches and places
-  a part by its window before any render is in `renders/`. Each build
-  renews that `duration` from the file the ledger pins then, as it
-  renews a render's key, so a longer file in its place plays whole.
+  Where the entry has no window of its own, the part plays the asset's
+  file to its end. The reader measures it by the file the shared ledger
+  pins now, from the ledger's facts or the WAV's header, both where a
+  song of several time records reaches a source and where it places the
+  part, so a longer file put in its place plays whole on the first build
+  after. The part also holds that length as its `duration`, which only
+  the Field app reads, and each build keeps it in step, as it renews a
+  render's key. Rejected: placing the part by the `duration` written in
+  it, which a build renews only after it has placed the part, so a
+  replaced file played at its old length for one build.
   `field build` carries the asset's file to `renders/<sha256>.wav`,
   keyed by the SHA-256 the shared ledger pins it with, as a chosen
   variant is keyed, and records `render: <sha256>` in the part, so the

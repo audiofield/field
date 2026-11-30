@@ -1184,35 +1184,53 @@ describe('a written package, read back', () => {
     expect(loadProject(root).diagnostics.filter((d) => d.file.startsWith('songs/brook'))).toEqual([]);
   });
 
-  it('places a shared asset with no window of its own after a tempo change, before any build has carried it, and for as long as its file plays now', () => {
-    // A second of audio at bar 2, where 120 bpm becomes 60: two seconds in.
+  // A second of shared audio at bar 2, where 120 bpm becomes 60: two
+  // seconds in, in a package whose time is two records.
+  const sharedHit = (frames: number): void => {
     const wav = join(root, 'shared/samples/hit.wav');
     mkdirSync(dirname(wav), { recursive: true });
-    writeWavFloat32(wav, 48000, [new Float32Array(48000).fill(0.25)]);
+    writeWavFloat32(wav, 48000, [new Float32Array(frames).fill(0.25)]);
     const bytes = readFileSync(wav);
     writeFileSync(
       join(root, 'shared/assets.yaml'),
       `assets:\n  - name: hit\n    file: samples/hit.wav\n    sha256: ${createHash('sha256').update(bytes).digest('hex')}\n    bytes: ${bytes.length}\n`,
     );
+  };
+  const writeHit = () =>
     writeCompactSong(root, 'brook', {
       song: ['time:', '  tempo:', '    - { at: 0, bpm: 120 }', '    - { at: 3840, bpm: 60 }', '  meter:', '    - { at: 0, numerator: 4, denominator: 4 }'],
       tracks: { drums: ['inputs:', '  - audio: //shared/asset:hit', '    at: [2]'] },
     });
-    const [hit] = brook().tracks.find((t) => t.data.name === 'drums')!.data.inputs;
-    expect(hit).toMatchObject({ audio: '//shared/asset:hit', anchor: 'absolute', at: 96000, duration: 48000 });
-    expect(hit!.mute).toBe(false);
+  const hit = () => brook().tracks.find((t) => t.data.name === 'drums')!.data.inputs[0];
 
-    // A longer file in its place plays whole from the next build on, as a
-    // render whose recipe changed does.
-    writeWavFloat32(wav, 48000, [new Float32Array(96000).fill(0.25)]);
-    const longer = readFileSync(wav);
-    writeFileSync(
-      join(root, 'shared/assets.yaml'),
-      `assets:\n  - name: hit\n    file: samples/hit.wav\n    sha256: ${createHash('sha256').update(longer).digest('hex')}\n    bytes: ${longer.length}\n`,
-    );
+  it('places a shared asset with no window of its own after a tempo change, before any build has carried it', () => {
+    sharedHit(48000);
+    writeHit();
+    expect(hit()).toMatchObject({ audio: '//shared/asset:hit', anchor: 'absolute', at: 96000, duration: 48000 });
+    expect(hit()!.mute).toBe(false);
+  });
+
+  it('plays a longer shared file put in its place whole, by the file and never by the length written beside it', () => {
+    sharedHit(48000);
+    writeHit();
+    // The part says one second, which is the Field app's to read, and the
+    // file is two seconds now.
+    sharedHit(96000);
+    expect(hit()).toMatchObject({ at: 96000, duration: 96000 });
+    // A build keeps the part's written length in step for the Field app.
     bounceRenders(loadProject(root), []);
-    const [again] = brook().tracks.find((t) => t.data.name === 'drums')!.data.inputs;
-    expect(again).toMatchObject({ at: 96000, duration: 96000 });
+    expect(parse(readFileSync(join(root, 'songs/brook.field/tracks/drums/parts/drums-1.yaml'), 'utf8'))).toMatchObject({ duration: 2 * 705600000 });
+    expect(hit()).toMatchObject({ at: 96000, duration: 96000 });
+  });
+
+  it.skipIf(binary === undefined)('renders the whole of a longer shared file on the first build after it replaced a shorter one', async () => {
+    sharedHit(48000);
+    writeHit();
+    await buildLabels(root, ['//songs/brook/track:master']);
+    expect(readWav(join(root, '.field/out/songs/brook/track/master.wav')).channels[0]!.length).toBe(144000);
+    sharedHit(96000);
+    await buildLabels(root, ['//songs/brook/track:master']);
+    expect(readWav(join(root, '.field/out/songs/brook/track/master.wav')).channels[0]!.length).toBe(192000);
   });
 
   it('keeps a record entry with no takes yet as a part holding the entry', () => {

@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { join, posix } from 'node:path';
+import { posix } from 'node:path';
 import { Document, isCollection, isNode, isPair, isScalar, parseDocument, Scalar, stringify, visit } from 'yaml';
-import { readWavHeader } from '../audio/wav.js';
 import { generatorName } from '../generators/stem.js';
 import { sharedAssetName, SONG_OUTPUT_NAME } from '../labels.js';
 import type { LoadedProject, LoadedSong } from '../model/project.js';
@@ -10,6 +9,7 @@ import { MeterMap, musicalPosition, TempoMap } from '../time/tempo.js';
 import { cableName, SEND_GAIN } from './cable.js';
 import { CHANNEL_BANDS } from './eq.js';
 import { FLICKS_PER_SECOND, flicksOf } from './flicks.js';
+import { sharedFileSamples } from './read.js';
 import { timeHash } from './time.js';
 
 // A song written as a song package (song-packages.md §9): the files the
@@ -738,8 +738,8 @@ export function generatedPlacement(
 
 // Where a shared asset's part plays, as a render's does, and with no
 // window of its own for as long as the asset's file plays from the
-// entry's read, so a song whose time has several records places it before
-// a build has carried the file to renders/.
+// entry's read, for the Field app, which reads the part's `duration`.
+// field-cli measures such a part by the file itself (sharedSpanOf).
 export function sharedPlacement(
   project: LoadedProject,
   entry: InputEntry,
@@ -757,24 +757,12 @@ export function sharedPlacement(
 }
 
 // How many samples of a track at `rate` a shared asset's file plays from
-// `read`, a sample of its own, as the shared ledger has the file now, or
-// its WAV header where the ledger leaves the facts out. Undefined for an
-// asset the ledger lacks or a file that can't be read.
+// `read`, a sample of its own, as the shared ledger has the file now.
+// Undefined for an asset the ledger lacks or a file that can't be read.
 export function sharedLength(project: LoadedProject, ref: string, read: number, rate: number): number | undefined {
   const name = sharedAssetName(ref);
   const asset = project.shared?.data.assets.find((a) => a.name === name);
-  if (asset === undefined) return undefined;
-  let facts: { frames: number; rate: number } | undefined =
-    asset.frames !== undefined && asset.sample_rate !== undefined ? { frames: asset.frames, rate: asset.sample_rate } : undefined;
-  if (facts === undefined) {
-    try {
-      const header = readWavHeader(join(project.root, 'shared', asset.file));
-      facts = { frames: header.frames, rate: header.sampleRate };
-    } catch {
-      return undefined;
-    }
-  }
-  return Math.round((Math.max(0, facts.frames - read) * rate) / facts.rate);
+  return asset !== undefined ? sharedFileSamples({ root: project.root, ...asset }, read, rate) : undefined;
 }
 
 // The song's time as the app's segments: one plain addition of s1 for
