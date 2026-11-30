@@ -1,0 +1,7 @@
+# an explicit subset: the instrumental bed without the vocal. Same three
+# passes main makes, minus the one placement that carries the voice —
+# which is the argument for placements being the unit. Before nesting,
+# this file re-listed every instrument and drifted from main whenever one
+# of them moved.
+name: bed
+type: group
