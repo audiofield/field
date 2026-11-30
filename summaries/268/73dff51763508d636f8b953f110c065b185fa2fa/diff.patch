@@ -1,0 +1,167 @@
+diff --git a/docs/build-graph.md b/docs/build-graph.md
+index c45539b0..712682ee 100644
+--- a/docs/build-graph.md
++++ b/docs/build-graph.md
+@@ -238,7 +238,9 @@ next slot and the rest of the source allow, while the next fades in.
+ Where nothing of the source is left past the slot, the seam dips out
+ and back in instead, as it does where the plan can't know the source's
+ length: a source that renders first, or a file at another rate than its
+-track. A `fade` of 0 joins the repetitions with no fade.
++track. A `fade` of 0 joins the repetitions with no fade. A repetition
++whose source runs out inside its slot stops where the source does and
++fades out there over 5 ms, so a short sound looped never clicks off.
+ 
+ ### `resample` — minted at rate edges
+ 
+diff --git a/docs/project-model.md b/docs/project-model.md
+index 9444acd5..84f6be33 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -181,7 +181,9 @@ on it as on any song:
+   samples at the track's rate, each with the 5 ms fade the app puts at a
+   seam. A looped part's repetitions meet as its loop says: with no fade
+   when its `fade` is 0, and otherwise crossfading for its `fade`, the
+-  earlier repetition reading on into its file. The app's fades are equal
++  earlier repetition reading on into its file. A repetition that runs into
++  silence, where its sound ends inside its slot or at its loop's edge,
++  fades out over the 5 ms seam fade, even where an import ends. The app's fades are equal
+   power, and Field's are linear.
+ - **Each EQ** is an `eq` insert with loudness compensation on, from its
+   selected bank's enabled bands. A channel holds one EQ of its own, and
+diff --git a/docs/projects/song-packages/readme.md b/docs/projects/song-packages/readme.md
+index bbd3883c..b4836bea 100644
+--- a/docs/projects/song-packages/readme.md
++++ b/docs/projects/song-packages/readme.md
+@@ -577,3 +577,10 @@ tempo change inside the window would move. Rejected: keeping field-cli's
+ dip and refusing loops until the app could play one, which leaves every
+ looped song unable to move; and writing the app's crossfade only into
+ packages, which would make a song sound different once converted.
++
++*Updated 2026-11-30 (Justin):* a repetition whose sound ends inside its
++slot, as a one-second hit looped every two seconds does, now fades out
++where its sound ends, over the 5 ms seam fade, in field-cli's own loops
++and in a package's, even where an import's file ends there. The Field app
++stopped such a sound at its file's end with no fade, so it is to fade it
++out too.
+diff --git a/src/generators/stem.test.ts b/src/generators/stem.test.ts
+index 6ca71fd3..60a90f97 100644
+--- a/src/generators/stem.test.ts
++++ b/src/generators/stem.test.ts
+@@ -105,6 +105,22 @@ describe('loop expansion (clip-looping.md)', () => {
+     ]);
+   });
+ 
++  it('stops a repetition where its source runs out inside its slot, and fades it out there', () => {
++    // Half a beat of kick behind a one-beat loop: each repetition plays
++    // the 12000 samples there are and fades out over 5 ms, 240 samples.
++    const spec = planTrack(
++      track([clip({ at: 0, duration: 2880, loop: { every: 960 } })]),
++      map120,
++      hashes,
++      new Map([['kick', 12000]]),
++    );
++    expect(spec.clips.map((c) => [c.start, c.duration, c.fade_in, c.fade_out])).toEqual([
++      [0, 12000, 0, 240],
++      [24000, 12000, 480, 240],
++      [48000, 12000, 480, 240],
++    ]);
++  });
++
+   it('joins repetitions with no fade where the loop has none', () => {
+     const spec = planTrack(
+       track([clip({ at: 0, duration: 2880, loop: { every: 960, fade: 0 } })]),
+diff --git a/src/generators/stem.ts b/src/generators/stem.ts
+index a926a7dc..acefd87f 100644
+--- a/src/generators/stem.ts
++++ b/src/generators/stem.ts
+@@ -315,10 +315,27 @@ export function expandLoop(
+     const rest = sourceFrames === undefined ? 0 : sourceFrames - (readOffset + slotEnd(k) - slotStart);
+     return Math.max(0, Math.min(loop.fade, Math.floor(nextSlot / 2), rest));
+   });
++  // A repetition whose source runs out inside its slot stops where the
++  // source does and fades out there over the 5 ms seam fade, so a short
++  // sound looped never clicks off, as a song package plays it.
++  const audible = sourceFrames === undefined ? Infinity : sourceFrames - readOffset;
++  const seamFade = Math.round(0.005 * tempoMap.sampleRate);
+   return bounds.map((slotStart, k) => {
+     const last = k === bounds.length - 1;
+     const into = k > 0 ? seams[k - 1]! : 0;
+     const out = last ? 0 : seams[k]!;
++    if (loop.mode !== 'overlay' && audible > 0 && audible < slotEnd(k) - slotStart) {
++      const fadeIn = Math.min(k === 0 ? entry.fade_in : loop.fade, Math.floor(audible / 2));
++      return {
++        start: slotStart,
++        duration: audible,
++        read_offset: readOffset,
++        gain_db: entry.gain_db,
++        ...(entry.pan !== 0 ? { pan: entry.pan } : {}),
++        fade_in: fadeIn,
++        fade_out: Math.min(Math.max(seamFade, last ? entry.fade_out : 0), audible - fadeIn),
++      };
++    }
+     // truncate cuts each repetition at its slot, or just past it where it
+     // crossfades into the next; overlay lets it ring to the window's edge —
+     // reads past the source's end are silence, so the voice ends where its
+diff --git a/src/package/arrangement.ts b/src/package/arrangement.ts
+index a7052f0e..a7993788 100644
+--- a/src/package/arrangement.ts
++++ b/src/package/arrangement.ts
+@@ -397,7 +397,7 @@ export function playedWindows(
+     const wa = windows.get(a);
+     const wb = b !== undefined ? windows.get(b) : undefined;
+     if (b === undefined || b.lo !== a.hi) {
+-      if (wa !== undefined && (!endsOwnImport(a) || loopFadeAt(a.hi, a.piece) !== undefined)) wa.fadeOut = fadeOf(a);
++      if (wa !== undefined && (!endsOwnImport(a) || a.piece!.loop !== undefined)) wa.fadeOut = fadeOf(a);
+       if (wb !== undefined && b!.lo > 0) wb.fadeIn = fadeOf(b!);
+       continue;
+     }
+@@ -443,7 +443,10 @@ export function playedWindows(
+         continue;
+       }
+     }
+-    if (wa !== undefined && !endsOwnImport(a)) wa.fadeOut = fadeOf(a);
++    // A loop's repetition fades out into the silence after it, at its
++    // loop's edge or where its sound runs out inside its slot, even where
++    // an import's audio ends, so a short sound looped never clicks off.
++    if (wa !== undefined && (!endsOwnImport(a) || a.piece!.loop !== undefined)) wa.fadeOut = fadeOf(a);
+     if (wb !== undefined) wb.fadeIn = fadeOf(b);
+   }
+   // Two fades meet in a run too short for both, whose halves round up.
+diff --git a/src/package/read.test.ts b/src/package/read.test.ts
+index 5ac62147..56076684 100644
+--- a/src/package/read.test.ts
++++ b/src/package/read.test.ts
+@@ -768,6 +768,33 @@ describe('reading a song package', () => {
+       expect(windows()).toEqual(heard);
+     });
+ 
++    it("fades an imported loop's repetition out where its sound ends inside its slot", () => {
++      // 100 frames of an import, repeated every 200 with no length of its
++      // own: the file runs out halfway through each repetition.
++      take('hit', 100, () => 0.25);
++      write('audio/hit/audio.yaml', readFileSync(join(pkg, 'audio/hit/audio.yaml'), 'utf8').replace('type: take', 'type: import'));
++      write('comps/c2.yaml', `inputs:\n  - audio: hit\n    duration: ${f(100)}\n`);
++      write('tracks/track-1/parts/p1.yaml', `comp: c2\nduration: ${f(300)}\nloop: { every: ${f(200)}, fade: ${f(10)} }\n`);
++      expect(windows().map(([at, , , , out]) => [at, out])).toEqual([
++        [0, 50],
++        [200, 50],
++      ]);
++    });
++
++    it("fades an imported loop's repetition out into its loop's gap, where its edge meets the file's end", () => {
++      // 100 frames of an import, each repetition 100 long every 200: the
++      // repetition's own edge falls where the file ends, and silence
++      // follows until the next.
++      take('hit', 100, () => 0.25);
++      write('audio/hit/audio.yaml', readFileSync(join(pkg, 'audio/hit/audio.yaml'), 'utf8').replace('type: take', 'type: import'));
++      write('comps/c2.yaml', `inputs:\n  - audio: hit\n    duration: ${f(100)}\n`);
++      write('tracks/track-1/parts/p1.yaml', `comp: c2\nduration: ${f(300)}\nloop: { every: ${f(200)}, duration: ${f(100)}, fade: ${f(10)} }\n`);
++      expect(windows().map(([at, , , , out]) => [at, out])).toEqual([
++        [0, 50],
++        [200, 50],
++      ]);
++    });
++
+     it("crossfades each seam for the loop's fade, reading on into the file", () => {
+       write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(300)}\nloop: { every: ${f(100)}, fade: ${f(10)} }\n`);
+       expect(windows()).toEqual([

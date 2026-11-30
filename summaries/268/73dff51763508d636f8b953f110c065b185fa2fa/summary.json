@@ -1,0 +1,106 @@
+{
+ "version": 1,
+ "name": "Loop gap fades",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 268,
+  "title": "Fade a looped repetition out where its sound ends inside its slot, in field-cli's loops and a package's",
+  "head": "73dff51763508d636f8b953f110c065b185fa2fa",
+  "headRef": "loop-gap-fade",
+  "base": "e5ff525a6b39cbc26008b1d16adbd2bf2b7ac7eb",
+  "baseRef": "main"
+ },
+ "overview": {
+  "summary": [
+   "Field repeats a sound by placing it in successive slots, the intervals between repetition starts. When a file ends before its slot does, the abrupt change to silence can click.",
+   "This change fades a looped sound out at its audible end. The package reader handles an imported file ending either at a loop edge or inside its slot. The stem planner trims a known short source to that end and applies the 5 ms seam fade there.",
+   "A hidden loop cannot supply another part’s fade. The Field app is to adopt the inside-slot rule too; that app change is outside this pull request."
+  ],
+  "cards": [
+   {
+    "id": "verified",
+    "title": "Review verification",
+    "html": "<ul class=\"tight\"><li>All 310 focused tests, build, typecheck, and plan checks pass.</li><li>All three added regression tests fail against the base implementation.</li><li>Native renders reach zero at the looped sound’s end, including after a source offset.</li><li>An unrelated hidden loop leaves an unlooped import unchanged.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "loop-ends",
+   "title": "Fade each sound before silence",
+   "kicker": "Apply the seam fade where a repetition runs out of audio.",
+   "intro": [
+    "A loop’s slot can outlast its sound. The reader turns package parts into audio windows, and the stem planner turns an entry into repeated clips for the renderer. Both paths now put the fade at the sound’s end rather than beyond it in silence.",
+    "The fade uses the track’s 5 ms seam duration, shortened when the sound has too few samples. A loop whose audio continues into the next repetition keeps its existing crossfade behavior."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/arrangement.ts",
+     "note": "Allow a looped import to fade at its own file end, including inside a slot.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Native package controls fade both the duration-bounded and inside-slot cases to zero. An unlooped import under a hidden loop keeps its final sample.",
+       "line": 447
+      }
+     ]
+    },
+    {
+     "path": "src/generators/stem.ts",
+     "note": "Trim a known short source to its audible repetition length and fade that endpoint.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Direct native stem renders reach zero at every repetition’s final sample, from the file’s start and after a source offset.",
+       "line": 329
+      },
+      {
+       "kind": "context",
+       "text": "This branch requires a known source length. Generated sources and files converted to another rate retain the existing slot-based fallback.",
+       "line": 327
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.test.ts",
+     "collapsed": true,
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Both added package regressions pass at the reviewed code and fail against the base, where the first repetition has no fade-out.",
+       "line": 778
+      }
+     ]
+    },
+    {
+     "path": "src/generators/stem.test.ts",
+     "collapsed": true,
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The added regression fails against the base’s full-slot duration and passes with the audible endpoint and 240-sample fade.",
+       "line": 117
+      }
+     ]
+    },
+    {
+     "path": "docs/project-model.md",
+     "collapsed": true,
+     "note": "Describe the package reader’s fade into silence at the end of a looped sound."
+    },
+    {
+     "path": "docs/build-graph.md",
+     "collapsed": true,
+     "note": "Describe how stem planning handles a source that ends inside its loop slot."
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "collapsed": true,
+     "note": "Record the shared rule and the matching Field app change still to make."
+    }
+   ]
+  }
+ ]
+}
