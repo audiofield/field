@@ -1,0 +1,2239 @@
+diff --git a/docs/architecture.md b/docs/architecture.md
+index 29fb785f..9e263bdb 100644
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -184,7 +184,9 @@ stay **quarantined inside `native/audiod/`**: the daemon, and
+ hosting tests, whose VST3 build carries both and whose AU build carries
+ JUCE. They never leak into the CLI, the workers, or the UI, so licensing
+ exposure stays in that one directory and the hosting layer stays
+-swappable. The one other copyleft component is FieldOut, in
++swappable. The daemon also compiles in Signalsmith Stretch and Signalsmith Linear,
++which stretch a sound at another speed and are MIT-licensed. The one
++other copyleft component is FieldOut, in
+ `native/sc-fieldout/`: a SuperCollider server plugin under
+ GPL-3.0-or-later, because it builds against SuperCollider's plugin
+ interface, vendored beside it from SuperCollider 3.14.1. It loads into
+diff --git a/docs/audio-engine.md b/docs/audio-engine.md
+index 2e61ff93..652872cd 100644
+--- a/docs/audio-engine.md
++++ b/docs/audio-engine.md
+@@ -574,3 +574,42 @@ lets a MIDI take hear the daemon's own outputs, so a test can measure a
+ schedule's timing in the daemon that sends it, and on macOS the null
+ clock runs as a realtime thread, as a device's callback does, so its
+ blocks start on time on a loaded machine.
++
++## Stretching a sound
++
++The build's `stretch` rule ([build-graph.md](build-graph.md)) runs
++`field-audiod --render` with the `stretch` op to play a sound at another
++speed, as a segment of a song package at another speed asks for
++([projects/song-packages/readme.md](projects/song-packages/readme.md)
++§9.15). The plan names the input and output files, the exact speed as a
++numerator and a denominator, and whether the pitch stays:
++
++```json
++{ "version": 12, "op": "stretch", "input": "take.wav", "output": "stretched.wav",
++  "speed_numerator": 3, "speed_denominator": 2, "keeps_pitch": true }
++```
++
++Frame f of the output is frame f × speed of the input. The output is at
++the input's rate, in float32, and holds the input's frames divided by
++the speed, rounding a half up and never to nothing. `src/dsp/stretch.cpp`
++stretches two ways:
++
++- **Keeping the pitch**, it runs Signalsmith Stretch 1.4.0 at its default
++  preset, a 0.12 s block every 0.03 s, with its randomness seeded and its
++  input fed in fixed blocks of 4096 frames, so one input always gives
++  one output. A seek that pre-rolls takes out the stretcher's input and
++  output latency, so output frame 0 lines up with input frame 0, and a
++  flush reads its tail to the exact length.
++- **Like tape**, with `keeps_pitch: false`, it reads the input at exactly
++  f × speed through a Kaiser-windowed sinc, 128 taps wide at the lower
++  of the input's and the output's rates, with its cutoff at that rate's
++  Nyquist, so the pitch follows the speed and a sound sped up doesn't
++  alias.
++
++Signalsmith Stretch and Signalsmith Linear, the FFT library it builds
++on, are MIT-licensed, and `native/audiod/CMakeLists.txt` fetches each
++from its GitHub repository at a pinned release commit. Linear's
++Accelerate backend stays off, so the FFT is the library's portable one.
++`field-dsp-check stretch` measures both ways: each length, the same bits
++from two runs, where a tone burst lands, the pitch, and the filter's
++stopband.
+diff --git a/docs/build-graph.md b/docs/build-graph.md
+index 712682ee..f969ac74 100644
+--- a/docs/build-graph.md
++++ b/docs/build-graph.md
+@@ -256,6 +256,33 @@ because it sits between two float stages — quantization is a delivery
+ choice, made at export. The conversion is automatic but never invisible:
+ it is a node you can ask about.
+ 
++### `stretch` — minted for a stretched entry
++
++An `audio:` entry with a `stretch:` map, which the song package reader
++writes for each window a segment at another speed plays
++([projects/song-packages/readme.md](projects/song-packages/readme.md)
++§9.15), plays its audio's stretched
++render. The graph mints `//songs/<song>/stretch:<audio>-<p>-<q>`, with
++`-tape` added when `keeps_pitch` is false, and points the entry at it:
++one node for each audio, speed, and choice, however many entries play
++it, and one speed spelled two ways, `3/2` or `6/4`, is one node. It
++renders at the audio's own rate, so a track at another rate converts it
++at the edge like any source.
++
++Its action key holds the audio's content hash, the reduced `speed`,
++`keeps_pitch`, and `stretcher`, the stretcher's version:
++`signalsmith-stretch 1.4.0` to keep the pitch and `field-cli tape 1` to
++play it like tape. A new release of the library moves that version, so
++every stretch it made renders again. `field explain` shows all four:
++
++```console
++$ field explain //songs/creek/stretch:take-1-3-2
++```
++
++The rule runs the daemon's `stretch` op, which writes float32 at the
++audio's rate. Frame f of the render is frame f × speed of the audio, and
++the render holds the audio's frames divided by the speed, rounded.
++
+ ### `supercollider`
+ 
+ A SuperCollider program defines the sound, rendered offline via
+diff --git a/docs/install.md b/docs/install.md
+index 07ee6fe5..7fcc2266 100644
+--- a/docs/install.md
++++ b/docs/install.md
+@@ -155,7 +155,7 @@ for the first install.
+   0.3.0/                  the installed version, built where it unpacked
+   0.2.0/                  the version 0.3.0 replaced, kept so you can switch back
+   current -> 0.3.0        the version field runs
+-  cache/fetchcontent/     JUCE's download, which every version shares
++  cache/fetchcontent/     JUCE's and Signalsmith's downloads, which every version shares
+   release.conf            the repository, ref, and bin directory this install follows
+ ~/.local/bin/field        the shim, which runs current/dist/cli.js
+ ```
+diff --git a/docs/project-model.md b/docs/project-model.md
+index 44771e46..d2a2d830 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -220,14 +220,15 @@ warns about each one, naming its file. The song still builds without it:
+   send from;
+ - the master section's band dynamics and bus compressor, which play
+   through the Fyra Mastering Audio Unit once Field hosts it;
+-- a part that plays at another speed or backwards, or past its window
+-  with a head or a tail;
++- a part that plays at a speed of its own or backwards, or past its
++  window with a head or a tail;
+ - a group part that windows its mix;
+ - an import that isn't a WAV file.
+ 
+ A song of more than one segment, such as one whose bars the app doubled
+ or cut, or whose tempo it changed, plays through the app's full time
+-order (song-packages.md §9.10):
++order (song-packages.md §9.10), and so does a song of one segment at
++another speed:
+ 
+ - **Each part** plays wherever a stretch plays its source, so a part in
+   doubled bars plays twice and one in a cut range plays nowhere.
+@@ -237,9 +238,15 @@ order (song-packages.md §9.10):
+   the next bar line, with a warning.
+ - **A part anchored to its bar** is placed by that bar through the
+   song's tempo and meter.
+-
+-A stretch at another speed, which STRETCH writes, plays nothing yet,
+-and `field check` warns of it.
++- **A stretch at another speed**, which **STRETCH** writes, plays each
++  part's audio stretched by the stretch's speed (song-packages.md
++  §9.15). It keeps the pitch unless the segment says
++  `keeps_pitch: false`, when it plays like tape. Each window it plays is
++  an `audio:` input with a `stretch:` map holding the exact `speed` as
++  `p/q` and `keeps_pitch`, its offsets and fades counting the stretched
++  render's frames, and the build renders and caches the stretch. A
++  generated part, a notes part, a MIDI take, or a part anchored to its
++  bar plays unstretched from where the stretch puts its start.
+ 
+ Every song is moving to the package layout (song-packages.md §9). Today
+ `field song convert <song>` rewrites one of Field's songs as a package,
+diff --git a/docs/projects/song-packages/readme.md b/docs/projects/song-packages/readme.md
+index 10d33026..92b84f86 100644
+--- a/docs/projects/song-packages/readme.md
++++ b/docs/projects/song-packages/readme.md
+@@ -19,8 +19,9 @@ The reader reads field-cli's own keys for a
+ track's own time, a pan inside a track, a tempo ramp, and a MIDI take
+ (§9.13). `field song create` makes a package, and bloom has moved (§9.4
+ step 2). Tests writing their songs as packages, then retiring the old
+-layout with `field song convert` (§9.12), and time-stretched segments
+-are next. Every session on the author's devices, ten
++layout with `field song convert` (§9.12), are next. `field ui` edits a
++package's clips (§9.14), and a segment at another speed plays its parts'
++audio stretched (§9.15). Every session on the author's devices, ten
+ at versions 16 and 17, passes `field check` and builds, and three tracks
+ match the app's frame counts exactly (§8).
+ 
+@@ -534,9 +535,9 @@ session written so far takes, so those still play as §8 measured them.
+ 
+ Not yet:
+ 
+-- **A stretch at another speed** plays nothing, with a warning, because
+-  field-cli has no time-stretcher. That includes a part whose own speed
+-  cancels its segment's.
++- **A part's own speed** plays nothing, with a warning, including a
++  speed that cancels its segment's. A stretch at another speed plays its
++  parts' audio stretched (§9.15).
+ - **A file still downloading** isn't distinguished from a missing anchor,
+   so a segment anchored to one plays at the end.
+ - **A bar on a source played twice** counts through the song rather than
+@@ -705,3 +706,112 @@ Rejected: rewriting a part's comp to move or cut what it plays, which
+ the app shows as a different take; and editing the part behind a clip
+ that plays only some of it, which would move audio the gesture didn't
+ touch.
++
++### 9.15 A stretch at another speed plays a stretched render (2026-11-29)
++
++A segment that plays its source at another speed, which the Field app
++writes when **STRETCH** is on and the tempo changes, plays in field-cli
++as the app plays it: each part's audio, stretched by the segment's
++speed, where the segment puts it in the song. field-cli matches the app
++in sound, not bit for bit.
++
++- **What stretches.** Only audio. A part's comp plays its takes and
++  imports stretched. A generated part, a notes part, and a MIDI take
++  render from the song's tempo already, so each plays unstretched from
++  where the stretch puts its start, and the click follows the segment's
++  tempo. A part anchored to its bar is never stretched either, as §9.8
++  decided: where a stretch at another speed holds its start, it plays at
++  speed 1 from where the stretch puts that start, as far as the stretch
++  reaches, at each pass of that stretch that holds its start. A part's
++  effective speed is its own times its segment's.
++  field-cli doesn't read a part's own speed yet, so the effective speed
++  is the segment's, and a part with a speed of its own still warns and
++  plays nothing. A song of one addition at another speed plays through
++  the full time order, like a song of several, and its time isn't plain:
++  a song position there is no longer its source position less the
++  addition's start, so a build's bounce leaves a generated part's place
++  on its source as the file has it, and a take can't land in it yet.
++- **The model.** The reader lowers a sped stretch's parts on its source
++  alone, as though it played at speed 1 there, and moves each window onto
++  the song. The window's start and end, its fades, and its offset into
++  its file each divide by the speed, rounding a half up as the time
++  order rounds. Its start and end move separately, so windows that abut
++  on the source abut in the song. Each window becomes an `audio:` entry
++  with `stretch: {speed, keeps_pitch}`, whose `source_offset`, `slip`,
++  and fades count the frames of the audio's stretched render. `speed` is
++  the exact fraction as `p/q`. The key is field-cli's alone: the
++  package's time records already hold the speed, the app never reads
++  the key, and the package writer refuses an entry that holds one. The
++  schema refuses `stretch:` on anything but `audio:`, and on an entry
++  that loops, since the reader lowers a loop to windows before it
++  stretches them.
++- **The graph.** An entry with `stretch:` plays
++  `//songs/<song>/stretch:<audio>-<p>-<q>`, with `-tape` added where the
++  pitch isn't kept: one node for each audio, speed, and choice, however
++  many entries play it. It renders at the audio's own rate and converts
++  at the edge like any source. Its action key holds the audio's content
++  hash, the speed, `keeps_pitch`, and the stretcher's version, so the
++  build cache holds each stretch once. The render is a cache entry and
++  is never written into the package.
++- **The daemon.** `field-audiod --render` gains a `stretch` op, and the
++  render plan's version goes to 12. Frame f of the render is frame
++  f × speed of the audio, and the render holds the audio's frames divided
++  by the speed, rounding a half up and never to nothing.
++  - With its pitch kept, Signalsmith Stretch 1.4.0 runs at its default
++    preset, `configure(channels, 0.12 × rate, 0.03 × rate)`, written out
++    so a later release that changes the preset can't change a cached
++    stretch. Its randomness, which runs only below half speed, is
++    seeded, and its input arrives in blocks of 4096 frames, so one input
++    always gives one output. A seek that pre-rolls takes out its input
++    and output latency, so output frame 0 lines up with input frame 0,
++    and a flush reads its tail to the exact length. A sound shorter than
++    twice the seek is stretched with silence after it and cut back.
++  - Like tape, a Kaiser-windowed sinc reads the audio at exactly
++    f × speed: 128 taps wide at the lower of the two rates, with 100 dB
++    of stopband and its cutoff at that rate's Nyquist, read from a table
++    of 1024 points a tap and interpolated between them. It is the rate
++    converter's design, but not its polyphase code, which designs one
++    phase for each step of the denominator: a speed such as 12137/12000,
++    an ordinary tempo change, would need 12000.
++  - `field-dsp-check stretch` measures both ways at eight speeds: each
++    length, two runs giving the same bits, a tone burst landing where its
++    position divided by the speed puts it, the pitch kept or following
++    the speed, and nothing folded down from past the output's Nyquist.
++- **The libraries.** Signalsmith Stretch and Signalsmith Linear 0.6.6,
++  the FFT library it builds on, are both MIT-licensed. They come into
++  `native/audiod/CMakeLists.txt` through FetchContent from their GitHub
++  repositories, each pinned to its release's commit rather than its tag,
++  so a moved tag can't change what a cached stretch holds. Linear's
++  Accelerate backend is off, so the FFT is the library's own on every
++  platform, built with the daemon's `-ffp-contract=off`. That makes a
++  stretch the same every time on one build. It isn't promised across
++  platforms, which the determinism policy allows for a render that
++  sounds the same.
++- **Seams.** Each sped stretch is lowered on its own, so a part that
++  plays across the join of a sped stretch and its neighbor fades out on
++  one side and in on the other over the 5 ms seam fade, divided by the
++  speed on the sped side, rather than crossfading.
++- **Which part plays.** Each lowering chooses the part raised last among
++  its own windows, and a window of one lowering can still sound over the
++  song frames of another's: a part anchored to its bar inside a sped
++  stretch, which plays among the speed-1 windows, or audio a slip carries
++  across a stretch's edge. There too the part raised last plays. A window
++  gives way wherever another lowering chose a part raised over it, whether
++  that part sounds there, is muted, or is in its loop's gap, and plays on
++  past it from where it reads by then, with the 5 ms seam fade at each
++  edge it gains. An `over` range, and a comp's pick of silence, choose
++  only within one lowering, so neither claims or hides a window of
++  another.
++
++Rejected: stretching each part's comp as one render, as the app does.
++The graph would need a node keyed on a comp's whole tree and lowering,
++and a comp's windows stretched one take at a time sound the same except
++within a stretcher block of a seam, and they share one cached render
++across every comp that places the take. Also rejected: stretching in
++the live engine as it plays, which would give a play and a bounce two
++paths and make playback depend on the stretcher keeping up.
++
++Not yet: a part's own speed, and a head or a tail past a part's window,
++which the reader still warns of. A part anchored to its bar that runs on
++past the end of a stretch at another speed stops there rather than
++playing on into the next stretch.
+diff --git a/docs/tracks.md b/docs/tracks.md
+index a035f61d..eaabdeea 100644
+--- a/docs/tracks.md
++++ b/docs/tracks.md
+@@ -122,6 +122,13 @@ Beyond the offsets, an entry can carry `duration`, `fade_in` and
+ `fade_out`, `gain_db`, `pan` and `pan_law`, `mute`, a `loop:` map, and an optional
+ `id` — the handle automation attaches to. Every edit is a diff.
+ 
++An `audio:` entry can also carry `stretch: {speed: 3/2}`, and
++`keeps_pitch: false` beside the speed to play it like tape. It plays the
++audio's stretched render, its frame f the audio's frame f × speed, and
++its `source_offset`, `slip`, and fades count that render's frames. The
++reader of a song package writes it on each window a segment at another
++speed plays (song-packages.md §9.15). A stretched entry doesn't loop.
++
+ `mute: true` takes the placement out of the mix while leaving it, and
+ every other field, in the file: the stem plans as though the entry were
+ absent, so its sends go silent too, and `mute: false` brings it back
+diff --git a/native/audiod/CMakeLists.txt b/native/audiod/CMakeLists.txt
+index ff91c2d3..2875dc8d 100644
+--- a/native/audiod/CMakeLists.txt
++++ b/native/audiod/CMakeLists.txt
+@@ -32,6 +32,33 @@ FetchContent_Declare(
+ )
+ FetchContent_MakeAvailable(JUCE)
+ 
++# Signalsmith Stretch, the time-stretcher a stretch that keeps its pitch
++# runs (song-packages.md §9.15), and Signalsmith Linear, the FFTs it is
++# built on. Both are MIT-licensed and header-only, and both are pinned to a
++# release's commit, so a moved tag can't change what a cached stretch
++# holds. Linear is declared first so Stretch's own CMakeLists finds it
++# rather than fetching its own. Its Accelerate backend stays off, so the
++# FFT is the library's portable one on every platform, built with the
++# flags below like the rest of the DSP.
++set(SIGNALSMITH_USE_ACCELERATE OFF CACHE BOOL "Use Accelerate for Signalsmith Linear's FFT" FORCE)
++FetchContent_Declare(
++  signalsmith-linear
++  GIT_REPOSITORY https://github.com/Signalsmith-Audio/linear.git
++  GIT_TAG 7bb1c8f36794d6980080ce817c91f8da8fe56a66 # 0.6.6
++)
++FetchContent_Declare(
++  signalsmith-stretch
++  GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
++  GIT_TAG a670068d9aeb64913331d5cc29337b19a457a7df # 1.4.0
++)
++FetchContent_MakeAvailable(signalsmith-linear signalsmith-stretch)
++# Their headers are someone else's code, so JUCE's warning flags, which
++# the daemon builds with, don't report on them.
++foreach(library signalsmith-linear signalsmith-stretch)
++  get_target_property(directories ${library} INTERFACE_INCLUDE_DIRECTORIES)
++  set_target_properties(${library} PROPERTIES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${directories}")
++endforeach()
++
+ juce_add_console_app(field-audiod PRODUCT_NAME "field-audiod")
+ 
+ target_sources(field-audiod PRIVATE
+@@ -56,6 +83,7 @@ target_sources(field-audiod PRIVATE
+   src/dsp/plate.cpp
+   src/dsp/resample.cpp
+   src/dsp/reverb.cpp
++  src/dsp/stretch.cpp
+   src/dsp/wavfile.cpp
+ )
+ 
+@@ -93,6 +121,7 @@ if(APPLE)
+ endif()
+ 
+ target_link_libraries(field-audiod PRIVATE
++  signalsmith-stretch
+   juce::juce_audio_processors
+   juce::juce_audio_devices
+   juce::juce_audio_formats
+@@ -112,7 +141,9 @@ add_executable(field-dsp-check
+   src/dsp/plate.cpp
+   src/dsp/resample.cpp
+   src/dsp/reverb.cpp
++  src/dsp/stretch.cpp
+ )
++target_link_libraries(field-dsp-check PRIVATE signalsmith-stretch)
+ target_compile_options(field-dsp-check PRIVATE
+   $<$<OR:$<CXX_COMPILER_ID:AppleClang>,$<CXX_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:GNU>>:-ffp-contract=off>
+ )
+diff --git a/native/audiod/src/dsp-check.cpp b/native/audiod/src/dsp-check.cpp
+index 9ffc5770..e8176eb2 100644
+--- a/native/audiod/src/dsp-check.cpp
++++ b/native/audiod/src/dsp-check.cpp
+@@ -16,6 +16,7 @@
+ #include "dsp/plate.h"
+ #include "dsp/resample.h"
+ #include "dsp/reverb.h"
++#include "dsp/stretch.h"
+ 
+ #include <cmath>
+ #include <cstdint>
+@@ -358,10 +359,158 @@ static int eqResponseMode (int argc, char** argv)
+     return 0;
+ }
+ 
++// stretch mode: what a stretch at another speed must hold
++// (song-packages.md §9.15), measured on both of its ways. Each prints an
++// "ok" line or the first failure, and the mode exits 1 on any failure.
++namespace
++{
++struct Speed
++{
++    long numerator;
++    long denominator;
++};
++
++// A sine at `hz` for `frames` frames at 48 kHz.
++Buffer sine (double hz, size_t frames)
++{
++    Buffer signal (1, std::vector<float> (frames, 0.0f));
++    for (size_t i = 0; i < frames; ++i)
++        signal[0][i] = (float) (0.5 * std::sin (2.0 * 3.14159265358979323846 * hz * (double) i / 48000.0));
++    return signal;
++}
++
++// The frequency of a signal's middle half, from its upward zero crossings.
++double frequencyOf (const std::vector<float>& samples)
++{
++    const size_t from = samples.size() / 4;
++    const size_t to = samples.size() * 3 / 4;
++    long crossings = 0;
++    size_t first = 0, last = 0;
++    for (size_t i = from + 1; i < to; ++i)
++        if (samples[i - 1] < 0.0f && samples[i] >= 0.0f)
++        {
++            if (crossings == 0)
++                first = i;
++            last = i;
++            ++crossings;
++        }
++    return crossings < 2 ? 0.0 : 48000.0 * (double) (crossings - 1) / (double) (last - first);
++}
++
++// Where a signal's energy is centred, in frames.
++double centreOf (const std::vector<float>& samples)
++{
++    double weighted = 0.0, total = 0.0;
++    for (size_t i = 0; i < samples.size(); ++i)
++    {
++        const double e = (double) samples[i] * (double) samples[i];
++        weighted += e * (double) i;
++        total += e;
++    }
++    return total > 0.0 ? weighted / total : -1.0;
++}
++
++Buffer stretched (const Buffer& signal, Speed speed, bool keepsPitch)
++{
++    return keepsPitch ? field::dsp::stretchKeepingPitch (signal, 48000.0, speed.numerator, speed.denominator)
++                      : field::dsp::stretchLikeTape (signal, speed.numerator, speed.denominator);
++}
++} // namespace
++
++static int stretchMode()
++{
++    bool ok = true;
++    auto fail = [&] (const std::string& what) {
++        std::printf ("FAIL %s\n", what.c_str());
++        ok = false;
++    };
++    const Speed speeds[] = { { 3, 2 }, { 2, 3 }, { 5, 4 }, { 4, 5 }, { 121, 120 }, { 12137, 12000 }, { 1, 3 }, { 3, 1 } };
++    const long lengths[] = { 0, 1, 7, 1000, 48001 };
++    const Buffer noise = testSignal (48001);
++
++    for (const bool keepsPitch : { true, false })
++    {
++        const char* way = keepsPitch ? "keeping pitch" : "like tape";
++        for (const auto speed : speeds)
++        {
++            const std::string at = std::to_string (speed.numerator) + "/" + std::to_string (speed.denominator);
++            // Its length is the input's divided by the speed, a half
++            // rounding up, and never none for a sound of any length.
++            for (const long frames : lengths)
++            {
++                const Buffer input = slice (noise, 0, (size_t) frames);
++                const long expected =
++                    frames == 0 ? 0 : std::max (1L, (frames * speed.denominator * 2 + speed.numerator) / (speed.numerator * 2));
++                const Buffer out = stretched (input, speed, keepsPitch);
++                if (out.size() != 2 || (long) out[0].size() != expected || (long) out[1].size() != expected)
++                    fail (std::string (way) + " at " + at + ": " + std::to_string (frames) + " frames gave "
++                          + std::to_string (out.empty() ? -1 : (long) out[0].size()) + ", not " + std::to_string (expected));
++            }
++            // One input gives one output.
++            if (! equalBuffers (stretched (noise, speed, keepsPitch), stretched (noise, speed, keepsPitch), way, 0))
++                fail (std::string (way) + " at " + at + ": two runs differ");
++            else
++                std::printf ("ok  %s at %s: lengths, and the same bits twice\n", way, at.c_str());
++        }
++
++        // A burst of tone a second in lands a second divided by the speed
++        // in: output frame 0 is input frame 0, and the rest follows it.
++        for (const auto speed : { Speed { 3, 2 }, Speed { 2, 3 } })
++        {
++            Buffer burst (1, std::vector<float> (96000, 0.0f));
++            const Buffer tone = sine (1000.0, 960);
++            for (size_t i = 0; i < 960; ++i)
++                burst[0][48000 + i] = tone[0][i];
++            const double expected = (48000.0 + 480.0) * (double) speed.denominator / (double) speed.numerator;
++            const double centre = centreOf (stretched (burst, speed, keepsPitch)[0]);
++            const std::string at = std::to_string (speed.numerator) + "/" + std::to_string (speed.denominator);
++            if (std::abs (centre - expected) > 240.0)
++                fail (std::string (way) + " at " + at + ": a burst centred at " + std::to_string (expected) + " lands at "
++                      + std::to_string (centre));
++            else
++                std::printf ("ok  %s at %s: a burst lands %.1f frames from where it should\n", way, at.c_str(),
++                             centre - expected);
++        }
++
++        // Kept, the pitch stays; like tape, it follows the speed.
++        for (const auto speed : { Speed { 3, 2 }, Speed { 2, 3 } })
++        {
++            const double hz = frequencyOf (stretched (sine (440.0, 96000), speed, keepsPitch)[0]);
++            const double expected = keepsPitch ? 440.0 : 440.0 * (double) speed.numerator / (double) speed.denominator;
++            const std::string at = std::to_string (speed.numerator) + "/" + std::to_string (speed.denominator);
++            if (std::abs (hz - expected) > 2.0)
++                fail (std::string (way) + " at " + at + ": a 440 Hz sine plays at " + std::to_string (hz) + " Hz, not "
++                      + std::to_string (expected));
++            else
++                std::printf ("ok  %s at %s: a 440 Hz sine plays at %.2f Hz\n", way, at.c_str(), hz);
++        }
++    }
++
++    // Like tape, sped up, what lies past the output's Nyquist is gone
++    // rather than folded down: a 20 kHz tone at 3/2 would alias to 12 kHz.
++    {
++        const Buffer out = field::dsp::stretchLikeTape (sine (20000.0, 48000), 3, 2);
++        double peak = 0.0;
++        for (size_t i = out[0].size() / 4; i < out[0].size() * 3 / 4; ++i)
++            peak = std::max (peak, (double) std::abs (out[0][i]));
++        if (peak > 1e-3)
++            fail ("like tape at 3/2: a 20 kHz tone leaves " + std::to_string (peak));
++        else
++            std::printf ("ok  like tape at 3/2: a 20 kHz tone leaves %.2g\n", peak);
++    }
++
++    if (! ok)
++        return 1;
++    std::printf ("stretch-check: ok\n");
++    return 0;
++}
++
+ int main (int argc, char** argv)
+ {
+     if (argc >= 3 && std::string (argv[1]) == "eq-response")
+         return eqResponseMode (argc, argv);
++    if (argc >= 2 && std::string (argv[1]) == "stretch")
++        return stretchMode();
+ 
+     // Default floating-point environment, matching both render paths
+     // (realtime.md decision 6, resolved: no flush-to-zero anywhere).
+diff --git a/native/audiod/src/dsp/stretch.cpp b/native/audiod/src/dsp/stretch.cpp
+new file mode 100644
+index 00000000..64752eae
+--- /dev/null
++++ b/native/audiod/src/dsp/stretch.cpp
+@@ -0,0 +1,230 @@
++#include "stretch.h"
++
++#include <signalsmith-stretch/signalsmith-stretch.h>
++
++#include <algorithm>
++#include <cmath>
++#include <cstdint>
++#include <numbers>
++#include <numeric>
++#include <random>
++#include <stdexcept>
++
++namespace field::dsp
++{
++namespace
++{
++using Buffer = std::vector<std::vector<float>>;
++
++// The stretcher's seed. Its randomness only runs at a stretch slower than
++// half speed, where it spreads each band's phase, but a fixed seed makes
++// every speed give one answer. It fits 32 bits, which is all `std::mt19937`
++// keeps of a seed and all a `long` holds on Windows, so every platform
++// seeds the same.
++constexpr long stretchSeed = 0x69656C64; // "ield"
++
++// The stretcher reads its input in blocks of this many frames, so one
++// input always arrives partitioned the same way.
++constexpr long inputBlock = 4096;
++
++// The tape filter: a Kaiser-windowed sinc 128 taps wide at the lower of
++// the two rates, with 100 dB of stopband and its stopband edge at that
++// rate's Nyquist, as the rate converter designs its filter (resample.cpp).
++// It is read from a table of 1024 points a tap and interpolated between
++// them, because a speed's reading position falls anywhere between two
++// input frames rather than on one of a few phases.
++constexpr int halfTaps = 64;
++constexpr int tableSteps = 1024;
++constexpr double stopbandDb = 100.0;
++
++// A speed's terms, as a song package stores them, are each below 2³¹, and
++// so is a sound's length in frames, so every product below fits 64 bits.
++void requireSpeed (long numerator, long denominator)
++{
++    if (numerator <= 0 || denominator <= 0)
++        throw std::runtime_error ("stretch: the speed must be above zero");
++    if ((std::int64_t) numerator > INT32_MAX || (std::int64_t) denominator > INT32_MAX)
++        throw std::runtime_error ("stretch: a speed's terms must each be below 2^31");
++}
++
++// The modified Bessel function of the first kind, order zero, by its
++// series, as resample.cpp computes it.
++double besselI0 (double x)
++{
++    double sum = 1.0;
++    double term = 1.0;
++    const double half = x / 2.0;
++    for (int k = 1; k < 200; ++k)
++    {
++        term *= (half / (double) k) * (half / (double) k);
++        sum += term;
++        if (term < sum * 1e-17)
++            break;
++    }
++    return sum;
++}
++
++// The filter's right half, from 0 to halfTaps taps of the lower rate,
++// with a zero past its end so interpolation can read one point beyond.
++std::vector<double> tapeTable()
++{
++    const double beta = 0.1102 * (stopbandDb - 8.7);
++    const double transition = (stopbandDb - 8.0) / (2.285 * 2.0 * std::numbers::pi * (double) (2 * halfTaps));
++    const double cutoff = 0.5 - transition / 2.0; // cycles a tap
++    const double i0beta = besselI0 (beta);
++    std::vector<double> table ((size_t) (halfTaps * tableSteps + 2), 0.0);
++    for (long k = 0; k <= (long) halfTaps * tableSteps; ++k)
++    {
++        const double u = (double) k / (double) tableSteps;
++        const double ratio = u / (double) halfTaps;
++        const double window = besselI0 (beta * std::sqrt (std::max (0.0, 1.0 - ratio * ratio))) / i0beta;
++        const double x = 2.0 * cutoff * u;
++        const double sinc = x == 0.0 ? 1.0 : std::sin (std::numbers::pi * x) / (std::numbers::pi * x);
++        table[(size_t) k] = 2.0 * cutoff * sinc * window;
++    }
++    return table;
++}
++
++// A view of a buffer from an offset, reading silence past its ends, in the
++// `buffer[channel][index]` shape the stretcher reads.
++struct Reader
++{
++    const Buffer& buffer;
++    long offset = 0;
++    struct Channel
++    {
++        const std::vector<float>& samples;
++        long offset;
++        float operator[] (long i) const
++        {
++            const long at = offset + i;
++            return at >= 0 && at < (long) samples.size() ? samples[(size_t) at] : 0.0f;
++        }
++    };
++    Channel operator[] (long c) const { return { buffer[(size_t) c], offset }; }
++};
++
++// The same from an offset into a buffer the stretcher writes.
++struct Writer
++{
++    Buffer& buffer;
++    long offset = 0;
++    struct Channel
++    {
++        std::vector<float>& samples;
++        long offset;
++        float& operator[] (long i) { return samples[(size_t) (offset + i)]; }
++    };
++    Channel operator[] (long c) { return { buffer[(size_t) c], offset }; }
++};
++} // namespace
++
++long stretchedLength (long frames, long numerator, long denominator)
++{
++    requireSpeed (numerator, denominator);
++    if (frames <= 0)
++        return 0;
++    // frames × denominator / numerator, a half rounding up, in integers:
++    // below 2⁶³ + 2³¹, so unsigned 64 bits hold it.
++    const std::uint64_t top = (std::uint64_t) frames * (std::uint64_t) denominator * 2u + (std::uint64_t) numerator;
++    const long rounded = (long) (top / ((std::uint64_t) numerator * 2u));
++    return std::max (1L, rounded);
++}
++
++Buffer stretchKeepingPitch (const Buffer& channels, double sampleRate, long numerator, long denominator)
++{
++    requireSpeed (numerator, denominator);
++    const long frames = channels.empty() ? 0 : (long) channels[0].size();
++    const long length = stretchedLength (frames, numerator, denominator);
++    Buffer out (channels.size(), std::vector<float> ((size_t) length, 0.0f));
++    if (frames == 0)
++        return out;
++
++    const int count = (int) channels.size();
++    const double rate = (double) numerator / (double) denominator;
++    signalsmith::stretch::SignalsmithStretch<float, std::mt19937> stretch (stretchSeed);
++    // The default preset, spelled out so that a release changing it can't
++    // change what a cached stretch holds.
++    stretch.configure (count, (int) (sampleRate * 0.12), (int) (sampleRate * 0.03));
++
++    // Before its first output the stretcher takes a seek's worth of input,
++    // its input latency and enough more to fill its output latency, and
++    // pre-rolls, so that output frame 0 is input frame 0. A sound shorter
++    // than twice that is stretched with silence after it, then cut back.
++    const long seek = stretch.outputSeekLength ((float) rate);
++    const long padded = std::max (frames, 2 * seek);
++    const long paddedLength = stretchedLength (padded, numerator, denominator);
++    Buffer whole (channels.size(), std::vector<float> ((size_t) paddedLength, 0.0f));
++
++    stretch.outputSeek (Reader { channels, 0 }, (int) seek);
++
++    // The input after the seek goes in fixed blocks, each producing the
++    // share of the output its frames earn, so the totals come out exact.
++    // The output the input can't reach, the seek's length at the speed, is
++    // the stretcher's tail, which flush reads over silence.
++    const long input = padded - seek;
++    const long output = std::max (0L, paddedLength - (long) std::ceil ((double) seek / rate));
++    long written = 0;
++    for (long at = 0; at < input; at += inputBlock)
++    {
++        const long end = std::min (input, at + inputBlock);
++        const long until = (long) (((std::int64_t) end * output) / input);
++        stretch.process (Reader { channels, seek + at }, (int) (end - at), Writer { whole, written }, (int) (until - written));
++        written = until;
++    }
++    stretch.flush (Writer { whole, written }, (int) (paddedLength - written), (float) rate);
++
++    for (size_t c = 0; c < channels.size(); ++c)
++        std::copy (whole[c].begin(), whole[c].begin() + length, out[c].begin());
++    return out;
++}
++
++Buffer stretchLikeTape (const Buffer& channels, long numerator, long denominator)
++{
++    requireSpeed (numerator, denominator);
++    const long frames = channels.empty() ? 0 : (long) channels[0].size();
++    const long length = stretchedLength (frames, numerator, denominator);
++    const long divisor = std::gcd (numerator, denominator);
++    const long n = numerator / divisor;
++    const long d = denominator / divisor;
++    if (n == d)
++        return channels;
++
++    // Taps are counted at the lower rate: the input's when slowing down,
++    // and the output's, `d / n` of an input frame, when speeding up, which
++    // is what puts the cutoff at the output's Nyquist there.
++    static const std::vector<double> table = tapeTable();
++    const double scale = std::min (1.0, (double) d / (double) n);
++    const long reach = (long) std::ceil ((double) halfTaps / scale);
++
++    Buffer out (channels.size(), std::vector<float> ((size_t) length, 0.0f));
++    std::vector<double> acc (channels.size());
++    for (long f = 0; f < length; ++f)
++    {
++        // Output frame f reads input frame f × n / d, exactly.
++        const std::int64_t position = (std::int64_t) f * n;
++        const long base = (long) (position / d);
++        const double fraction = (double) (long) (position % d) / (double) d;
++        std::fill (acc.begin(), acc.end(), 0.0);
++        const long first = std::max (0L, base - reach + 1);
++        const long last = std::min (frames - 1, base + reach);
++        for (long i = first; i <= last; ++i)
++        {
++            const double u = std::abs ((double) (i - base) - fraction) * scale * (double) tableSteps;
++            const long k = (long) u;
++            if (k >= (long) halfTaps * tableSteps)
++                continue;
++            const double w = u - (double) k;
++            const double h = table[(size_t) k] + w * (table[(size_t) k + 1] - table[(size_t) k]);
++            for (size_t c = 0; c < channels.size(); ++c)
++                acc[c] += h * (double) channels[c][(size_t) i];
++        }
++        // The filter sums to one over a tap of the lower rate, which is
++        // `1 / scale` input frames.
++        for (size_t c = 0; c < channels.size(); ++c)
++            out[c][(size_t) f] = (float) (acc[c] * scale);
++    }
++    return out;
++}
++
++} // namespace field::dsp
+diff --git a/native/audiod/src/dsp/stretch.h b/native/audiod/src/dsp/stretch.h
+new file mode 100644
+index 00000000..ee9b9b2b
+--- /dev/null
++++ b/native/audiod/src/dsp/stretch.h
+@@ -0,0 +1,43 @@
++#pragma once
++
++#include <vector>
++
++// Playing a sound at another speed, offline, as a song package's time asks
++// for a stretch at a speed other than 1 (song-packages.md §9.15). The speed
++// is the exact fraction numerator/denominator, how much faster than
++// recorded the sound plays, so frame f of the result is frame
++// f × numerator / denominator of the input, and the result holds the
++// input's frames divided by the speed, rounded: the length rule both
++// stretches share with the resampler, never rounding a non-empty sound to
++// nothing.
++//
++// Two ways to do it. Keeping the pitch runs Signalsmith Stretch at its
++// default block and interval; not keeping it plays the sound like tape,
++// through a band-limited windowed sinc, so the pitch follows the speed.
++// Each gives the same bits for the same input on one build: the
++// stretcher's randomness is seeded, its input arrives in fixed-size
++// blocks, and nothing here reads a clock.
++
++namespace field::dsp
++{
++
++// round(frames / speed), at least 1 for a non-empty sound.
++long stretchedLength (long frames, long numerator, long denominator);
++
++// The sound at the speed with its pitch kept. Output frame 0 lines up with
++// input frame 0: the stretcher's input and output latency are taken out,
++// and its tail is flushed, so the result has exactly stretchedLength
++// frames.
++std::vector<std::vector<float>> stretchKeepingPitch (const std::vector<std::vector<float>>& channels,
++                                                     double sampleRate,
++                                                     long numerator,
++                                                     long denominator);
++
++// The sound at the speed like tape. The filter's cutoff sits at the lower
++// of the input's and the output's Nyquist frequency, measured against the
++// input's own rate, so a sound sped up drops what would otherwise alias.
++std::vector<std::vector<float>> stretchLikeTape (const std::vector<std::vector<float>>& channels,
++                                                 long numerator,
++                                                 long denominator);
++
++} // namespace field::dsp
+diff --git a/native/audiod/src/plan.cpp b/native/audiod/src/plan.cpp
+index 3c529d92..680d5dbd 100644
+--- a/native/audiod/src/plan.cpp
++++ b/native/audiod/src/plan.cpp
+@@ -465,6 +465,22 @@ void validatePlan (const juce::var& plan)
+                        { "sample_rate", Kind::integer, true, 1.0 } });
+         validateSampleRate (plan, path);
+     }
++    else if (op == "stretch")
++    {
++        // A sound at another speed, at its own rate: the speed as an exact
++        // fraction, each part a positive integer below 2³¹ as a song
++        // package stores one, and whether the pitch stays. No chain and
++        // no rate, by the same checkObject rule.
++        checkObject (plan,
++                     path,
++                     { { "version", Kind::integer, true },
++                       { "op", Kind::string, true },
++                       { "input", Kind::string, true },
++                       { "output", Kind::string, true },
++                       { "speed_numerator", Kind::integer, true, 1.0, 2147483647.0 },
++                       { "speed_denominator", Kind::integer, true, 1.0, 2147483647.0 },
++                       { "keeps_pitch", Kind::boolean, true } });
++    }
+     else
+     {
+         fail (path + ".op", "unknown render op \"" + op.toStdString() + "\"");
+diff --git a/native/audiod/src/render.cpp b/native/audiod/src/render.cpp
+index a3f3556b..6c1cc4fc 100644
+--- a/native/audiod/src/render.cpp
++++ b/native/audiod/src/render.cpp
+@@ -7,6 +7,7 @@
+ #include "dsp/plate.h"
+ #include "dsp/resample.h"
+ #include "dsp/reverb.h"
++#include "dsp/stretch.h"
+ #include "dsp/wavfile.h"
+ #include "hosting.h"
+ #include "plan.h"
+@@ -26,7 +27,7 @@ namespace
+ // exotic one, and this is what makes that a clear error instead of a
+ // quietly wrong render. Separate from the socket's PROTOCOL_VERSION: they
+ // version different conversations and can move independently.
+-constexpr int renderPlanVersion = 11; // 11: hosted plugin inserts (plugin-hosting.md chunk 1)
++constexpr int renderPlanVersion = 12; // 12: stretch, a sound at another speed (song-packages.md §9.15)
+ 
+ // Required, not defaulted. The schema fills every field before it is
+ // serialized (zod applies the defaults), so an absent one means the two
+@@ -324,6 +325,20 @@ std::string runRender (const std::string& planPath)
+             auto channels = dsp::resample (wav.channels, wav.sampleRate, rate);
+             dsp::writeWavFloat32 (output, rate, channels);
+         }
++        else if (op == "stretch")
++        {
++            // stretch: a sound at another speed, which a song package's
++            // time plays a segment at (song-packages.md §9.15), kept at
++            // the input's rate and written as float32 like a resample.
++            // Its length is the input's divided by the speed, rounded.
++            auto wav = dsp::readWav (requireString (plan, "input", "render plan"));
++            const auto numerator = (long) requireNumber (plan, "speed_numerator", "render plan");
++            const auto denominator = (long) requireNumber (plan, "speed_denominator", "render plan");
++            const bool keepsPitch = (bool) plan.getProperty ("keeps_pitch", juce::var (true));
++            auto channels = keepsPitch ? dsp::stretchKeepingPitch (wav.channels, wav.sampleRate, numerator, denominator)
++                                       : dsp::stretchLikeTape (wav.channels, numerator, denominator);
++            dsp::writeWavFloat32 (output, wav.sampleRate, channels);
++        }
+         else
+         {
+             // Same rule as an unknown effect or band type: refuse rather
+diff --git a/src/audio/dsp-check.test.ts b/src/audio/dsp-check.test.ts
+index 494ef714..859b7ad5 100644
+--- a/src/audio/dsp-check.test.ts
++++ b/src/audio/dsp-check.test.ts
+@@ -25,4 +25,15 @@ describe.skipIf(!binary)('streaming DSP block-size invariance', () => {
+     const { stdout } = await execFileAsync(binary!, []);
+     expect(stdout).toContain('dsp-check: all block partitions bit-identical');
+   });
++
++  // A stretch at another speed (song-packages.md §9.15), both ways: the
++  // length the control plane expects, one output for one input, output
++  // frame 0 at input frame 0, the pitch kept or following the speed, and
++  // nothing folded down from past the output's Nyquist.
++  it('stretches a sound to its length divided by the speed, aligned, at the pitch it should have', async () => {
++    const { stdout } = await execFileAsync(binary!, ['stretch']);
++    expect(stdout).toContain('stretch-check: ok');
++    // Eight speeds both ways take about a second and a half here, and a
++    // loaded or slower runner several times that.
++  }, 30_000);
+ });
+diff --git a/src/audio/render-daemon.ts b/src/audio/render-daemon.ts
+index 3eb5c407..0a6d8f67 100644
+--- a/src/audio/render-daemon.ts
++++ b/src/audio/render-daemon.ts
+@@ -36,11 +36,11 @@ const execFileAsync = promisify(execFile);
+ // action key claiming to be the declared chain. Separate from the
+ // socket's PROTOCOL_VERSION: different conversations, independent
+ // lifetimes.
+-export const RENDER_PLAN_VERSION = 11; // 11: hosted plugin inserts (plugin-hosting.md chunk 1)
++export const RENDER_PLAN_VERSION = 12; // 12: stretch, a sound at another speed (song-packages.md §9.15)
+ 
+ export class RenderUnavailableError extends Error {}
+ 
+-// The three shapes the daemon renders, discriminated on `op` exactly as
++// The shapes the daemon renders, discriminated on `op` exactly as
+ // the rules are. Each carries the schema's own objects verbatim —
+ // inserts, placed clips — so `src/schema/` and `stem.ts`'s
+ // `RenderedClip` stay the wire format and there is no translation layer
+@@ -88,7 +88,19 @@ export interface ResamplePlan {
+   sample_rate: number;
+ }
+ 
+-export type RenderPlan = StemPlan | NormalizePlan | ResamplePlan;
++// A sound at another speed (song-packages.md §9.15), at its own rate and
++// in float32 like a resample: the speed as an exact fraction, and whether
++// the pitch stays or follows the speed like tape.
++export interface StretchPlan {
++  op: 'stretch';
++  input: string;
++  output: string;
++  speed_numerator: number;
++  speed_denominator: number;
++  keeps_pitch: boolean;
++}
++
++export type RenderPlan = StemPlan | NormalizePlan | ResamplePlan | StretchPlan;
+ 
+ // Resolved per call rather than cached: the binary can be built partway
+ // through a session, and a stale "missing" answer would outlive it.
+diff --git a/src/generators/index.ts b/src/generators/index.ts
+index 5ed64117..2ea47d66 100644
+--- a/src/generators/index.ts
++++ b/src/generators/index.ts
+@@ -1,6 +1,7 @@
+ import { resampleGenerator } from './resample.js';
+ import { supercolliderGenerator } from './supercollider.js';
+ import { stemGenerator } from './stem.js';
++import { stretchGenerator } from './stretch.js';
+ import { voiceRenderGenerator } from './voice-render.js';
+ import type { Generator, GeneratorSpec } from './types.js';
+ 
+@@ -22,6 +23,7 @@ const RULES = {
+   resample: resampleGenerator,
+   supercollider: supercolliderGenerator,
+   stem: stemGenerator,
++  stretch: stretchGenerator,
+   'voice-render': voiceRenderGenerator,
+ };
+ 
+diff --git a/src/generators/stem.ts b/src/generators/stem.ts
+index acefd87f..d9495c36 100644
+--- a/src/generators/stem.ts
++++ b/src/generators/stem.ts
+@@ -7,7 +7,7 @@ import { readWavHeader } from '../audio/wav.js';
+ // spelling is free and only the resulting order matters, which is why
+ // the buildable sort below is spelling-blind: order is the one channel
+ // a spelling change could reach the key through.
+-import { convertRefName, genRef, genRefName, recordRef, tapRefName, trackRef, trackRefName } from '../labels.js';
++import { convertRefName, genRef, genRefName, recordRef, stretchRefName, tapRefName, trackRef, trackRefName } from '../labels.js';
+ import type { EffectInsert, InputEntry, Track } from '../schema/index.js';
+ import { isHostedInsert } from '../schema/index.js';
+ import type { NotesFile, ResolvedNotes } from '../schema/notes.js';
+@@ -438,7 +438,7 @@ export function planTrack(
+   // — where the two really are different sources and the order only has
+   // to be deterministic.
+   const buildableName = (r: string): string =>
+-    trackRefName(r) ?? genRefName(r) ?? convertRefName(r) ?? tapRefName(r) ?? r;
++    trackRefName(r) ?? genRefName(r) ?? convertRefName(r) ?? tapRefName(r) ?? stretchRefName(r) ?? r;
+   const buildable = refs
+     .filter((r) => !sha256BySource.has(r))
+     .sort((a, b) => {
+diff --git a/src/generators/stretch.ts b/src/generators/stretch.ts
+new file mode 100644
+index 00000000..46088ae5
+--- /dev/null
++++ b/src/generators/stretch.ts
+@@ -0,0 +1,57 @@
++import { renderInsertChain } from '../audio/render-daemon.js';
++import type { Generator } from './types.js';
++
++// stretch: a committed sound at another speed (song-packages.md §9.15),
++// which the graph mints for an `audio:` entry that carries a `stretch:`,
++// the way it mints a resample for one at another rate. Never declared.
++// Frame f of the render is frame f × speed of the sound, so the render
++// holds the sound's frames divided by the speed, rounded, at the sound's
++// own rate. The daemon stretches it with Signalsmith Stretch where the
++// pitch is kept, and like tape otherwise.
++export interface StretchSpec {
++  name: string;
++  type: 'stretch';
++  // The ref being stretched, as the entry spells it. Wiring, so it never
++  // reaches the action key; its content hash does.
++  source: string;
++  speed: string; // an exact fraction p/q, reduced
++  keeps_pitch: boolean;
++  // What stretches it, by version, so a new release of the stretcher or a
++  // change to the tape filter re-renders every stretch it made.
++  stretcher: string;
++}
++
++// The stretcher's version for each way: the library's release that
++// native/audiod/CMakeLists.txt pins, and field-cli's own tape filter.
++export const PITCH_STRETCHER = 'signalsmith-stretch 1.4.0';
++export const TAPE_STRETCHER = 'field-cli tape 1';
++
++export function stretcherFor(keepsPitch: boolean): string {
++  return keepsPitch ? PITCH_STRETCHER : TAPE_STRETCHER;
++}
++
++export const stretchGenerator: Generator<StretchSpec> = {
++  version: 1,
++  wiringFields: ['source'],
++  sources: (spec) => [spec.source],
++
++  validate() {
++    // Synthesized, like a resample: the entry that minted it was checked
++    // on its track, and its speed by the schema.
++  },
++
++  async execute(spec, inputPaths, outputPath, ctx) {
++    const [numerator, denominator] = spec.speed.split('/').map(Number) as [number, number];
++    await renderInsertChain(
++      {
++        op: 'stretch',
++        input: inputPaths[0]!,
++        output: outputPath,
++        speed_numerator: numerator,
++        speed_denominator: denominator,
++        keeps_pitch: spec.keeps_pitch,
++      },
++      { ...(ctx.signal !== undefined ? { signal: ctx.signal } : {}) },
++    );
++  },
++};
+diff --git a/src/generators/types.ts b/src/generators/types.ts
+index 2e007b1a..5ebd0448 100644
+--- a/src/generators/types.ts
++++ b/src/generators/types.ts
+@@ -1,5 +1,6 @@
+ import type { ResampleSpec } from './resample.js';
+ import type { StemSpec } from './stem.js';
++import type { StretchSpec } from './stretch.js';
+ import type { VoiceRenderSpec } from './voice-render.js';
+ 
+ // A Generator owns everything type-specific about realizing one spec
+@@ -28,7 +29,7 @@ export interface SupercolliderSound {
+   channels: 1 | 2;
+ }
+ 
+-export type GeneratorSpec = SupercolliderSound | StemSpec | ResampleSpec | VoiceRenderSpec;
++export type GeneratorSpec = SupercolliderSound | StemSpec | ResampleSpec | StretchSpec | VoiceRenderSpec;
+ 
+ export interface RunContext {
+   root: string; // absolute project root
+diff --git a/src/graph/graph.ts b/src/graph/graph.ts
+index 8c0f51dd..c67baefc 100644
+--- a/src/graph/graph.ts
++++ b/src/graph/graph.ts
+@@ -10,6 +10,8 @@ import {
+   sharedAssetName,
+   SHARED_ASSETS_PKG,
+   SONG_OUTPUT_NAME,
++  stretchRef,
++  stretchRefName,
+   tapRef,
+   tapRefName,
+   trackRef,
+@@ -22,6 +24,7 @@ import type { Cable } from '../model/cables.js';
+ import { generatorFor, type GeneratorSpec } from '../generators/index.js';
+ import { monoSources } from './mono.js';
+ import type { ResampleSpec } from '../generators/resample.js';
++import { stretcherFor, type StretchSpec } from '../generators/stretch.js';
+ import { entryRef, generatorName, partRenders, placedWindow, planTrack } from '../generators/stem.js';
+ import {
+   indexStateBlobs,
+@@ -209,6 +212,8 @@ export function buildGraph(project: LoadedProject): Graph {
+       if (conv !== undefined) return { pkg: `${pkgBase}/convert`, name: conv };
+       const tap = tapRefName(ref);
+       if (tap !== undefined) return { pkg: `${pkgBase}/tap`, name: tap };
++      const stretched = stretchRefName(ref);
++      if (stretched !== undefined) return { pkg: `${pkgBase}/stretch`, name: stretched };
+       // A bare ref is committed bytes (§18: the kind lives in the field
+       // name, and `audio:` is the bare-slug kind) — validate has already
+       // diagnosed one the ledger does not hold.
+@@ -351,7 +356,11 @@ export function buildGraph(project: LoadedProject): Graph {
+       return committed === undefined ? undefined : headerRate(committed.base, committed.file);
+     };
+     const trackByName = new Map(song.tracks.map((f) => [f.data.name, f.data]));
+-    const monoRef = monoSources(project, song);
++    // What each stretched render stretches, by its node's name, so its rate
++    // and its channels are its source's.
++    const stretchSource = new Map<string, string>();
++    const monoOf = monoSources(project, song);
++    const monoRef = (ref: string): boolean => monoOf(stretchSource.get(stretchRefName(ref) ?? '') ?? ref);
+     const rateMemo = new Map<string, number | undefined>();
+     const sourceRate = (ref: string): number | undefined => {
+       if (rateMemo.has(ref)) return rateMemo.get(ref);
+@@ -362,7 +371,11 @@ export function buildGraph(project: LoadedProject): Graph {
+       const placed = trackRefName(ref) ?? tapRefName(ref);
+       const gen = genRefName(ref);
+       const asset = assetByName.get(ref);
+-      if (shared !== undefined) {
++      const stretched = stretchSource.get(stretchRefName(ref) ?? '');
++      if (stretched !== undefined) {
++        // A stretch keeps its source's rate.
++        rate = sourceRate(stretched);
++      } else if (shared !== undefined) {
+         const pinned = sharedByName.get(shared);
+         if (pinned !== undefined) rate = pinned.sample_rate ?? headerRate('shared', pinned.file);
+       } else if (placed !== undefined) {
+@@ -420,6 +433,37 @@ export function buildGraph(project: LoadedProject): Graph {
+         track.name === SONG_OUTPUT_NAME
+           ? { lengthSamples, loop: song.song?.data.loop }
+           : {};
++      // An `audio:` entry with a `stretch:` plays its audio's stretched
++      // render (song-packages.md §9.15): a node named for the audio, the
++      // speed, and whether the pitch is kept, one however many entries
++      // play it, rendered at the audio's own rate. The action key holds the
++      // audio's content hash, the speed, the choice, and the stretcher's
++      // version, so the cache holds one render per stretch.
++      const withStretches = (track: Track): Track => {
++        if (!track.inputs.some((e) => e.stretch !== undefined)) return track;
++        const inputs = track.inputs.map((entry): InputEntry => {
++          if (entry.stretch === undefined || entry.audio === undefined) return entry;
++          const raw = entry.audio;
++          const shared = sharedAssetName(raw);
++          const keepsPitch = entry.stretch.keeps_pitch;
++          const speed = reducedSpeed(entry.stretch.speed);
++          const name = `${shared !== undefined ? `shared-${shared}` : raw}-${speed.replace('/', '-')}${keepsPitch ? '' : '-tape'}`;
++          const label: Label = { pkg: `${pkgBase}/stretch`, name };
++          const existing = nodes.get(formatLabel(label));
++          if (existing !== undefined) {
++            if (existing.kind !== 'rule' || (existing.spec as StretchSpec).source !== raw) {
++              throw new Error(`stretch node ${formatLabel(label)} is claimed by two different sources — rename one`);
++            }
++          } else {
++            stretchSource.set(name, raw);
++            const spec: StretchSpec = { name, type: 'stretch', source: raw, speed, keeps_pitch: keepsPitch, stretcher: stretcherFor(keepsPitch) };
++            addRule(label, song.dir, spec, refLabel, sourceRate(raw) ?? trackRate(track));
++          }
++          const { stretch: _stretch, ...placement } = entry;
++          return { ...placement, audio: stretchRef(name) };
++        });
++        return { ...track, inputs };
++      };
+       const cablesByReceiver = new Map<string, Cable[]>();
+       for (const cable of song.cables) {
+         cablesByReceiver.set(cable.receiver, [
+@@ -468,7 +512,7 @@ export function buildGraph(project: LoadedProject): Graph {
+         // the ledger, so downstream it is an `audio:` placement like any
+         // other, at the position it was sung. An entry with no chosen
+         // take contributes nothing — silence (§4).
+-        const planned = withTakes(track, song, local, rate, sourceRate);
++        const planned = withStretches(withTakes(track, song, local, rate, sourceRate));
+         // Rates convert at the placement (multi-rate.md decision 4): a
+         // source arriving at another rate gets a resample node between it
+         // and this stem, named for the source and the rate it becomes —
+@@ -586,6 +630,14 @@ export function buildGraph(project: LoadedProject): Graph {
+   return { nodes, ungenerated };
+ }
+ 
++// A speed p/q in lowest terms, so one speed spelled two ways is one render.
++function reducedSpeed(speed: string): string {
++  const [p, q] = speed.split('/').map(BigInt) as [bigint, bigint];
++  let [a, b] = [p, q];
++  while (b !== 0n) [a, b] = [b, a % b];
++  return `${p / a}/${q / a}`;
++}
++
+ // A track with each `record:` entry replaced by the window its chosen
+ // take fills (recording.md §3–§4), or dropped when nothing is chosen.
+ // The take's row places it on this track's timeline: its first sample
+diff --git a/src/graph/stretch.test.ts b/src/graph/stretch.test.ts
+new file mode 100644
+index 00000000..c4aca862
+--- /dev/null
++++ b/src/graph/stretch.test.ts
+@@ -0,0 +1,130 @@
++import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { dirname, join } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { daemonBinary } from '../audiod/client.js';
++import { readWav, writeWavFloat32 } from '../audio/wav.js';
++import { buildLabels, explainLabel } from '../commands/build.js';
++import { check } from '../commands/check.js';
++import { scaffoldSong, createTrack } from '../commands/create.js';
++import { importAsset } from '../commands/import.js';
++import { init } from '../commands/init.js';
++import { PITCH_STRETCHER } from '../generators/stretch.js';
++
++// An `audio:` entry with a `stretch:` plays its audio's stretched render
++// (song-packages.md §9.15): a node the graph mints for the audio, the
++// speed, and whether the pitch is kept, keyed on all three and on the
++// stretcher's version, and rendered by the daemon at the audio's rate.
++
++const binary = (() => {
++  try {
++    return daemonBinary();
++  } catch {
++    return undefined;
++  }
++})();
++
++let root: string;
++
++beforeEach(async () => {
++  root = mkdtempSync(join(tmpdir(), 'field-stretch-'));
++  init({ dir: root, name: 'stretch' });
++  scaffoldSong(root, 'creek');
++  const path = join(root, '..', `field-stretch-${Date.now()}.wav`);
++  // A 440 Hz sine, 0.1 s at 48 kHz.
++  writeWavFloat32(path, 48000, [Float32Array.from({ length: 4800 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / 48000))]);
++  try {
++    await importAsset(root, 'creek', path, 'tone');
++  } finally {
++    rmSync(path, { force: true });
++  }
++  createTrack(root, 'creek', 'a');
++});
++
++afterEach(() => {
++  rmSync(root, { recursive: true, force: true });
++});
++
++const inputs = (lines: string[]) => writeFileSync(join(root, 'songs/creek/tracks/a.yaml'), ['name: a', 'inputs:', ...lines, ''].join('\n'));
++
++describe('a stretched entry', () => {
++  it('plays a node keyed on its audio, its speed, whether it keeps its pitch, and the stretcher', async () => {
++    inputs([
++      '  - audio: tone',
++      '    stretch: { speed: 3/2 }',
++      '    anchor: absolute',
++      '    duration: 3200',
++      // The same speed spelled another way is the same render.
++      '  - audio: tone',
++      '    stretch: { speed: 6/4 }',
++      '    anchor: absolute',
++      '    at: 3200',
++      '    duration: 3200',
++      '  - audio: tone',
++      '    stretch: { speed: 3/2, keeps_pitch: false }',
++      '    anchor: absolute',
++      '    at: 6400',
++      '    duration: 3200',
++    ]);
++    expect((await check(root)).diagnostics).toEqual([]);
++    const track = await explainLabel(root, '//songs/creek/track:a');
++    expect(track.inputs.map((i) => i.label).filter((l) => l.includes('stretch'))).toEqual([
++      '//songs/creek/stretch:tone-3-2',
++      '//songs/creek/stretch:tone-3-2-tape',
++    ]);
++    const kept = await explainLabel(root, '//songs/creek/stretch:tone-3-2');
++    expect(kept).toMatchObject({
++      rule: 'stretch',
++      inputs: [{ label: '//songs/creek/asset:tone' }],
++      parameters: { speed: '3/2', keeps_pitch: true, stretcher: 'signalsmith-stretch 1.4.0' },
++    });
++    const tape = await explainLabel(root, '//songs/creek/stretch:tone-3-2-tape');
++    expect(tape.parameters).toEqual({ speed: '3/2', keeps_pitch: false, stretcher: 'field-cli tape 1' });
++    expect(tape.actionKey).not.toBe(kept.actionKey);
++  });
++
++  it('stretches only committed audio, never loops, and takes its speed as a fraction', async () => {
++    createTrack(root, 'creek', 'b');
++    const errors = async () => (await check(root)).diagnostics.filter((d) => d.severity !== 'warning').map((d) => d.message);
++    inputs(['  - track: b', '    stretch: { speed: 3/2 }']);
++    expect(await errors()).toContainEqual(expect.stringContaining('only an audio: entry stretches'));
++    inputs(['  - audio: tone', '    stretch: { speed: 3/2 }', '    anchor: absolute', '    duration: 9600', '    loop: { every: 3200 }']);
++    expect(await errors()).toContainEqual(expect.stringContaining('a stretched entry does not loop'));
++    inputs(['  - audio: tone', '    stretch: { speed: "1.5" }']);
++    expect(await errors()).toContainEqual(expect.stringContaining('a speed is a fraction p/q of two positive integers'));
++    inputs(['  - audio: tone', '    stretch: { speed: 4294967296/1 }']);
++    expect(await errors()).toContainEqual(expect.stringContaining('a speed holds parts below 2³¹'));
++  });
++
++  it('names the stretcher by the release the daemon builds', () => {
++    // A new release in the daemon's build must move the version every
++    // stretch is keyed by, or a cached stretch would outlive the code that
++    // made it.
++    const cmake = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../native/audiod/CMakeLists.txt'), 'utf8');
++    const pinned = /signalsmith-stretch\.git\n\s*GIT_TAG [0-9a-f]{40} # ([0-9.]+)/.exec(cmake)?.[1];
++    expect(PITCH_STRETCHER).toBe(`signalsmith-stretch ${pinned}`);
++  });
++
++  describe.skipIf(binary === undefined)('rendered', () => {
++    it('renders the audio divided by the speed, keeping its pitch or playing it like tape', async () => {
++      inputs(['  - audio: tone', '    stretch: { speed: 3/2 }', '    anchor: absolute', '  - audio: tone', '    stretch: { speed: 2/3, keeps_pitch: false }', '    anchor: absolute']);
++      await buildLabels(root, ['//songs/creek/stretch:tone-3-2', '//songs/creek/stretch:tone-2-3-tape']);
++      const kept = readWav(join(root, '.field/out/songs/creek/stretch/tone-3-2.wav')).channels[0]!;
++      const tape = readWav(join(root, '.field/out/songs/creek/stretch/tone-2-3-tape.wav')).channels[0]!;
++      expect(kept.length).toBe(3200);
++      expect(tape.length).toBe(7200);
++      // Upward zero crossings across the middle half: 440 Hz kept, and two
++      // thirds of it like tape.
++      const hz = (samples: Float32Array) => {
++        const crossings: number[] = [];
++        for (let i = Math.floor(samples.length / 4) + 1; i < (samples.length * 3) / 4; i++) {
++          if (samples[i - 1]! < 0 && samples[i]! >= 0) crossings.push(i);
++        }
++        return (48000 * (crossings.length - 1)) / (crossings.at(-1)! - crossings[0]!);
++      };
++      expect(hz(kept)).toBeCloseTo(440, -1);
++      expect(hz(tape)).toBeCloseTo((440 * 2) / 3, -1);
++    });
++  });
++});
+diff --git a/src/labels.ts b/src/labels.ts
+index b8ce939b..5b3577b3 100644
+--- a/src/labels.ts
++++ b/src/labels.ts
+@@ -91,6 +91,18 @@ export function convertRefName(ref: string): string | undefined {
+   return ref.startsWith(CONVERT_REF_PREFIX) ? ref.slice(CONVERT_REF_PREFIX.length) : undefined;
+ }
+ 
++// A stretched render the graph minted for an `audio:` entry with a
++// `stretch:` (song-packages.md §9.15): `stretch:<name>` in wiring,
++// //songs/<song>/stretch:<name> as a label, named for the audio, the speed,
++// and whether the pitch is kept. Never authored, like gen: and convert:.
++const STRETCH_REF_PREFIX = 'stretch:';
++export function stretchRef(name: string): string {
++  return `${STRETCH_REF_PREFIX}${name}`;
++}
++export function stretchRefName(ref: string): string | undefined {
++  return ref.startsWith(STRETCH_REF_PREFIX) ? ref.slice(STRETCH_REF_PREFIX.length) : undefined;
++}
++
+ // A record entry's node in wiring: `record:<name>` names the record node
+ // (recording.md §4) — the owning track's name, or <track>-<id> — whose
+ // chosen take the entry plays. The graph expands every record entry
+diff --git a/src/package/arrangement.ts b/src/package/arrangement.ts
+index e9dee283..d310372c 100644
+--- a/src/package/arrangement.ts
++++ b/src/package/arrangement.ts
+@@ -73,6 +73,7 @@ interface PieceNode {
+ interface SilenceNode {
+   kind: 'silence';
+   id: string;
++  part: string; // the track's part it hides under
+   lo: number;
+   hi: number;
+ }
+@@ -105,6 +106,11 @@ export interface Lowering {
+   loopSeams?: Map<number, Map<string, number>>;
+   loopJoins?: Map<number, Set<string>>;
+   loops?: number; // looped placements expanded so far, which number each
++  // Where a part was chosen to play and plays nothing, in song frames, by
++  // the track's part that chose it: a muted part, or a loop's gap. What it
++  // hides stays hidden, which a caller resolving more than one lowering
++  // needs to know.
++  silent?: { part: string; lo: number; hi: number }[];
+ }
+ 
+ // The most repetitions one placement plays, as the app counts them; past
+@@ -220,7 +226,7 @@ function expand(
+     const gap = clip(clip({ lo: from + rep.length, hi: from + rep.slot }, visible), window);
+     if (!empty(gap)) {
+       const heard = clip({ lo: gap.lo + p.slip, hi: gap.hi + p.slip }, { lo: 0, hi: Infinity });
+-      if (!empty(heard)) nodes.push({ kind: 'silence', id: p.id, ...heard });
++      if (!empty(heard)) nodes.push({ kind: 'silence', id: p.id, part, ...heard });
+     }
+     if (empty(seen)) continue;
+     const childShift = from + p.slip - p.sourceOffset;
+@@ -250,12 +256,12 @@ function expand(
+   return nodes;
+ }
+ 
+-type Heard = PieceNode | 'silence' | undefined;
++type Heard = PieceNode | SilenceNode | 'silence' | undefined;
+ 
+ function covers(node: Node, f: number): Heard {
+   if (f < node.lo || f >= node.hi) return undefined;
+   if (node.kind === 'piece') return node;
+-  if (node.kind === 'silence') return 'silence';
++  if (node.kind === 'silence') return node;
+   return resolve(node, f);
+ }
+ 
+@@ -360,7 +366,8 @@ export function playedWindows(
+     const lo = points[i]!;
+     const hi = points[i + 1]!;
+     const heard = resolve(root, lo);
+-    const piece = typeof heard === 'object' && !heard.muted ? heard : undefined;
++    const piece = typeof heard === 'object' && heard.kind === 'piece' && !heard.muted ? heard : undefined;
++    if (typeof heard === 'object' && piece === undefined) low.silent?.push({ part: heard.part, lo, hi });
+     const last = runs[runs.length - 1];
+     if (last !== undefined && last.hi === lo && sameTake(last.piece, piece)) last.hi = hi;
+     else runs.push({ lo, hi, piece });
+diff --git a/src/package/read.test.ts b/src/package/read.test.ts
+index b4df12ad..a6760c18 100644
+--- a/src/package/read.test.ts
++++ b/src/package/read.test.ts
+@@ -12,6 +12,7 @@ import { timeHash } from './time.js';
+ import { loadProject, type LoadedSong } from '../model/project.js';
+ import type { InputEntry, Track } from '../schema/index.js';
+ import { refusePackageWrite } from './read.js';
++import { bounceRenders } from './renders.js';
+ 
+ // A song package as the Field app saves one: song.yaml at version 16, one
+ // addition in time/, the output in tracks/master/, and each track a folder
+@@ -599,12 +600,108 @@ describe('reading a song package', () => {
+       expect((await messages()).filter((m) => !m.includes('warning'))).toEqual([]);
+     });
+ 
+-    it('warns of a stretch at another speed, and plays nothing there', async () => {
+-      write('time/c.yaml', `replaces:\n  - segment: a\n    source: s1\n    range: [${f(BAR)}, ${f(2 * BAR)}]\ntempo: 156\nmeter: { numerator: 4, denominator: 4 }\nspeed: 1.3\n`);
+-      expect(audio('track-1').every((e) => e.at < BAR || e.at >= BAR + Math.round(BAR / 1.3))).toBe(true);
+-      expect(await messages()).toContain(
+-        'songs/creek.field/time/c.yaml: warning: plays at another speed, which this Field does not play yet — its parts play nothing there',
+-      );
++    it("plays a stretch at another speed from its audio's stretched render, its window divided by the speed", async () => {
++      // Bar 2 at 3/2 the speed, so 180 bpm: two thirds of a bar of song time.
++      write('time/c.yaml', `replaces:\n  - segment: a\n    source: s1\n    range: [${f(BAR)}, ${f(2 * BAR)}]\ntempo: 180\nmeter: { numerator: 4, denominator: 4 }\nspeed: 3/2\n`);
++      const short = (2 * BAR) / 3;
++      expect(audio('track-1').map((e) => [e.at, e.duration, e.source_offset, e.stretch, e.fade_in, e.fade_out])).toEqual([
++        [0, BAR, 0, undefined, 0, 240],
++        [BAR + short, BAR, 2 * BAR, undefined, 240, 240],
++        // Frame f of the render is frame 3f/2 of the take, so the take's
++        // bar 2 starts 64000 frames into it, and its fades shrink too.
++        [BAR, short, short, { speed: '3/2', keeps_pitch: true }, 160, 160],
++      ]);
++      expect(song().time?.tempo).toEqual([
++        { at: 0, bpm: 120 },
++        { at: 3840, bpm: 180 },
++        { at: 7680, bpm: 120 },
++      ]);
++      expect((await messages()).filter((m) => m.includes('speed'))).toEqual([]);
++      expect((await messages()).filter((m) => !m.includes('warning'))).toEqual([]);
++    });
++
++    it('plays a song of one addition at another speed, like tape where it keeps no pitch', () => {
++      write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 80\nmeter: { numerator: 4, denominator: 4 }\nspeed: 2/3\nkeeps_pitch: false\n');
++      // Two thirds the speed: the take's three bars play for four and a half.
++      expect(audio('track-1').map((e) => [e.at, e.duration, e.source_offset, e.stretch])).toEqual([
++        [0, (9 * BAR) / 2, 0, { speed: '2/3', keeps_pitch: false }],
++      ]);
++    });
++
++    it('keeps a generated part where it sits on its source through a build, in a song of one addition at another speed', () => {
++      write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 180\nmeter: { numerator: 4, denominator: 4 }\nspeed: 3/2\n');
++      write('tracks/track-2/track.yaml', 'name: track-2\n');
++      lane('master', 'track-2', 'position: 2\n');
++      const part = `at: ${f(48000)}\nduration: ${f(BAR)}\nentry:\n  supercollider: { source: tone.scd, seed: 1, duration: 1 }\n  anchor: absolute\n  at: 48000\n  duration: ${BAR}\n`;
++      write('tracks/track-2/parts/track-2.yaml', part);
++      // Source frame 48000 plays two thirds as far into the song.
++      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[32000, (2 * BAR) / 3]]);
++      // A build's bounce leaves the part's place on its source as it was,
++      // however many times it runs, since the song's time isn't its source's.
++      for (let i = 0; i < 3; i++) bounceRenders(loadProject(root), []);
++      expect(readFileSync(join(pkg, 'tracks/track-2/parts/track-2.yaml'), 'utf8')).toBe(`# saved: 0000\n${part}`);
++      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[32000, (2 * BAR) / 3]]);
++    });
++
++    it('plays a part anchored to its bar unstretched, from where a stretch at another speed puts its bar', () => {
++      write('time/c.yaml', `replaces:\n  - segment: a\n    source: s1\n    range: [${f(BAR)}, ${f(2 * BAR)}]\ntempo: 180\nmeter: { numerator: 4, denominator: 4 }\nspeed: 3/2\n`);
++      // Half a bar of the take on bar 2, which plays at 3/2 for two thirds
++      // of a bar of song time; the take plays at its own speed there.
++      write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [2, 1, 1]\nat: ${f(BAR)}\nduration: ${f(BAR / 2)}\n`);
++      expect(audio('track-1').map((e) => [e.at, e.duration, e.source_offset, e.stretch])).toEqual([[BAR, BAR / 2, 0, undefined]]);
++      // Running past the stretch, it stops where the stretch ends.
++      write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [2, 1, 1]\nat: ${f(BAR)}\nduration: ${f(BAR)}\n`);
++      expect(audio('track-1').map((e) => [e.at, e.duration, e.stretch])).toEqual([[BAR, (2 * BAR) / 3, undefined]]);
++    });
++
++    it('plays only the part raised last where a stretched part and one anchored to its bar meet', () => {
++      // One addition at 3/2: the lower part stretches the take's first bar
++      // over song frames 0 to 64000, and the part raised over it, anchored
++      // to bar 1, plays another take unstretched for its first 48000.
++      write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 180\nmeter: { numerator: 4, denominator: 4 }\nspeed: 3/2\n');
++      take('take-2', BAR, () => 0.5);
++      write('comps/c2.yaml', `inputs:\n  - audio: take-2\n    duration: ${f(BAR)}\n`);
++      write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(BAR)}\n`);
++      write('tracks/track-1/parts/p2.yaml', `comp: c2\nanchor: bar\nbar: [1, 1, 1]\nduration: ${f(BAR / 2)}\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
++      expect(audio('track-1').map((e) => [e.audio, e.at, e.duration, e.source_offset, e.stretch])).toEqual([
++        ['take-2', 0, BAR / 2, 0, undefined],
++        // The lower part plays only past the upper one, reading on into
++        // its render from there.
++        ['take-1', BAR / 2, (2 * BAR) / 3 - BAR / 2, BAR / 2, { speed: '3/2', keeps_pitch: true }],
++      ]);
++    });
++
++    it('hides a stretched part under one anchored to its bar that is raised over it and muted, or in its loop\'s gap', () => {
++      // The same two parts, the upper one muted: it still covers the lower
++      // part's first 48000 frames, so they play nothing, as at speed 1.
++      write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 180\nmeter: { numerator: 4, denominator: 4 }\nspeed: 3/2\n');
++      take('take-2', BAR, () => 0.5);
++      write('comps/c2.yaml', `inputs:\n  - audio: take-2\n    duration: ${f(BAR)}\n`);
++      write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(BAR)}\n`);
++      write('tracks/track-1/parts/p2.yaml', `comp: c2\nanchor: bar\nbar: [1, 1, 1]\nduration: ${f(BAR / 2)}\nmuted: true\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
++      expect(audio('track-1').map((e) => [e.audio, e.at, e.duration, e.source_offset, e.stretch])).toEqual([
++        ['take-1', BAR / 2, (2 * BAR) / 3 - BAR / 2, BAR / 2, { speed: '3/2', keeps_pitch: true }],
++      ]);
++      // A loop's gap hides it the same way: the upper part plays a quarter
++      // bar of every half, and the lower one still plays only past it.
++      write('tracks/track-1/parts/p2.yaml', `comp: c2\nanchor: bar\nbar: [1, 1, 1]\nduration: ${f(BAR / 2)}\nloop: { every: ${f(BAR / 4)}, duration: ${f(BAR / 8)} }\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
++      expect(audio('track-1').map((e) => [e.audio, e.at, e.duration])).toEqual([
++        ['take-2', 0, BAR / 8],
++        ['take-2', BAR / 4, BAR / 8],
++        ['take-1', BAR / 2, (2 * BAR) / 3 - BAR / 2],
++      ]);
++    });
++
++    it('plays a part anchored to its bar at every pass of a stretch at another speed', () => {
++      // Bar 1 at 3/2, then bar 1 again at 3/2: two passes of two thirds of a bar.
++      write('time/a.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: start\ntempo: 180\nmeter: { numerator: 4, denominator: 4 }\nspeed: 3/2\n`);
++      write('time/b.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: { segment: a, position: ${f(BAR)} }\ntempo: 180\nmeter: { numerator: 4, denominator: 4 }\nspeed: 3/2\n`);
++      write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [1, 1, 1]\nduration: ${f(BAR / 2)}\n`);
++      const short = (2 * BAR) / 3;
++      expect(audio('track-1').map((e) => [e.at, e.duration, e.stretch])).toEqual([
++        [0, BAR / 2, undefined],
++        [short, BAR / 2, undefined],
++      ]);
+     });
+   });
+ 
+@@ -911,6 +1008,24 @@ describe('reading a song package', () => {
+       for (const i of [0, 1, 99, 1234, 2259]) expect(rendered[i]).toBeCloseTo(((i + 1000) % 100) / 100, 6);
+       expect(rendered[2499]).toBe(0);
+     });
++
++    it('renders a part in a stretch at another speed for its length divided by the speed, at its pitch', async () => {
++      // One second of 440 Hz, played at 3/2 the speed with its pitch kept.
++      take('take-1', 48000, (i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / RATE));
++      write('tracks/track-1/track.yaml', 'name: track-1\n');
++      write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(48000)}\n`);
++      write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(48000)}\n`);
++      lane('master', 'track-1');
++      write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 180\nmeter: { numerator: 4, denominator: 4 }\nspeed: 3/2\n');
++      await buildLabels(root, ['//songs/creek/track:track-1']);
++      const stretched = readWav(join(root, '.field/out/songs/creek/stretch/take-1-3-2.wav')).channels[0]!;
++      const rendered = readWav(join(root, '.field/out/songs/creek/track/track-1.wav')).channels[0]!;
++      expect(stretched.length).toBe(32000);
++      expect(rendered.length).toBe(32000);
++      const crossings: number[] = [];
++      for (let i = 8001; i < 24000; i++) if (rendered[i - 1]! < 0 && rendered[i]! >= 0) crossings.push(i);
++      expect((RATE * (crossings.length - 1)) / (crossings.at(-1)! - crossings[0]!)).toBeCloseTo(440, -1);
++    });
+   });
+ 
+   describe("field-cli's own keys, which the app reads past", () => {
+diff --git a/src/package/read.ts b/src/package/read.ts
+index 228d2bc7..a326a8ab 100644
+--- a/src/package/read.ts
++++ b/src/package/read.ts
+@@ -17,6 +17,7 @@ import {
+   type SongSpan,
+   type Window,
+ } from './arrangement.js';
++import { songFrame, songWindow } from './stretch.js';
+ import { cableName, SEND_GAIN } from './cable.js';
+ import { parseTimeRecord, songOrder, songPieces, timeHash, type SongOrder, type TimeRecord } from './time.js';
+ import { PPQ, RELEASE_TAIL_SECONDS } from '../constants.js';
+@@ -173,10 +174,15 @@ function origin(addition: Yaml): { source: string; start: number } {
+ // the reader places parts: what a new part's source position counts from.
+ // Whether a package's time is the one plain addition every session the
+ // app wrote before its first double, cut, or tempo change holds, where a
+-// song position is its source position less the addition's start.
++// song position is its source position less the addition's start. An
++// addition at another speed isn't, since it divides each position by its
++// speed.
+ export function plainTime(songDirAbs: string): boolean {
+   const records = yamlNames(join(songDirAbs, 'time')).map((id) => readYaml(join(songDirAbs, 'time', `${id}.yaml`)) ?? {});
+-  return records.length <= 1 && records.every((r) => (r['type'] === undefined || r['type'] === 'addition') && r['replaces'] === undefined);
++  return (
++    records.length <= 1 &&
++    records.every((r) => (r['type'] === undefined || r['type'] === 'addition') && r['replaces'] === undefined && (fraction(r['speed']) ?? 1) === 1)
++  );
+ }
+ 
+ // What a package track's files hold, as one text: each YAML file under its
+@@ -261,7 +267,6 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+       ({ source, start: sourceStart } = origin(data));
+       const range = list(data['range']);
+       sourceEnd = int(range[1]) ?? Infinity;
+-      if ((fraction(data['speed']) ?? 1) !== 1) warn(`time/${first.id}.yaml`, 'plays at another speed, which this Field does not play yet');
+       if (int(data['downbeat']) !== undefined && int(data['downbeat']) !== sourceStart) {
+         warn(`time/${first.id}.yaml`, 'starts its bars off the segment start, which this Field does not show yet');
+       }
+@@ -269,8 +274,8 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+   }
+   // A song of more than one record, a double, a cut, or a change of tempo
+   // or meter, plays its sources through the full time order, as stretches
+-  // of song time. A song of one plain addition plays its one stretch as it
+-  // always has.
++  // of song time, and so does one whose addition plays at another speed. A
++  // song of one plain addition plays its one stretch as it always has.
+   // field-cli's exact time, a tempo ramp the app plays as steady stretches,
+   // holds while the time records are the ones it was written beside; once
+   // the app edits the time, the records say what plays.
+@@ -289,7 +294,8 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+   } else if (current && kept === undefined) {
+     warn('song.yaml', "keeps a tempo ramp that isn't a tempo and meter field-cli can play, so the song plays the records' steady tempos");
+   }
+-  const order = additions.length > 1 || additions.some((a) => a.data['type'] === 'removal' || a.data['replaces'] !== undefined)
++  const order = additions.length > 1 ||
++    additions.some((a) => a.data['type'] === 'removal' || a.data['replaces'] !== undefined || (fraction(a.data['speed']) ?? 1) !== 1)
+     ? timeOrder(at, additions, songRate, { tempo, meter }, kept, warn)
+     : undefined;
+   const songTime =
+@@ -353,6 +359,12 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+     }
+     return spans;
+   };
++  // The stretches at another speed that play each source, in frames at a
++  // rate, each lowered on its source and moved onto the song after.
++  const spedOn = (onSource: string, rate: number) =>
++    songPieces(order!, onSource, 0n, 1n << 60n, { rate })
++      .filter((piece) => !isOne(order!.stretches[piece.stretch]!.speed))
++      .map((piece) => ({ piece, stretch: order!.stretches[piece.stretch]! }));
+ 
+   const song: Yaml = {
+     name: songFile['name'],
+@@ -547,12 +559,11 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+           length !== undefined ? framesOf(from + length, rate) : inferred !== undefined ? framesOf(from + inferred, rate) : Number.MAX_SAFE_INTEGER;
+         // Stretches that follow on from each other, on the source and in the
+         // song, play as one run: a tempo change alone neither cuts nor
+-        // repeats the part, so it plays on across it.
+-        const pieces = joinRuns(
+-          songPieces(order, str(data['source']) ?? 's1', BigInt(start), BigInt(end), { rate }).filter((piece) =>
+-            isOne(order.stretches[piece.stretch]!.speed),
+-          ),
+-        );
++        // repeats the part, so it plays on across it. A render isn't
++        // stretched, so in a stretch at another speed it plays at its own
++        // speed from where the stretch places its start, as its notes follow
++        // that stretch's tempo already.
++        const pieces = joinRuns(songPieces(order, str(data['source']) ?? 's1', BigInt(start), BigInt(end), { rate }));
+         const first = pieces[0];
+         const { anchor: _anchor, at: _at, duration: _duration, source_offset: offset, ...rest } = entry;
+         // Cut, it plays nothing, and its entry stays, muted, so its takes
+@@ -764,13 +775,30 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+     // Each part's source, which says where it plays in a song of several
+     // segments.
+     const sourceOf = new Map<string, string>();
+-    const spansOf = (p: Placement): SongSpan[] =>
+-      order !== undefined ? spansOn(sourceOf.get(p.id) ?? 's1', rate) : [{ shift: 0, lo: 0, hi: songEndFrames }];
++    // The parts anchored to their bars, whose audio never stretches
++    // (§9.8): in a stretch at another speed, one plays at speed 1 from
++    // where the stretch puts its start, as far as the stretch goes.
++    const onBar = new Set<string>();
++    const spansOf = (p: Placement): SongSpan[] => {
++      if (order === undefined) return [{ shift: 0, lo: 0, hi: songEndFrames }];
++      const onSource = sourceOf.get(p.id) ?? 's1';
++      const spans = spansOn(onSource, rate);
++      if (!onBar.has(p.id)) return spans;
++      // Every pass of such a stretch that holds its start, as doubled bars
++      // play a part twice.
++      const sped = spedOn(onSource, rate)
++        .filter(({ piece }) => piece.sourceStart <= BigInt(p.at) && BigInt(p.at) < piece.sourceEnd)
++        .map(({ piece, stretch }) => {
++          const start = songFrame(p.at, { sourceStart: Number(piece.sourceStart), songStart: Number(piece.songStart), speed: stretch.speed });
++          return { shift: start - p.at, lo: Number(piece.songStart), hi: Number(piece.songEnd) };
++        });
++      return [...spans, ...sped];
++    };
+     const panOf = new Map<string, { pan: number; law: 'equal_power' | undefined }>();
+     const parts: {
+       raised: [number, string, string];
+       p: Placement;
+-      over: Pick[];
++      over: { from: number; to: number }[]; // on the part's source, in flicks
+       fades: [number, number];
+       file: string;
+       bar: boolean;
+@@ -797,6 +825,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+       if (order === undefined && partSource !== source) continue;
+       sourceOf.set(id, partSource);
+       const bar = data['anchor'] === 'bar' ? barPosition(data['bar']) : undefined;
++      if (data['anchor'] === 'bar') onBar.add(id);
+       // In a song of several segments a bar counts through the song's
+       // tempo and meter, and the part sits on its source where that bar
+       // plays.
+@@ -835,19 +864,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+         over: list(data['over'])
+           .map(map)
+           .filter((o) => int(o['from']) !== undefined && int(o['to']) !== undefined && int(o['from'])! < int(o['to'])!)
+-          // On the part's source, like its position: song frames are the
+-          // source less where the song's stretch of it starts, and nothing
+-          // past the stretch plays.
+-          .flatMap((o) =>
+-            order === undefined
+-              ? [{ from: Math.max(0, toFrames(int(o['from'])! - sourceStart)), to: Math.min(songEndFrames, toFrames(int(o['to'])! - sourceStart)), id }]
+-              : spansOn(partSource, rate).map((span) => ({
+-                  from: Math.max(span.lo, toFrames(int(o['from'])!) + span.shift),
+-                  to: Math.min(span.hi, toFrames(int(o['to'])!) + span.shift),
+-                  id,
+-                })),
+-          )
+-          .filter((o) => o.from < o.to),
++          .map((o) => ({ from: int(o['from'])!, to: int(o['to'])! })),
+       });
+     }
+     parts.sort((a, b) => {
+@@ -859,48 +876,67 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+       return 0;
+     });
+ 
++    // A part's over ranges on the song: on its source, like its position,
++    // so song frames are the source less where the song's stretch of it
++    // starts, and nothing past the stretch plays.
++    const overOf = (part: (typeof parts)[number], spans: SongSpan[]): Pick[] =>
++      part.over
++        .flatMap((o) =>
++          order === undefined
++            ? [{ from: Math.max(0, toFrames(o.from - sourceStart)), to: Math.min(songEndFrames, toFrames(o.to - sourceStart)), id: part.p.id }]
++            : spans.map((span) => ({
++                from: Math.max(span.lo, toFrames(o.from) + span.shift),
++                to: Math.min(span.hi, toFrames(o.to) + span.shift),
++                id: part.p.id,
++              })),
++        )
++        .filter((o) => o.from < o.to);
++
+     const missing = new Set<string>();
+     const capped = new Set<string>();
+-    const windows = playedWindows(
+-      parts.map((p) => p.p),
+-      parts.flatMap((p) => p.over),
+-      { comps: compPlacements, audio, missing, capped, loopSeams: new Map(), loopJoins: new Map() },
+-      Math.round(0.005 * rate),
+-      spansOf,
+-    );
+-    for (const { p, fades } of parts) {
+-      if (fades[0] === 0 && fades[1] === 0) continue;
+-      const start = p.at + p.slip;
+-      const end = p.duration !== undefined ? start + p.duration : undefined;
+-      // Where the part starts and ends in the song: once in a song of one
+-      // segment, and each time a stretch plays its edge in several.
+-      const spans = spansOf(p);
+-      const starts = new Set(spans.filter((s) => start + s.shift >= s.lo && start + s.shift < s.hi).map((s) => start + s.shift));
+-      const ends = new Set(
+-        end === undefined ? [] : spans.filter((s) => end + s.shift > s.lo && end + s.shift <= s.hi).map((s) => end + s.shift),
++    // The windows the track's parts play where `spansOf` places them, with
++    // field-cli's own fades at their edges.
++    // `silent` gathers where a part was chosen and plays nothing.
++    const lower = (spansOf: (p: Placement) => SongSpan[], silent?: { part: string; lo: number; hi: number }[]): Window[] => {
++      const windows = playedWindows(
++        parts.map((p) => p.p),
++        parts.flatMap((p) => overOf(p, spansOf(p.p))),
++        { comps: compPlacements, audio, missing, capped, loopSeams: new Map(), loopJoins: new Map(), ...(silent !== undefined ? { silent } : {}) },
++        Math.round(0.005 * rate),
++        spansOf,
+       );
+-      // Only the windows this part plays: another part raised over it may
+-      // play where it starts or ends, and its fades aren't that part's.
+-      for (const w of windows) {
+-        if (w.part !== p.id) continue;
+-        if (starts.has(w.at)) w.fadeIn = Math.max(w.fadeIn, fades[0]);
+-        if (ends.has(w.at + w.duration)) w.fadeOut = Math.max(w.fadeOut, fades[1]);
+-        if (w.fadeIn + w.fadeOut > w.duration) w.fadeOut = Math.max(0, w.duration - w.fadeIn);
++      for (const { p, fades } of parts) {
++        if (fades[0] === 0 && fades[1] === 0) continue;
++        const start = p.at + p.slip;
++        const end = p.duration !== undefined ? start + p.duration : undefined;
++        // Where the part starts and ends in the song: once in a song of one
++        // segment, and each time a stretch plays its edge in several.
++        const spans = spansOf(p);
++        const starts = new Set(spans.filter((s) => start + s.shift >= s.lo && start + s.shift < s.hi).map((s) => start + s.shift));
++        const ends = new Set(
++          end === undefined ? [] : spans.filter((s) => end + s.shift > s.lo && end + s.shift <= s.hi).map((s) => end + s.shift),
++        );
++        // Only the windows this part plays: another part raised over it may
++        // play where it starts or ends, and its fades aren't that part's.
++        for (const w of windows) {
++          if (w.part !== p.id) continue;
++          if (starts.has(w.at)) w.fadeIn = Math.max(w.fadeIn, fades[0]);
++          if (ends.has(w.at + w.duration)) w.fadeOut = Math.max(w.fadeOut, fades[1]);
++          if (w.fadeIn + w.fadeOut > w.duration) w.fadeOut = Math.max(0, w.duration - w.fadeIn);
++        }
+       }
+-    }
+-    for (const id of capped) {
+-      warn(`tracks/${trackId}`, `loops "${id}" more than 4096 times, past what the Field app plays — it plays the first 4096`);
+-    }
+-    for (const id of missing) {
+-      if (audioRecords.has(id) && !pinned.has(id)) continue;
+-      warn(`tracks/${trackId}`, `places "${id}", which isn't in the song yet — it plays nothing there`);
+-    }
++      return windows.filter((w) => pinned.has(w.audio));
++    };
++    const panned = (w: Window) =>
++      panOf.has(w.part) ? { pan: panOf.get(w.part)!.pan, ...(panOf.get(w.part)!.law ? { pan_law: 'equal_power' } : {}) } : {};
++    const silentAtOne: { part: string; lo: number; hi: number }[] = [];
++    const played = lower(spansOf, silentAtOne);
+     // A part is a clip where it plays as exactly one, whole: from its own
+     // start for its own length, with no other part over any of it and no
+     // pick in its comp switching takes under it.
+     const low = { comps: compPlacements, audio, missing: new Set<string>(), capped: new Set<string>() };
+     const windowsOf = new Map<string, number>();
+-    for (const w of windows) windowsOf.set(w.part, (windowsOf.get(w.part) ?? 0) + 1);
++    for (const w of played) windowsOf.set(w.part, (windowsOf.get(w.part) ?? 0) + 1);
+     const partOf = new Map(parts.map((part) => [part.p.id, part]));
+     const originOf = (w: Window): InputOrigin => {
+       const { p, file, bar, loops } = partOf.get(w.part)!;
+@@ -910,25 +946,129 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+       if (!whole) return { kind: 'none', file, why: COVERED_PART };
+       return { kind: 'part', file, bar, at: p.at, ...(p.duration !== undefined ? { duration: p.duration } : {}), sourceOffset: p.sourceOffset, slip: p.slip };
+     };
+-    return windows
+-      .filter((w) => pinned.has(w.audio))
+-      .map((w) => {
+-        const rec = audioRecords.get(w.audio)!;
+-        const offset = convertFrames(w.fileOffset, rate, rec.rate);
+-        const entry = {
+-          audio: w.audio,
+-          anchor: 'absolute',
+-          ...(w.at !== 0 ? { at: w.at } : {}),
+-          duration: w.duration,
+-          ...(offset > 0 ? { source_offset: offset } : offset < 0 ? { slip: -offset } : {}),
+-          ...(w.gainDb !== 0 ? { gain_db: w.gainDb } : {}),
+-          ...(w.fadeIn > 0 ? { fade_in: w.fadeIn } : {}),
+-          ...(w.fadeOut > 0 ? { fade_out: w.fadeOut } : {}),
+-          ...(panOf.has(w.part) ? { pan: panOf.get(w.part)!.pan, ...(panOf.get(w.part)!.law ? { pan_law: 'equal_power' } : {}) } : {}),
+-        };
+-        inputOrigins.set(entry, originOf(w));
+-        return entry;
++    // Each window as it sounds in the song, in frames at the track's rate,
++    // with its offset in the frames of what it reads: its file, or its
++    // file's stretched render. `pass` says which lowering resolved it and
++    // `rank` how high its part is raised.
++    interface Heard {
++      w: Window;
++      pass: number;
++      rank: number;
++      at: number;
++      duration: number;
++      offset: number;
++      fadeIn: number;
++      fadeOut: number;
++      stretch?: { speed: string; keeps_pitch?: false };
++    }
++    const rankOf = new Map(parts.map((part, i) => [part.p.id, i]));
++    // Where each lowering chose a part that plays nothing there, in song
++    // frames: a muted part or a loop's gap, which hides what lies under it.
++    const hiding: { pass: number; rank: number; at: number; end: number }[] = silentAtOne.map((s) => ({
++      pass: 0,
++      rank: rankOf.get(s.part)!,
++      at: s.lo,
++      end: s.hi,
++    }));
++    let passes = 0;
++    const heard: Heard[] = played.map((w) => ({
++      w,
++      pass: 0,
++      rank: rankOf.get(w.part)!,
++      at: w.at,
++      duration: w.duration,
++      offset: convertFrames(w.fileOffset, rate, audioRecords.get(w.audio)!.rate),
++      fadeIn: w.fadeIn,
++      fadeOut: w.fadeOut,
++    }));
++    // A stretch at another speed plays its parts' audio stretched
++    // (song-packages.md §9.15). Its parts are lowered on its source alone,
++    // as if it played at speed 1 there, and each window moves onto the
++    // song, reading its audio's stretched render, with every span divided
++    // by the speed. A part anchored to its bar plays unstretched, as
++    // spansOf places it. A part's own speed would multiply the stretch's,
++    // which field-cli doesn't read yet.
++    if (order !== undefined) {
++      for (const onSource of new Set(sourceOf.values())) {
++        for (const { piece, stretch } of spedOn(onSource, rate)) {
++          const span = { shift: 0, lo: Number(piece.sourceStart), hi: Number(piece.sourceEnd) };
++          const sped = { sourceStart: span.lo, songStart: Number(piece.songStart), speed: stretch.speed };
++          const speed = `${stretch.speed.numerator}/${stretch.speed.denominator}`;
++          const pass = ++passes;
++          const silent: { part: string; lo: number; hi: number }[] = [];
++          const windows = lower((p) => ((sourceOf.get(p.id) ?? 's1') === onSource && !onBar.has(p.id) ? [span] : []), silent);
++          for (const s of silent) hiding.push({ pass, rank: rankOf.get(s.part)!, at: songFrame(s.lo, sped), end: songFrame(s.hi, sped) });
++          for (const w of windows) {
++            const rec = audioRecords.get(w.audio)!;
++            const onSong = songWindow({ ...w, fileOffset: convertFrames(w.fileOffset, rate, rec.rate) }, sped);
++            if (onSong === undefined) continue;
++            heard.push({
++              w,
++              pass,
++              rank: rankOf.get(w.part)!,
++              ...onSong,
++              stretch: { speed, ...(stretch.keepsPitch ? {} : { keeps_pitch: false as const }) },
++            });
++          }
++        }
++      }
++    }
++    // Each lowering chooses the part raised last among its own windows, but
++    // a window of another one can sound over the same song frames: a part
++    // anchored to its bar inside a stretch at another speed, or audio a
++    // slip carries across a stretch's edge. There the part raised last
++    // plays, so a window gives way wherever another lowering chose a part
++    // raised over it, whether that part sounds or is muted or in its loop's
++    // gap, and plays on past it from where it reads by then, with the seam
++    // fade at each edge it gains.
++    const seam = Math.round(0.005 * rate);
++    const heardAlone = heard.flatMap((h): Heard[] => {
++      const end = h.at + h.duration;
++      const over = [...heard.map((o) => ({ pass: o.pass, rank: o.rank, at: o.at, end: o.at + o.duration })), ...hiding]
++        .filter((o) => o.pass !== h.pass && o.rank > h.rank && o.at < end && h.at < o.end)
++        .map((o) => [o.at, o.end] as const)
++        .sort((a, b) => a[0] - b[0]);
++      if (over.length === 0) return [h];
++      const pieces: [number, number][] = [];
++      let from = h.at;
++      for (const [lo, hi] of over) {
++        if (lo > from) pieces.push([from, lo]);
++        from = Math.max(from, hi);
++      }
++      if (from < end) pieces.push([from, end]);
++      const fileRate = audioRecords.get(h.w.audio)!.rate;
++      return pieces.map(([lo, hi]) => {
++        const length = hi - lo;
++        const edge = Math.ceil(Math.min(seam, length / 2));
++        const fadeIn = Math.min(length, lo === h.at ? h.fadeIn : edge);
++        const fadeOut = Math.max(0, Math.min(hi === end ? h.fadeOut : edge, length - fadeIn));
++        return { ...h, at: lo, duration: length, offset: h.offset + convertFrames(lo - h.at, rate, fileRate), fadeIn, fadeOut };
+       });
++    });
++    const placements: Yaml[] = heardAlone.map((h) => {
++      const entry = {
++        audio: h.w.audio,
++        ...(h.stretch !== undefined ? { stretch: h.stretch } : {}),
++        anchor: 'absolute',
++        ...(h.at !== 0 ? { at: h.at } : {}),
++        duration: h.duration,
++        ...(h.offset > 0 ? { source_offset: h.offset } : h.offset < 0 ? { slip: -h.offset } : {}),
++        ...(h.w.gainDb !== 0 ? { gain_db: h.w.gainDb } : {}),
++        ...(h.fadeIn > 0 ? { fade_in: h.fadeIn } : {}),
++        ...(h.fadeOut > 0 ? { fade_out: h.fadeOut } : {}),
++        ...panned(h.w),
++      };
++      inputOrigins.set(entry, originOf(h.w));
++      return entry;
++    });
++    for (const id of capped) {
++      warn(`tracks/${trackId}`, `loops "${id}" more than 4096 times, past what the Field app plays — it plays the first 4096`);
++    }
++    for (const id of missing) {
++      if (audioRecords.has(id) && !pinned.has(id)) continue;
++      warn(`tracks/${trackId}`, `places "${id}", which isn't in the song yet — it plays nothing there`);
++    }
++    return placements;
+   }
+ }
+ 
+@@ -1185,9 +1325,6 @@ function timeOrder(
+     reach(str(start['source']) ?? 's1', int(start['position']));
+   }
+   const order = songOrder(records, (onSource) => extent.get(onSource));
+-  for (const s of order.stretches) {
+-    if (!isOne(s.speed)) warn(`time/${s.segment}.yaml`, 'plays at another speed, which this Field does not play yet — its parts play nothing there');
+-  }
+   return order;
+ }
+ 
+diff --git a/src/package/stretch.test.ts b/src/package/stretch.test.ts
+new file mode 100644
+index 00000000..1c5a1343
+--- /dev/null
++++ b/src/package/stretch.test.ts
+@@ -0,0 +1,65 @@
++import { describe, expect, it } from 'vitest';
++import { songWindow, stretchedFrames, type SpedStretch } from './stretch.js';
++
++// A window a stretch at another speed plays moves onto the song and onto
++// its audio's stretched render, every span divided by the speed
++// (song-packages.md §9.15).
++
++const speed = (numerator: number, denominator: number) => ({ numerator: BigInt(numerator), denominator: BigInt(denominator) });
++const window = (at: number, duration: number, fileOffset = 0, fadeIn = 0, fadeOut = 0) => ({ at, duration, fileOffset, fadeIn, fadeOut });
++
++describe("a stretched render's length", () => {
++  it('is the sound divided by the speed, a half rounding up', () => {
++    expect(stretchedFrames(96000, speed(3, 2))).toBe(64000);
++    expect(stretchedFrames(96000, speed(2, 3))).toBe(144000);
++    // 5 / (3/2) is 3⅓, and 7 / (3/2) is 4⅔.
++    expect(stretchedFrames(5, speed(3, 2))).toBe(3);
++    expect(stretchedFrames(7, speed(3, 2))).toBe(5);
++    // 3 / 2 is 1½, which rounds up.
++    expect(stretchedFrames(3, speed(2, 1))).toBe(2);
++  });
++
++  it('never rounds a sound to nothing', () => {
++    expect(stretchedFrames(1, speed(3, 1))).toBe(1);
++    expect(stretchedFrames(0, speed(3, 1))).toBe(0);
++  });
++});
++
++describe('a window in a stretch at another speed', () => {
++  // Source frames from 96000 play from song frame 96000 at 3/2.
++  const sped: SpedStretch = { sourceStart: 96000, songStart: 96000, speed: speed(3, 2) };
++
++  it('starts where the song plays its start, reading the render from its offset divided by the speed', () => {
++    expect(songWindow(window(96000, 96000, 96000), sped)).toEqual({ at: 96000, duration: 64000, offset: 64000, fadeIn: 0, fadeOut: 0 });
++    // Half a bar into the stretch, on the source, is a third of one in.
++    expect(songWindow(window(144000, 48000, 0), sped)).toEqual({ at: 128000, duration: 32000, offset: 0, fadeIn: 0, fadeOut: 0 });
++  });
++
++  it('moves a stretch placed elsewhere in the song by its own start', () => {
++    const later = { ...sped, songStart: 200000 };
++    expect(songWindow(window(96000, 96000, 1500), later)).toEqual({ at: 200000, duration: 64000, offset: 1000, fadeIn: 0, fadeOut: 0 });
++  });
++
++  it('divides its fades by the speed, and keeps them inside the window', () => {
++    expect(songWindow(window(96000, 96000, 0, 240, 480), sped)).toMatchObject({ fadeIn: 160, fadeOut: 320 });
++    // Slowed to 2/3, a fade grows by half.
++    expect(songWindow(window(96000, 96000, 0, 240, 240), { ...sped, speed: speed(2, 3) })).toMatchObject({ fadeIn: 360, fadeOut: 360 });
++    expect(songWindow(window(96000, 4, 0, 3, 3), sped)).toMatchObject({ duration: 3, fadeIn: 2, fadeOut: 1 });
++  });
++
++  it('places windows that abut on the source so they abut in the song, gaining or losing no frame', () => {
++    // Three windows of 5, 7, and 4 frames, which don't divide evenly.
++    const pieces = [window(96000, 5), window(96005, 7), window(96012, 4)].map((w) => songWindow(w, sped)!);
++    for (let i = 1; i < pieces.length; i++) expect(pieces[i]!.at).toBe(pieces[i - 1]!.at + pieces[i - 1]!.duration);
++    const end = pieces.at(-1)!;
++    expect(end.at + end.duration - 96000).toBe(stretchedFrames(16, sped.speed));
++  });
++
++  it('reads silence before its file as a negative offset, divided too', () => {
++    expect(songWindow(window(96000, 96000, -300), sped)).toMatchObject({ offset: -200 });
++  });
++
++  it('plays nothing where the speed leaves the window no frame', () => {
++    expect(songWindow(window(96000, 1), { ...sped, speed: speed(4, 1) })).toBeUndefined();
++  });
++});
+diff --git a/src/package/stretch.ts b/src/package/stretch.ts
+new file mode 100644
+index 00000000..0974b6b3
+--- /dev/null
++++ b/src/package/stretch.ts
+@@ -0,0 +1,68 @@
++import { roundedQuotient, type Fraction } from './time.js';
++
++// A window of audio that a stretch at another speed plays (song-packages.md
++// §9.15). The reader lowers a track's parts in such a stretch as it lowers
++// any, in frames of the stretch's source, then moves each window onto the
++// song and onto its audio's stretched render, whose frame f is the audio's
++// frame f × speed: a window's start, end, and fades in the song, and its
++// offset into the file, all divide by the speed.
++
++// A stretch at another speed, in frames at the track's rate: where its
++// range starts on its source and in the song, and its exact speed.
++export interface SpedStretch {
++  sourceStart: number;
++  songStart: number;
++  speed: Fraction;
++}
++
++// A window lowered on the stretch's source: frames [at, at + duration) of
++// the source, reading the file from `fileOffset`, in the file's own frames.
++export interface SourceWindow {
++  at: number;
++  duration: number;
++  fileOffset: number;
++  fadeIn: number;
++  fadeOut: number;
++}
++
++// The same window in the song, reading the stretched render from `offset`,
++// in the render's frames.
++export interface SongWindow {
++  at: number;
++  duration: number;
++  offset: number;
++  fadeIn: number;
++  fadeOut: number;
++}
++
++// `frames` divided by the speed, a half rounding up, as the time order
++// rounds every quotient.
++function divided(frames: number, speed: Fraction): number {
++  return Number(roundedQuotient(BigInt(frames) * speed.denominator, speed.numerator)!);
++}
++
++// How many frames a sound's stretched render holds: its own divided by the
++// speed, rounded, and never none for a sound of any length, as the daemon
++// renders it.
++export function stretchedFrames(frames: number, speed: Fraction): number {
++  return frames <= 0 ? 0 : Math.max(1, divided(frames, speed));
++}
++
++// Where in the song the stretch plays a frame of its source.
++export function songFrame(frame: number, s: SpedStretch): number {
++  return s.songStart + divided(frame - s.sourceStart, s.speed);
++}
++
++// The window in the song, or undefined where the speed leaves it no frame.
++// Its start and its end each move to where the song plays them, so windows
++// that abut on the source abut in the song, with no frame gained or lost
++// between them.
++export function songWindow(w: SourceWindow, s: SpedStretch): SongWindow | undefined {
++  const onSong = (frame: number) => songFrame(frame, s);
++  const at = onSong(w.at);
++  const duration = onSong(w.at + w.duration) - at;
++  if (duration <= 0) return undefined;
++  const fadeIn = Math.min(duration, divided(w.fadeIn, s.speed));
++  const fadeOut = Math.max(0, Math.min(divided(w.fadeOut, s.speed), duration - fadeIn));
++  return { at, duration, offset: divided(w.fileOffset, s.speed), fadeIn, fadeOut };
++}
+diff --git a/src/package/write.test.ts b/src/package/write.test.ts
+index d4d55161..a442a98e 100644
+--- a/src/package/write.test.ts
++++ b/src/package/write.test.ts
+@@ -219,6 +219,16 @@ describe('field song convert', () => {
+     expect(() => convertSong(root, 'creek')).toThrow('plays audio on the output, where a package places only tracks');
+   });
+ 
++  it('refuses a stretched entry, whose speed a package holds only in its time', async () => {
++    await source('riff', 1000, () => 0.25);
++    createTrack(root, 'creek', 'keys');
++    trackFile('creek', 'keys', ['inputs:', '  - audio: riff', '    stretch: { speed: 3/2 }', '    anchor: absolute']);
++    trackFile('creek', 'master', ['inputs:', '  - track: keys']);
++    expect(() => convertSong(root, 'creek')).toThrow(
++      "songs/creek/tracks/keys.yaml: input 1: plays its audio stretched, which a package's part can't hold",
++    );
++  });
++
+   it("keeps a file's length at another rate, and places bars at the track's rate", async () => {
+     const path = join(root, '..', `field-convert-slow-${Date.now()}.wav`);
+     writeWavFloat32(path, 44100, [new Float32Array(44100).fill(0.25)]);
+diff --git a/src/package/write.ts b/src/package/write.ts
+index f277118e..19b2d947 100644
+--- a/src/package/write.ts
++++ b/src/package/write.ts
+@@ -330,6 +330,9 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+         if (entry.record !== undefined) return refuse(what, "is a record: entry, which Field doesn't write yet");
+         return refuse(what, `plays ${entryKind(entry)}, which Field doesn't write yet`);
+       }
++      // A package holds a speed in its time records, which stretch every
++      // part a segment plays, not on a placement.
++      if (entry.stretch !== undefined) return refuse(what, "plays its audio stretched, which a package's part can't hold");
+       const asset = assets.get(entry.audio);
+       if (asset === undefined) return refuse(what, `plays "${entry.audio}", which isn't in the song's ledger`);
+       const from = fileFrom(asset);
+diff --git a/src/schema/track.ts b/src/schema/track.ts
+index 64bf7365..0a9719ab 100644
+--- a/src/schema/track.ts
++++ b/src/schema/track.ts
+@@ -77,6 +77,24 @@ const receiveGuard = (raw: unknown, ctx: z.RefinementCtx): unknown => {
+   return raw;
+ };
+ 
++// A stretch at another speed (song-packages.md §9.15): the stretched render
++// of the entry's audio that it plays in place of the audio itself. The
++// speed is an exact fraction, how much faster than recorded the audio
++// plays, so frame f of the render is frame f × speed of the audio, and its
++// pitch is kept unless `keeps_pitch` is false, when it plays like tape.
++// The reader of a song package writes one on each window it plays inside
++// a segment at another speed; the Field app never reads it, since the app
++// stretches a part's comp from the package's own time records.
++export const stretchSchema = z.strictObject({
++  speed: z
++    .string()
++    .regex(/^[1-9][0-9]*\/[1-9][0-9]*$/, 'a speed is a fraction p/q of two positive integers')
++    // As a song package stores one: each part below 2³¹.
++    .refine((v) => v.split('/').every((part) => !/^[0-9]+$/.test(part) || BigInt(part) < 2n ** 31n), 'a speed holds parts below 2³¹'),
++  keeps_pitch: z.boolean().default(true),
++});
++export type Stretch = z.infer<typeof stretchSchema>;
++
+ const inputEntryFields = z
+   .strictObject({
+     id: slug.optional(),
+@@ -89,6 +107,9 @@ const inputEntryFields = z
+     record: recordEntrySchema.optional(), // a performance to record (recording.md §4)
+     notes: slug.optional(), // a part: songs/<song>/notes/<name>.yaml (sequencer.md §2.3)
+     receive: labelName.optional(), // a cable's label (nested-tracks.md §19)
++    // With `audio:`, the entry plays the audio's stretched render, and its
++    // offsets and fades count that render's frames.
++    stretch: stretchSchema.optional(),
+     anchor: z.enum(['musical', 'absolute']).default('musical'),
+     // Omitted means the track's start — the leaf case reads as bare
+     // content (`- supercollider: {...}` with nothing else), and tick 0
+@@ -141,6 +162,16 @@ const inputEntryFields = z
+           'supercollider:, generative:, record:, notes:, or receive:',
+       });
+     }
++    // Only committed audio stretches: a render follows the song's tempo
++    // already, and a placed track's own entries hold its stretches.
++    if (entry.stretch !== undefined && entry.audio === undefined) {
++      ctx.addIssue({ code: 'custom', path: ['stretch'], message: 'only an audio: entry stretches' });
++    }
++    // A package's loops are lowered to windows before they stretch, so a
++    // stretched entry is always one window of its render.
++    if (entry.stretch !== undefined && entry.loop !== undefined) {
++      ctx.addIssue({ code: 'custom', path: ['loop'], message: 'a stretched entry does not loop' });
++    }
+     // A take is placed where it was sung (recording.md §3); tiling it
+     // would be a placement the row cannot describe, and the entry's
+     // window is the takes' to fill.
+@@ -169,6 +200,7 @@ export const inputEntryOrder: KeyOrder = {
+     'record',
+     'notes',
+     'receive',
++    'stretch',
+     'anchor',
+     'at',
+     'duration',
+@@ -184,6 +216,7 @@ export const inputEntryOrder: KeyOrder = {
+   ],
+   children: {
+     supercollider: { keys: ['source', 'seed', 'duration', 'channels'] },
++    stretch: { keys: ['speed', 'keeps_pitch'] },
+     generative: {
+       keys: [
+         'prompt',

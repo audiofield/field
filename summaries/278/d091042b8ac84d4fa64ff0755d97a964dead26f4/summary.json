@@ -1,0 +1,225 @@
+{
+ "version": 1,
+ "name": "Song package playback",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 278,
+  "title": "Play a segment at another speed from its audio stretched, keeping its pitch through Signalsmith Stretch or like tape, as the Field app plays it",
+  "head": "d091042b8ac84d4fa64ff0755d97a964dead26f4",
+  "headRef": "stretch",
+  "base": "e3c2d4e49f8dcc4238cdc95e76f3db31bba69df8",
+  "baseRef": "ui-clips",
+  "basePr": 277
+ },
+ "overview": {
+  "summary": [
+   "A song package stores recorded audio, the parts that select it, and the time segments that place those parts in the song. This change plays audio in a segment whose speed differs from the recording, using a cached offline render instead of dropping the audio.",
+   "A speed such as <code>3/2</code> plays a source one and a half times as fast. The reader divides audio windows by that speed. The build creates one render for each audio source, reduced speed, and pitch mode, and the daemon either keeps pitch with Signalsmith Stretch or lets pitch follow speed like tape."
+  ],
+  "cards": [
+   {
+    "id": "review",
+    "title": "All three findings verified fixed",
+    "html": "<ul><li>Repeated bounces preserve generated source positions.</li><li>Bar-anchored audio plays at every repeated sped occurrence.</li><li>Cross-lowering selection respects audible windows, muted parts, and loop gaps.</li></ul>"
+   },
+   {
+    "id": "limits",
+    "title": "Playback choices and limits",
+    "html": "<ul><li><code>keeps_pitch: true</code> preserves pitch; <code>false</code> changes pitch like tape.</li><li>Generated parts, notes, MIDI takes, and bar-anchored audio play unstretched.</li><li>A part’s own speed, heads and tails remain unsupported. Bar-anchored audio stops at the sped segment’s end.</li><li><code>over</code> ranges and a comp’s pick of silence remain local to one lowering, as the plan records.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "windows",
+   "title": "Map audio windows into song time",
+   "kicker": "The reader keeps exact speeds and maps each audible window onto the song.",
+   "intro": [
+    "A part places a comp, which selects portions of audio files. A segment places a range of a source in the song. The reader first resolves a sped segment’s audio windows on that source, then divides each window’s start, end, fades, and file offset by the segment’s speed.",
+    "The resulting <code>audio:</code> entry carries a <code>stretch:</code> map. Its offsets address the stretched file. The schema accepts that map only for audio and refuses a looped stretched entry. The package writer refuses to export the map because the app stores the speed in its time records.",
+    "Windows from each lowering are collected in song coordinates and clipped wherever a higher-ranked part from another lowering is selected. A lowering is one pass that resolves source windows: the speed-1 pass or one sped segment. Selected muted parts and loop gaps now carry their owning part beside the audible windows, so their silence also masks lower audio."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/schema/track.ts",
+     "note": "Adds the exact speed fraction and pitch mode, with guards for audio-only, non-looping placements."
+    },
+    {
+     "path": "src/package/arrangement.ts",
+     "note": "Reports selected muted parts and loop gaps with the owning track part so another lowering can preserve their silence.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Traced the changed silence-node return type through covers, resolve, and playedWindows; existing audio windows keep their prior semantics, and optional silent output is consumed by the package reader."
+      }
+     ]
+    },
+    {
+     "path": "src/package/stretch.ts",
+     "note": "Maps window edges independently so touching source windows still touch after rounding.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The focused window tests passed for rational speeds, half-up rounding, offsets, fades, and adjacent windows."
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.ts",
+     "note": "Loads sped segments, preserves generated source coordinates, repeats bar-anchored audio, and resolves selection across audible and silent windows.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Three load/bounce cycles preserve source frame 48000 and song frame 32000. Repeated source ranges retain bar-anchored audio at song frames 0 and 64000."
+      },
+      {
+       "kind": "verify",
+       "text": "The original muted bar-anchored upper part masks through frame 48000; reversing the anchors masks through frame 32000. The loop-gap regression and original audible-overlap control also pass."
+      }
+     ]
+    },
+    {
+     "path": "src/package/write.ts",
+     "note": "Refuses stretched entries before converting a song to the app’s package format."
+    },
+    {
+     "path": "src/package/stretch.test.ts"
+    },
+    {
+     "path": "src/package/read.test.ts"
+    },
+    {
+     "path": "src/package/write.test.ts"
+    }
+   ]
+  },
+  {
+   "id": "graph",
+   "title": "Cache each source, speed, and mode",
+   "kicker": "Stretched audio becomes a shared dependency of every placement that needs it.",
+   "intro": [
+    "A build node describes one reusable output. The graph creates a <code>stretch:</code> node for the audio source, reduced speed fraction, and pitch mode. Entries at <code>3/2</code> and <code>6/4</code> therefore share the same render.",
+    "The stretch keeps the audio file’s own sample rate and channel count. A consuming track at another rate uses the existing edge conversion. The action key includes the source’s content hash, speed, pitch choice, and stretcher version, so changing those inputs rebuilds the cached audio."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/labels.ts",
+     "note": "Adds the internal stretch reference used to wire nodes."
+    },
+    {
+     "path": "src/generators/stretch.ts",
+     "note": "Runs the native stretch operation and records which implementation its cached output uses."
+    },
+    {
+     "path": "src/generators/types.ts",
+     "note": "Adds the stretch spec to the generator union."
+    },
+    {
+     "path": "src/generators/index.ts",
+     "note": "Registers the stretch executor."
+    },
+    {
+     "path": "src/graph/graph.ts",
+     "note": "Deduplicates reduced speeds, preserves source rate and mono status, and rewires placements through stretch nodes."
+    },
+    {
+     "path": "src/generators/stem.ts",
+     "note": "Sorts stretch references with the other generated inputs before building the stem."
+    },
+    {
+     "path": "src/graph/stretch.test.ts",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Graph tests passed for reduced-speed deduplication, separate pitch modes and action keys, schema refusals, and rendered length and pitch."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "native",
+   "title": "Render either pitch-preserving audio or tape speed",
+   "kicker": "The native daemon executes the stretch operation under render plan version 12.",
+   "intro": [
+    "The render plan is the file-based contract between the TypeScript build and the native audio daemon. Version 12 adds <code>stretch</code>, with an input file, output file, positive speed numerator and denominator, and a pitch choice.",
+    "Pitch-preserving mode uses Signalsmith Stretch with a fixed seed, fixed input block sizes, pre-roll, and an exact output length. Tape mode reads fractional source positions through a windowed sinc filter to remove frequencies that would alias after speeding up. The two pinned header libraries are Signalsmith Stretch 1.4.0 and Signalsmith Linear 0.6.6."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "Native sources and build inputs match reviewed head 66f7d1b, so its verified daemon and DSP harness were reused. This round’s 227 package, stretch graph, and DSP tests pass at d091042, as do typecheck and project check. Native checks ran on macOS."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/audio/render-daemon.ts",
+     "note": "Adds the wire plan and bumps the shared render version."
+    },
+    {
+     "path": "native/audiod/src/plan.cpp",
+     "note": "Validates the new operation’s required fields and speed bounds."
+    },
+    {
+     "path": "native/audiod/src/render.cpp",
+     "note": "Dispatches validated stretch plans to either native implementation."
+    },
+    {
+     "path": "native/audiod/src/dsp/stretch.h",
+     "note": "Defines the shared length and alignment contract."
+    },
+    {
+     "path": "native/audiod/src/dsp/stretch.cpp",
+     "note": "Implements pitch-preserving stretching and tape resampling."
+    },
+    {
+     "path": "native/audiod/CMakeLists.txt",
+     "note": "Fetches both pinned MIT libraries, disables Accelerate, and links the stretcher into daemon and harness."
+    },
+    {
+     "path": "native/audiod/src/dsp-check.cpp",
+     "note": "Measures length, determinism, timing, pitch, and alias rejection across both modes."
+    },
+    {
+     "path": "src/audio/dsp-check.test.ts"
+    }
+   ]
+  },
+  {
+   "id": "docs",
+   "title": "Document the playback contract and remaining limits",
+   "kicker": "Living documentation and the package plan describe the new cached render path.",
+   "intro": [
+    "The documentation explains where speed is stored, which kinds of content stretch, how graph nodes are named and keyed, and which native libraries build them. The package plan records the decision to stretch each audio source’s windows rather than render an entire comp at once.",
+    "The remaining limits are explicit: a part’s own speed and heads and tails remain unsupported, bar-anchored audio does not continue beyond a sped segment’s end, and over ranges and a comp’s pick of silence remain local to one lowering. The source-bar numbering limitation for a repeated source is separate from whether an already-resolved audio part plays in every occurrence."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "docs/project-model.md"
+    },
+    {
+     "path": "docs/tracks.md"
+    },
+    {
+     "path": "docs/build-graph.md"
+    },
+    {
+     "path": "docs/audio-engine.md"
+    },
+    {
+     "path": "docs/architecture.md"
+    },
+    {
+     "path": "docs/install.md"
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md"
+    }
+   ]
+  }
+ ]
+}
