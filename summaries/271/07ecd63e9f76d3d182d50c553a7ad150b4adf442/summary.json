@@ -1,0 +1,127 @@
+{
+ "version": 1,
+ "name": "MIDI take conversion",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 271,
+  "title": "Write a MIDI record entry into a song package as a part holding it, and each take as the app's take of kind midi",
+  "head": "07ecd63e9f76d3d182d50c553a7ad150b4adf442",
+  "headRef": "midi-takes",
+  "base": "b69ad5613661ec51dd9571a36963aaf904819276",
+  "baseRef": "record-entries",
+  "basePr": 270
+ },
+ "overview": {
+  "summary": [
+   "Field stores a song either as its CLI files or as a song package, the folder layout shared with the Field app. This layer lets <code>field song convert</code> carry recorded MIDI performances into a package instead of refusing the song.",
+   "Each recorded performance keeps its pinned notes file. The package stores the pin in an app-shaped take record, preserves the file that chooses a take, and keeps the recording entry inside a part. A build also copies the instrument’s rendered audio into the package. The Field app’s MIDI playback remains separate work."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Terms in this change",
+    "html": "<ul class=\"tight\"><li><b>Take:</b> one recorded performance, represented here by a notes file.</li><li><b>Ledger:</b> the list of committed files and the hashes that pin their contents.</li><li><b>Part:</b> the package record that places an entry on a track.</li><li><b>Voice render:</b> audio made by playing the notes through the track’s instrument.</li></ul>"
+   },
+   {
+    "id": "review",
+    "title": "Review at this head",
+    "html": "<p>One P1 finding remains: an open MIDI recording after the final tempo change becomes muted during conversion, and ordinary builds produce empty output. The focused suite passes 485 tests; the concrete reproduction catches a case outside that suite.</p><p>This page covers the MIDI layer above <a href=\"https://github.com/audiofield/field/pull/270\">the audio-record conversion layer</a>, whose findings remain on that pull request.</p>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "storage",
+   "title": "Keep MIDI takes in the package",
+   "kicker": "Store the notes pin in a take record and reconstruct the ledger on read.",
+   "intro": [
+    "A MIDI take contains notes rather than a WAV file. The CLI layout pins that file in <code>assets.yaml</code>, but a package has no such ledger file. The writer now gives each MIDI take an <code>audio/&lt;take&gt;/audio.yaml</code> record with <code>type: take</code>, <code>kind: midi</code>, its file path, and its content pin.",
+    "The recording entry stays inside a part, preserving the original entry fields and the existing take-selection file. On load, the reader adds the MIDI notes pin to the same ledger the recording and build code already reads. It skips the audio-placement path so the notes file is never treated as a WAV."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "note": "Write MIDI takes and retain the recording entry as a part instead of rejecting conversion.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 359,
+       "text": "P1: with tempo 120 at tick 0, tempo 60 at tick 3840, an unbounded record entry at bar 3, and a chosen MIDI take, conversion loads the entry muted at sample 0. The reader cannot infer the recording’s extent before building the time order. Two ordinary master builds both produce zero-frame output. Infer the chosen take’s extent before constructing that order."
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.ts",
+     "note": "Restore pinned MIDI notes to the ledger and exclude them from audio placement.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 344,
+       "text": "The new round-trip test passes: a MIDI take is present in the loaded ledger, its record entry survives conversion, and field check reports no errors."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "conversion-build",
+   "title": "Carry the files and bounce the voice",
+   "kicker": "Preserve source files before writing package records, then include recording renders in bounces.",
+   "intro": [
+    "Conversion builds a staging copy before replacing the original song. It now copies the song’s audio and notes folders first, removes files that the package replaces, and writes the generated package records last.",
+    "A voice render is the instrument’s audio output from the chosen MIDI notes. The bounce path now includes recording entries when it matches a part to a build outcome. Existing bounce logic copies that output to <code>renders/&lt;key&gt;.wav</code> and stores the key on the part."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/convert.ts",
+     "note": "Write package records after copying the song’s source files into staging."
+    },
+    {
+     "path": "src/package/renders.ts",
+     "note": "Include recording entries when resolving a part’s generated render.",
+     "checks": [
+      {
+       "kind": "context",
+       "line": 39,
+       "text": "This makes a recording eligible for the existing render-copy path. It does not make the Field app play MIDI; that remains separate work."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "tests-contract",
+   "title": "Exercise and document the new format",
+   "kicker": "Check the single-tempo round trip and record the take-storage contract.",
+   "intro": [
+    "The added integration test creates an instrument track with a chosen MIDI performance, converts it, and checks both the saved take record and the reloaded song. It covers the notes pin, preserved take selection, retained record entry, and successful validation.",
+    "The living documentation describes the package layout. The active song-packages plan records why each MIDI take uses the app-shaped take record rather than putting its pin in the take-selection file."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/write.test.ts",
+     "note": "Test one MIDI recording’s package records and successful load after conversion.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 550,
+       "text": "The focused package, model, landing, schema, and voice-render suites pass all 485 tests, including real SuperCollider and native rendering. TypeScript checking and project-plan validation also pass."
+      }
+     ]
+    },
+    {
+     "path": "docs/project-model.md",
+     "note": "Describe MIDI takes, preserved selection, and voice-render bounces in the package layout."
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Decision 9.12 records where MIDI takes and their content pins belong."
+    }
+   ]
+  }
+ ]
+}
