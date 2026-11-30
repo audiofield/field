@@ -1275,7 +1275,9 @@ export function validateProject(project: LoadedProject): void {
           } else if (paramId !== undefined && matches[0]!.name !== name) {
             push(
               trackFile.path,
-              `param "${key}": id ${paramId} is named "${matches[0]!.name}", not "${name}"`,
+              `param "${key}": id ${paramId} is named "${matches[0]!.name}", not "${name}" — ` +
+                `the render sets it by id (plugin-hosting.md decision 15)`,
+              'warning',
             );
           }
           // Decision 3's split, enforced where the scan can judge it: a

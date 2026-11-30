@@ -108,7 +108,8 @@ export type EffectInsert = z.infer<typeof effectInsertSchema>;
 // `version:` and a nonzero `latency:`. `state:` is a short content hash
 // resolving into shared/plugins/ by filename; `params:` is the plugin's
 // own parameter names in its own natural units, spelled `Name#<id>`
-// only where a plugin exposes duplicate display names.
+// where a plugin exposes duplicate display names and wherever the Field
+// app writes one, and a `#<id>` key picks its parameter by id alone.
 export const pluginInsertSchema = z
   .strictObject({
     plugin: z.string().min(1),

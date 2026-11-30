@@ -366,6 +366,21 @@ describe('hosted-insert check rules', () => {
     expect(readFileSync(join(dir, file), 'utf8')).toContain('param_paths:\n  Gain#3165055: right.gain\n');
   });
 
+  it('warns, without failing the gate, on a Name#<id> the plugin names otherwise (decision 15)', () => {
+    writeInventory();
+    track(
+      'name: lead\ninserts:\n  - plugin: Field Fixture\n    vst3: 1beeb215\n    version: 1.0.0\n    params:\n      Verstärkung#3165055: 3\ninputs: []\n',
+    );
+    expect(onDisk().diagnostics).toEqual([
+      expect.objectContaining({
+        severity: 'warning',
+        message:
+          'param "Verstärkung#3165055": id 3165055 is named "Gain", not "Verstärkung" — ' +
+          'the render sets it by id (plugin-hosting.md decision 15)',
+      }),
+    ]);
+  });
+
   it('warns on a param_paths: key that params: does not hold (decision 14)', () => {
     track(
       [

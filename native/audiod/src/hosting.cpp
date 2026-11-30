@@ -339,7 +339,10 @@ namespace
     // Apply one params array — [{name, value}…] — through the plugin's
     // own conversion. The YAML key is the display name while unique;
     // duplicates are spelled Name#<id> (decision 3), and a bare name
-    // matching twice refuses rather than guessing.
+    // matching twice refuses rather than guessing. A Name#<id> key sets
+    // the parameter with that id whatever it is named now, because a
+    // plugin's display names change with its language and version
+    // (decision 15); check warns where the names disagree.
     void applyParamEntries (juce::AudioPluginInstance& instance,
                             const juce::Array<juce::var>* paramArray,
                             const juce::String& displayName)
@@ -390,16 +393,6 @@ namespace
                                           + std::to_string (matches) + " parameters named \""
                                           + wantName.toStdString()
                                           + "\" — spell it Name#<id> to say which");
-            // An id whose display name disagrees is the typo an
-            // inventory-backed check would have caught — a machine
-            // rendering without one must not quietly move a different
-            // knob (Codex).
-            if (wantId.isNotEmpty() && target->getName (512) != wantName)
-                throw std::runtime_error ("param \"" + name.toStdString() + "\": id "
-                                          + wantId.toStdString() + " is named \""
-                                          + target->getName (512).toStdString() + "\", not \""
-                                          + wantName.toStdString() + "\"");
-
             // Decision 3's split holds here too, scan or no scan: a
             // string spelling is only for labeled parameters. A display
             // string on a continuous parameter is the laundering the

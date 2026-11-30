@@ -339,7 +339,10 @@ parameter's key path in a `param_paths:` map:
 The render can't see key paths, because JUCE hosts Audio Units through
 an API that has none, so it resolves the key by its id. `field check`
 keeps `param_paths:` as written and warns about a binding for a key
-`params:` doesn't hold. One chain
+`params:` doesn't hold. A `Name#<id>` key sets the parameter with
+that id, and its name is only a label: when the plugin names that id
+otherwise, such as in another language, `check` warns and the render
+sets it anyway. One chain
 repeating a plugin needs an `id:` per instance, the gen-node rule at
 the same scope. Hosted chains render offline and run live — a dirty
 plugin track evaluates in the engine, a cached one plays as its frozen

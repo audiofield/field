@@ -302,11 +302,18 @@ describe.skipIf(!binary || !haveFixture)('hosted plugin renders (plugin-hosting.
     expect(readWavData(silent).frames).toBe(4800);
   });
 
-  it('refuses a Name#<id> whose name disagrees with the id (Codex)', async () => {
+  it('sets a Name#<id> by its id when the plugin names that id otherwise (decision 15)', async () => {
     const gainId = fixture.params.find((p) => p.name === 'Gain')!.id;
-    await expect(
-      render(pluginInsert({ params: [{ name: `Trim#${gainId}`, value: 1 }] })),
-    ).rejects.toThrow(/is named "Gain", not "Trim"/);
+    const input = inputWav();
+    const renamed = readWavData(
+      await render(pluginInsert({ params: [{ name: `Verstärkung#${gainId}`, value: 6 }] }), input),
+    ).channels[0]!;
+    const named = readWavData(
+      await render(pluginInsert({ params: [{ name: 'Gain', value: 6 }] }), input),
+    ).channels[0]!;
+    const flat = readWavData(await render(pluginInsert(), input)).channels[0]!;
+    expect(renamed[55]! / flat[55]!).toBeCloseTo(Math.pow(10, 6 / 20), 3);
+    expect(renamed[55]).toBe(named[55]);
   });
 
   it('labeled params take their label; unrecognized spellings refuse (Codex)', async () => {

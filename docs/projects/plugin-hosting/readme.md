@@ -318,6 +318,22 @@ Decided elsewhere, restated here as constraints:
     tree), and when one exists, a bound key whose path no parameter
     has should set nothing rather than fall back to the address, and
     the bindings join the action key.
+15. **A `Name#<id>` key sets its parameter by id, and the name is a
+    label** (2026-11-30). Chunk 1 refused a key whose name no longer
+    matched the id's parameter, both in `check` and at render (a
+    Codex finding: a mistyped id on a machine without a scan would
+    otherwise move a different knob). That held while only the tool
+    wrote `#<id>` keys, and only for duplicate names. The Field app
+    writes one for every parameter it sets, and an Audio Unit's
+    display names follow the system language and can change between
+    versions, so a song saved on one machine refused to render on
+    another for a name that carries nothing. The id is the identity,
+    as the pin is for `plugin:` under decision 2, so the render sets
+    the parameter with that id whatever it is named now, and `check`
+    reports the mismatch as a warning where a scan exists, as it does
+    for a renamed plugin. The typo guard that remains is an id no
+    parameter has, which is still an error in `check` and a refusal
+    at render.
 
 ## 4 The YAML, concretely
 
