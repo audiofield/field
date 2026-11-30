@@ -6,7 +6,17 @@ import { isSlug } from '../ids.js';
 import { SONG_OUTPUT_NAME } from '../labels.js';
 import { labelName } from '../schema/common.js';
 import { trackSchema } from '../schema/index.js';
-import { playedWindows, type Audio, type Comp, type Loop, type Pick, type Placement, type SongSpan } from './arrangement.js';
+import {
+  playedWindows,
+  windowLength,
+  type Audio,
+  type Comp,
+  type Loop,
+  type Pick,
+  type Placement,
+  type SongSpan,
+  type Window,
+} from './arrangement.js';
 import { cableName, SEND_GAIN } from './cable.js';
 import { parseTimeRecord, songOrder, songPieces, timeHash, type SongOrder, type TimeRecord } from './time.js';
 import { PPQ, RELEASE_TAIL_SECONDS } from '../constants.js';
@@ -36,21 +46,42 @@ export interface PackageDiagnostic {
   severity?: 'warning';
 }
 
-// The song as Field's own files would hold it, before their schemas
-// parse it.
-// Where a track's lanes and inserts come from in the package, by their
-// places in its inputs and inserts, so an edit to one writes the file the
-// Field app reads it from. An entry with none, a clip a track's parts make
-// or an insert the master section derives, has no one file to write.
+// Where a track's lanes, clips, and inserts come from in the package, by
+// their places in its inputs and inserts, so an edit to one writes the
+// file the Field app reads it from. An entry with none, such as a lane the
+// output plays a stray track in or an insert the master section derives,
+// has no one file to write.
 export interface InsertOrigin {
   file: string;
   kind: 'field' | 'gain' | 'eq';
   effect: string; // the app's own effect kind, for its range
 }
+// A clip's origin. A lane holds field-cli's window on its child, and a
+// generated part holds its entry, so either is the entry. An audio part is
+// a clip only where it plays as exactly that one clip, whole, which it
+// gives in frames at its track's rate as the reader placed it: `at` on the
+// song before its slip, its window's length where it has one, and where
+// it reads its comp from. Any other part is `none`, saying why.
+export type InputOrigin =
+  | { kind: 'lane'; file: string }
+  | { kind: 'generated'; file: string }
+  | {
+      kind: 'part';
+      file: string;
+      bar: boolean; // placed by its `bar`, which an edit sets again
+      at: number;
+      duration?: number | undefined;
+      sourceOffset: number;
+      slip: number;
+    }
+  | { kind: 'none'; file: string; why: string };
 export interface PackageOrigins {
-  inputs: (string | undefined)[];
+  inputs: (InputOrigin | undefined)[];
   inserts: (InsertOrigin | undefined)[];
 }
+
+// The song as Field's own files would hold it, before their schemas
+// parse it.
 
 export interface PackageSong {
   version: number;
@@ -167,11 +198,34 @@ export function trackFingerprint(folderAbs: string): string {
 }
 
 export function songOrigin(songDirAbs: string): { source: string; start: number } {
-  const plays = yamlNames(join(songDirAbs, 'time'))
-    .map((id) => ({ id, data: readYaml(join(songDirAbs, 'time', `${id}.yaml`)) ?? {} }))
-    .filter((a) => a.data['type'] === undefined || a.data['type'] === 'addition')
-    .sort((a, b) => idOrder(a.id, b.id));
-  return plays[0] !== undefined ? origin(plays[0].data) : { source: 's1', start: 0 };
+  const first = firstPlay(timeRecords(songDirAbs));
+  return first !== undefined ? origin(first.data) : { source: 's1', start: 0 };
+}
+
+// The grid a song of one plain addition places a part anchored to its bar
+// by: the song's own tempo and meter, which hold a kept tempo ramp, in
+// flicks from where the addition starts its source, and that start, which a
+// part's `at` counts from. The reader places such a part by the same maps.
+export function partGrid(
+  songDirAbs: string,
+  time: { tempo: ConstructorParameters<typeof TempoMap>[0]; meter: MeterEvent[] },
+): { sourceStart: number; tempo: TempoMap; meter: MeterMap } {
+  const first = firstPlay(timeRecords(songDirAbs));
+  return {
+    sourceStart: first !== undefined ? origin(first.data).start : 0,
+    tempo: new TempoMap(time.tempo, FLICKS_PER_SECOND),
+    meter: new MeterMap(time.meter),
+  };
+}
+
+function timeRecords(songDirAbs: string): { id: string; data: Yaml }[] {
+  return yamlNames(join(songDirAbs, 'time')).map((id) => ({ id, data: readYaml(join(songDirAbs, 'time', `${id}.yaml`)) ?? {} }));
+}
+
+// The addition that plays first, which the song's bars and a part's `at`
+// count from.
+function firstPlay(additions: { id: string; data: Yaml }[]): { id: string; data: Yaml } | undefined {
+  return additions.filter((a) => a.data['type'] === undefined || a.data['type'] === 'addition').sort((a, b) => idOrder(a.id, b.id))[0];
 }
 
 export function readPackage(songDirAbs: string, songDir: string, version: number): PackageSong {
@@ -199,8 +253,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   let sourceStart = 0;
   let sourceEnd = Infinity;
   if (additions.length > 0) {
-    const plays = additions.filter((a) => a.data['type'] === undefined || a.data['type'] === 'addition');
-    const first = [...plays].sort((a, b) => idOrder(a.id, b.id))[0];
+    const first = firstPlay(additions);
     if (first !== undefined) {
       const data = first.data;
       tempo = fraction(data['tempo']) ?? 120;
@@ -420,7 +473,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       ...Object.fromEntries(LANE_WINDOW.filter((k) => file[k] !== undefined).map((k) => [k, file[k]])),
     };
   };
-  const laneFiles = new Map<Yaml, string>();
+  const inputOrigins = new Map<Yaml, InputOrigin>();
   const insertOrigins = new Map<Yaml, InsertOrigin>();
   // A parent's lanes, in the order the app sorts them: position, then
   // number, then the child's id.
@@ -441,9 +494,17 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       )
       .map(({ child, file, name }) => {
         const entry = lane(parent, child, file);
-        laneFiles.set(entry, `tracks/${folder}/inputs/${name}.yaml`);
+        inputOrigins.set(entry, { kind: 'lane', file: `tracks/${folder}/inputs/${name}.yaml` });
         return entry;
       });
+
+  // A clip a part places in a song of several time records, where the
+  // part's `at` is a position on its source, which the song may play
+  // anywhere, or more than once, or nowhere.
+  const onSource = (file: string, entry: Yaml): Yaml => {
+    inputOrigins.set(entry, { kind: 'none', file, why: SEVERAL_RECORDS });
+    return entry;
+  };
 
   // field-cli's own entries, a render, notes, or a generated take, as
   // parts that hold the entry as the track file wrote it and no comp, so
@@ -461,7 +522,10 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       .filter(({ data }) => data['comp'] === undefined && Object.keys(map(data['entry'])).length > 0)
       .flatMap(({ file, data }) => {
         const entry = map(data['entry']);
-        if (order === undefined) return [entry];
+        if (order === undefined) {
+          inputOrigins.set(entry, { kind: 'generated', file });
+          return [entry];
+        }
         // The window on its source, in frames, as the time order plays it:
         // its first piece, read from where that piece starts in it.
         const from = int(data['at']) ?? 0;
@@ -495,7 +559,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         // are still its own.
         if (first === undefined) {
           warn(file, "sits where the song's time cuts, so it plays nowhere");
-          return [{ ...rest, anchor: 'absolute', at: 0, ...(offset !== undefined ? { source_offset: offset } : {}), mute: true }];
+          return [onSource(file, { ...rest, anchor: 'absolute', at: 0, ...(offset !== undefined ? { source_offset: offset } : {}), mute: true })];
         }
         const whole = first.sourceStart === BigInt(start) && (end === Number.MAX_SAFE_INTEGER || first.sourceEnd === BigInt(end));
         if (pieces.length > 1 || !whole) {
@@ -511,13 +575,13 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         const last = framesOf(Number(order.length), rate);
         const open = length === undefined && pieces.length === 1 && Number(first.songEnd) >= last;
         return [
-          {
+          onSource(file, {
             ...rest,
             anchor: 'absolute',
             at: Number(first.songStart),
             ...(open ? {} : { duration: Number(first.songEnd - first.songStart) }),
             ...(skipped !== 0 ? { source_offset: skipped } : {}),
-          },
+          }),
         ];
       });
 
@@ -575,7 +639,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   if (version >= RECEIVES_VERSION) wireCables(out, sendsOf, at, outputId, warn);
   for (const t of out) {
     t.origins = {
-      inputs: (t.data['inputs'] as Yaml[]).map((e) => laneFiles.get(e)),
+      inputs: (t.data['inputs'] as Yaml[]).map((e) => inputOrigins.get(e)),
       inserts: (t.data['inserts'] as Yaml[]).map((i) => insertOrigins.get(i)),
     };
   }
@@ -703,7 +767,15 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     const spansOf = (p: Placement): SongSpan[] =>
       order !== undefined ? spansOn(sourceOf.get(p.id) ?? 's1', rate) : [{ shift: 0, lo: 0, hi: songEndFrames }];
     const panOf = new Map<string, { pan: number; law: 'equal_power' | undefined }>();
-    const parts: { raised: [number, string, string]; p: Placement; over: Pick[]; fades: [number, number] }[] = [];
+    const parts: {
+      raised: [number, string, string];
+      p: Placement;
+      over: Pick[];
+      fades: [number, number];
+      file: string;
+      bar: boolean;
+      loops: boolean;
+    }[] = [];
     for (const id of yamlNames(at(`tracks/${trackId}/parts`))) {
       if (winners.get(id) !== `tracks/${trackId}/parts/${id}.yaml`) continue;
       const file = `tracks/${trackId}/parts/${id}.yaml`;
@@ -742,6 +814,9 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       const raised = map(data['raised']);
       const stamp = Date.parse(String(raised['at']));
       parts.push({
+        file,
+        bar: atBar !== undefined,
+        loops: data['loop'] !== undefined,
         raised: [Number.isFinite(stamp) ? stamp : -Infinity, str(raised['device']) ?? '', id],
         p: {
           id,
@@ -820,12 +895,27 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       if (audioRecords.has(id) && !pinned.has(id)) continue;
       warn(`tracks/${trackId}`, `places "${id}", which isn't in the song yet — it plays nothing there`);
     }
+    // A part is a clip where it plays as exactly one, whole: from its own
+    // start for its own length, with no other part over any of it and no
+    // pick in its comp switching takes under it.
+    const low = { comps: compPlacements, audio, missing: new Set<string>(), capped: new Set<string>() };
+    const windowsOf = new Map<string, number>();
+    for (const w of windows) windowsOf.set(w.part, (windowsOf.get(w.part) ?? 0) + 1);
+    const partOf = new Map(parts.map((part) => [part.p.id, part]));
+    const originOf = (w: Window): InputOrigin => {
+      const { p, file, bar, loops } = partOf.get(w.part)!;
+      if (order !== undefined) return { kind: 'none', file, why: SEVERAL_RECORDS };
+      if (loops) return { kind: 'none', file, why: LOOPED_PART };
+      const whole = windowsOf.get(w.part) === 1 && w.at === p.at + p.slip && w.duration === windowLength(p, low);
+      if (!whole) return { kind: 'none', file, why: COVERED_PART };
+      return { kind: 'part', file, bar, at: p.at, ...(p.duration !== undefined ? { duration: p.duration } : {}), sourceOffset: p.sourceOffset, slip: p.slip };
+    };
     return windows
       .filter((w) => pinned.has(w.audio))
       .map((w) => {
         const rec = audioRecords.get(w.audio)!;
         const offset = convertFrames(w.fileOffset, rate, rec.rate);
-        return {
+        const entry = {
           audio: w.audio,
           anchor: 'absolute',
           ...(w.at !== 0 ? { at: w.at } : {}),
@@ -836,9 +926,17 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
           ...(w.fadeOut > 0 ? { fade_out: w.fadeOut } : {}),
           ...(panOf.has(w.part) ? { pan: panOf.get(w.part)!.pan, ...(panOf.get(w.part)!.law ? { pan_law: 'equal_power' } : {}) } : {}),
         };
+        inputOrigins.set(entry, originOf(w));
+        return entry;
       });
   }
 }
+
+// Why a part's clip has no one file an edit could write, each said after
+// the part's file.
+const SEVERAL_RECORDS = "sits on its source in a song whose time has several records, where a clip isn't one place on the source";
+const LOOPED_PART = 'loops, so it plays as a clip for each repetition';
+const COVERED_PART = 'plays as more than one clip or as only part of one, where another part covers it or its comp switches takes';
 
 const isOne = (f: { numerator: bigint; denominator: bigint }) => f.numerator === f.denominator;
 
@@ -1200,7 +1298,7 @@ const NOT_YET = 'which this Field does not play yet — the song plays without i
 
 // The keys of Field's own window on a placed child, which a lane file
 // holds beside the app's level, pan, and mute.
-const LANE_WINDOW = ['anchor', 'at', 'duration', 'source_offset', 'slip', 'fade_in', 'fade_out', 'loop'];
+export const LANE_WINDOW = ['anchor', 'at', 'duration', 'source_offset', 'slip', 'fade_in', 'fade_out', 'loop'];
 
 // Field's own effects, which a package holds under their own kinds,
 // beside their place in the chain. The app's `reverb` is another

@@ -365,8 +365,32 @@ stays as it was:
   file, keeping each file's other keys and comments. An insert it adds
   goes at the end of the chain, ahead of the lane's fader and pan, and
   one it removes takes its file with it. A write that would add an error
-  is put back. It doesn't yet move, split, or stretch a clip, or edit an
-  EQ, a level insert, or a plugin in a package, and it says so.
+  is put back. It doesn't yet edit an EQ, a level insert, or a plugin in
+  a package, and it says so.
+- **`field ui`** moves, splits, and trims a package's clips in the file
+  each comes from (song-packages.md §9.14):
+  - A lane's window, its `at`, `duration`, `source_offset`, and fades,
+    in its lane file, spelled as the file spells it. A split's second
+    half is a lane file of its own, `<child>.2.yaml`, that says
+    `track: <child>` and keeps the first's level, pan, and place.
+  - An audio part's `at`, `duration`, and `source_offset` in flicks, and
+    its fades in samples. A part with `anchor: bar` lands on the nearest
+    tick, and its `bar` is set from where it lands, with its `at` kept in
+    step. A split's second half is a part of its own, with a new id,
+    placing the same comp and raised where the first is.
+  - A generated part's `entry:`, edited as a track file's entry, and the
+    `at`, `duration`, and `bar` the Field app places its render with. A
+    split's second half is a part of its own whose entry has an `id` of
+    its own, so its render has a name of its own.
+
+  It refuses, naming why, a clip that isn't exactly one file: an audio
+  part that loops, one that another part covers or whose comp switches
+  takes under it, any part in a song whose time has several records, and
+  a lane the output plays a stray track in, which has no lane file. It
+  also refuses what it refuses in a track file: splitting or front-trimming
+  a looped clip or a track at another rate, and any edit to a part on a
+  track at another rate than the session's. It doesn't split a
+  `generative:` or `record:` entry, whose takes go by its name.
 
 `field fmt` leaves a package's files alone.
 

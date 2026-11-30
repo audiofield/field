@@ -338,6 +338,14 @@ as it picks up an edit you make in an editor. Solo is the exception: it
 changes what you hear and writes nothing. Ctrl-c, or closing the window,
 stops the transport and ends the session.
 
+In a song package, each gesture writes the package file the Field app
+keeps that thing in. A lane's level and window go in its lane file, a
+clip in its part's file, and an effect in its insert's file. Splitting a
+clip writes a second lane or part file beside the first. The window
+refuses, and says why, a clip that isn't exactly one file, such as a
+part that loops or that another part covers.
+[Song packages](project-model.md#song-packages) lists what it edits.
+
 The window is a web client served by `field` itself from `ui/dist`,
 which `./install.sh` and `field upgrade cli` build with the CLI. When the
 build is missing, `field ui` refuses and names `field upgrade cli`, or on

@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { dirname, extname, join, normalize, sep } from 'node:path';
@@ -32,6 +32,7 @@ import { ownerClock, projectTimeline } from './ui-timeline.js';
 import { formatPosition, musicalContext, type MusicalContext } from './transport.js';
 import { watchLiveSession } from './watch-live.js';
 import { addPackageInsert, editPackageInsert, editPackageLane, packageChain, removePackageInsert } from '../package/edit.js';
+import { editPackageClip, type ClipGesture } from './ui-package.js';
 import { packageHolding } from '../package/read.js';
 import type { Insert } from '../schema/index.js';
 
@@ -468,11 +469,11 @@ export async function runUi(root: string, songName: string, options: UiOptions =
       socket.send(JSON.stringify({ type: 'error', message: `not written: ${added.message}` }));
       return false;
     }
+    // A song package's clips are written through its own files, by
+    // packageClip, never as a track file inside it.
     const holding = packageHolding(absolute);
     if (holding !== undefined) {
-      socket.send(
-        JSON.stringify({ type: 'error', message: "not written: the UI can't move, split, or stretch a clip in a song package from the Field app yet" }),
-      );
+      socket.send(JSON.stringify({ type: 'error', message: 'not written: this file is in a song package, which the UI writes through its own files' }));
       return false;
     }
     writeFileSync(absolute, text);
@@ -571,13 +572,41 @@ export async function runUi(root: string, songName: string, options: UiOptions =
     }
     return { project, song, owner, origins, dir: join(root, song.dir) };
   };
-  // A clip in a song package is its parts and comps, which the UI can't
-  // rewrite yet.
-  const refusePackageClip = (socket: WebSocket): boolean => {
-    if (mainFile().song.package === undefined) return false;
-    socket.send(
-      JSON.stringify({ type: 'error', message: "not written: the UI can't move, split, or stretch a clip in a song package from the Field app yet" }),
+  // A clip in a song package is a lane, a generated part, or an audio
+  // part, each in a file of its own (ui-package.ts), so a move, split, or
+  // stretch writes that file, and a split a second one beside it. True
+  // when the song is a package and the socket has its answer.
+  const packageClip = async (
+    socket: WebSocket,
+    msg: { file?: string | undefined; sha256: string; entry: number },
+    gesture: ClipGesture,
+  ): Promise<boolean> => {
+    const pkg = await packageTrack(socket, msg.file, msg.sha256);
+    if (pkg === undefined) return false;
+    if (pkg === null) return true;
+    const result = editPackageClip(
+      {
+        songDir: pkg.dir,
+        song: pkg.song,
+        owner: pkg.owner,
+        index: msg.entry,
+        origin: pkg.origins.inputs[msg.entry],
+        clock: localMaps(pkg),
+        rate: loaded.sample_rate,
+      },
+      gesture,
     );
+    if (!result.ok) {
+      socket.send(JSON.stringify({ type: 'error', message: result.message }));
+      if (result.refresh) await pushSnapshot();
+      return true;
+    }
+    await packageWrite(socket, pkg.project, [...result.files.keys()], () => {
+      for (const [file, text] of result.files) {
+        mkdirSync(dirname(file), { recursive: true });
+        writeFileSync(file, text);
+      }
+    });
     return true;
   };
 
@@ -585,7 +614,8 @@ export async function runUi(root: string, songName: string, options: UiOptions =
     const pkg = await packageTrack(socket, msg.file, msg.sha256);
     if (pkg === null) return;
     if (pkg !== undefined) {
-      const lane = pkg.origins.inputs[msg.entry];
+      const origin = pkg.origins.inputs[msg.entry];
+      const lane = origin?.kind === 'lane' ? origin.file : undefined;
       if (lane === undefined) {
         socket.send(
           JSON.stringify({ type: 'error', message: "not written: in a song package, the UI sets a lane's level, pan, and mute, and not a clip's yet" }),
@@ -616,7 +646,7 @@ export async function runUi(root: string, songName: string, options: UiOptions =
   };
 
   const handleMove = async (socket: WebSocket, msg: z.infer<typeof moveSchema>) => {
-    if (refusePackageClip(socket)) return;
+    if (await packageClip(socket, msg, { op: 'move', delta: msg.delta })) return;
     const resolved = await resolvePlacement(socket, msg);
     if (resolved === null) return;
     const { owner, absolute, raw } = resolved;
@@ -641,7 +671,7 @@ export async function runUi(root: string, songName: string, options: UiOptions =
   };
 
   const handleSplit = async (socket: WebSocket, msg: z.infer<typeof splitSchema>) => {
-    if (refusePackageClip(socket)) return;
+    if (await packageClip(socket, msg, { op: 'split', offset: msg.offset })) return;
     const resolved = await resolvePlacement(socket, msg);
     if (resolved === null) return;
     const { owner, absolute, raw } = resolved;
@@ -674,7 +704,7 @@ export async function runUi(root: string, songName: string, options: UiOptions =
   };
 
   const handleStretch = async (socket: WebSocket, msg: z.infer<typeof stretchSchema>) => {
-    if (refusePackageClip(socket)) return;
+    if (await packageClip(socket, msg, { op: 'stretch', edge: msg.edge, offset: msg.offset })) return;
     const resolved = await resolvePlacement(socket, msg);
     if (resolved === null) return;
     const { owner, absolute, raw } = resolved;
