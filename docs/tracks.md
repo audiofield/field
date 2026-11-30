@@ -326,7 +326,7 @@ State beyond the parameter list lives in a content-addressed blob under
 `shared/plugins/`, referenced as `state: <short-hash>` and resolved by
 hash — the directory is a convention, never load-bearing. The Field
 app writes a `Name#<id>` key for every parameter it sets, with an Audio
-Unit's parameter address as the id, and may bind a key to the
+Unit's parameter address as the id, and binds each key to the
 parameter's key path in a `param_paths:` map:
 
 ```yaml
@@ -336,12 +336,13 @@ parameter's key path in a `param_paths:` map:
       Gain#9: gain        # params key → the AU parameter's key path
 ```
 
-A bound key is opaque text that resolves only through its key path,
-so the app can write one such as `Gain#0~mix`, and nothing reads its
-`#` part as an id. The render can't see key paths, because JUCE hosts
-Audio Units through an API that has none, so it leaves every bound key
-unset, and `field check` warns about each one instead of validating
-it. `field check` keeps `param_paths:` as written, and warns about a
+Where two key paths would spell the same `Name#<id>`, the app
+disambiguates the key, as `Gain#0~mix`. The render can't see key
+paths, because JUCE hosts Audio Units through an API that has none. So
+it sets a bound key by the id after its last `#` when the plugin has
+that id, without reading the name, and skips the key otherwise;
+`field check` warns about a skipped key where a scan can tell.
+`field check` keeps `param_paths:` as written, and warns about a
 binding for a key `params:` doesn't hold. An unbound `Name#<id>` key
 sets the parameter with that id, and its name is only a label: when
 the plugin names that id otherwise, such as in another language,

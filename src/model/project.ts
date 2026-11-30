@@ -1235,15 +1235,10 @@ export function validateProject(project: LoadedProject): void {
           }
         }
 
-        for (const [key, path] of Object.entries(insert.param_paths ?? {})) {
-          push(
-            trackFile.path,
-            insert.params?.[key] === undefined
-              ? `"${insert.plugin}" binds "${key}" in param_paths:, but params: has no such key`
-              : `"${insert.plugin}" param "${key}" is bound to key path ${path}, which field-cli ` +
-                  `can't resolve yet — the render leaves it unset (plugin-hosting.md decision 14)`,
-            'warning',
-          );
+        for (const key of Object.keys(insert.param_paths ?? {})) {
+          if (insert.params?.[key] === undefined) {
+            push(trackFile.path, `"${insert.plugin}" binds "${key}" in param_paths:, but params: has no such key`, 'warning');
+          }
         }
 
         if (validateInventory === null) validateInventory = readInventory(root);
@@ -1262,14 +1257,27 @@ export function validateProject(project: LoadedProject): void {
           );
         }
         for (const key of Object.keys(insert.params ?? {})) {
-          if (insert.param_paths?.[key] !== undefined) continue;
+          const path = insert.param_paths?.[key];
           const hash = key.lastIndexOf('#');
           const name = hash >= 0 ? key.slice(0, hash) : key;
           const paramId = hash >= 0 ? key.slice(hash + 1) : undefined;
+          // A bound key is found by its id alone, and its name is never
+          // read (decision 14).
           const matches = installed.params.filter((p) =>
-            paramId !== undefined ? p.id === paramId : p.name === name,
+            paramId !== undefined ? p.id === paramId : path === undefined && p.name === name,
           );
-          if (matches.length === 0) {
+          if (path !== undefined) {
+            if (matches.length === 0) {
+              push(
+                trackFile.path,
+                `param "${key}" is bound to key path ${path}, which field-cli can't resolve, and ` +
+                  `"${insert.plugin}" has no parameter with its id — the render skips it ` +
+                  `(plugin-hosting.md decision 14)`,
+                'warning',
+              );
+              continue;
+            }
+          } else if (matches.length === 0) {
             push(trackFile.path, `"${insert.plugin}" has no parameter "${key}"`);
           } else if (matches.length > 1) {
             push(

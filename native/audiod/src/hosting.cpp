@@ -342,7 +342,10 @@ namespace
     // matching twice refuses rather than guessing. A Name#<id> key sets
     // the parameter with that id whatever it is named now, because a
     // plugin's display names change with its language and version
-    // (decision 15); check warns where the names disagree.
+    // (decision 15); check warns where the names disagree. An entry
+    // marked bound is a key the Field app bound to a key path, which
+    // this host can't resolve (decision 14): it sets the parameter its
+    // #<id> names, if the plugin has one, and is skipped otherwise.
     void applyParamEntries (juce::AudioPluginInstance& instance,
                             const juce::Array<juce::var>* paramArray,
                             const juce::String& displayName)
@@ -353,6 +356,7 @@ namespace
         {
             const auto name = entry.getProperty ("name", juce::var()).toString();
             const auto value = entry.getProperty ("value", juce::var());
+            const bool bound = entry.getProperty ("bound", false);
 
             juce::String wantName = name;
             juce::String wantId;
@@ -361,6 +365,8 @@ namespace
                 wantName = name.substring (0, hash);
                 wantId = name.substring (hash + 1);
             }
+            if (bound && wantId.isEmpty())
+                continue;
 
             juce::HostedAudioProcessorParameter* target = nullptr;
             int matches = 0;
@@ -385,6 +391,8 @@ namespace
                     ++matches;
                 }
             }
+            if (target == nullptr && bound)
+                continue;
             if (target == nullptr)
                 throw std::runtime_error (displayName.toStdString() + " has no parameter \""
                                           + name.toStdString() + "\"");
