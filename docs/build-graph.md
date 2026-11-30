@@ -238,7 +238,9 @@ next slot and the rest of the source allow, while the next fades in.
 Where nothing of the source is left past the slot, the seam dips out
 and back in instead, as it does where the plan can't know the source's
 length: a source that renders first, or a file at another rate than its
-track. A `fade` of 0 joins the repetitions with no fade.
+track. A `fade` of 0 joins the repetitions with no fade. A repetition
+whose source runs out inside its slot stops where the source does and
+fades out there over 5 ms, so a short sound looped never clicks off.
 
 ### `resample` — minted at rate edges
 

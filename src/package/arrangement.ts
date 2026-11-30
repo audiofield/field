@@ -397,7 +397,7 @@ export function playedWindows(
     const wa = windows.get(a);
     const wb = b !== undefined ? windows.get(b) : undefined;
     if (b === undefined || b.lo !== a.hi) {
-      if (wa !== undefined && (!endsOwnImport(a) || loopFadeAt(a.hi, a.piece) !== undefined)) wa.fadeOut = fadeOf(a);
+      if (wa !== undefined && (!endsOwnImport(a) || a.piece!.loop !== undefined)) wa.fadeOut = fadeOf(a);
       if (wb !== undefined && b!.lo > 0) wb.fadeIn = fadeOf(b!);
       continue;
     }
@@ -443,7 +443,10 @@ export function playedWindows(
         continue;
       }
     }
-    if (wa !== undefined && !endsOwnImport(a)) wa.fadeOut = fadeOf(a);
+    // A loop's repetition fades out into the silence after it, at its
+    // loop's edge or where its sound runs out inside its slot, even where
+    // an import's audio ends, so a short sound looped never clicks off.
+    if (wa !== undefined && (!endsOwnImport(a) || a.piece!.loop !== undefined)) wa.fadeOut = fadeOf(a);
     if (wb !== undefined) wb.fadeIn = fadeOf(b);
   }
   // Two fades meet in a run too short for both, whose halves round up.

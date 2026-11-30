@@ -315,10 +315,27 @@ export function expandLoop(
     const rest = sourceFrames === undefined ? 0 : sourceFrames - (readOffset + slotEnd(k) - slotStart);
     return Math.max(0, Math.min(loop.fade, Math.floor(nextSlot / 2), rest));
   });
+  // A repetition whose source runs out inside its slot stops where the
+  // source does and fades out there over the 5 ms seam fade, so a short
+  // sound looped never clicks off, as a song package plays it.
+  const audible = sourceFrames === undefined ? Infinity : sourceFrames - readOffset;
+  const seamFade = Math.round(0.005 * tempoMap.sampleRate);
   return bounds.map((slotStart, k) => {
     const last = k === bounds.length - 1;
     const into = k > 0 ? seams[k - 1]! : 0;
     const out = last ? 0 : seams[k]!;
+    if (loop.mode !== 'overlay' && audible > 0 && audible < slotEnd(k) - slotStart) {
+      const fadeIn = Math.min(k === 0 ? entry.fade_in : loop.fade, Math.floor(audible / 2));
+      return {
+        start: slotStart,
+        duration: audible,
+        read_offset: readOffset,
+        gain_db: entry.gain_db,
+        ...(entry.pan !== 0 ? { pan: entry.pan } : {}),
+        fade_in: fadeIn,
+        fade_out: Math.min(Math.max(seamFade, last ? entry.fade_out : 0), audible - fadeIn),
+      };
+    }
     // truncate cuts each repetition at its slot, or just past it where it
     // crossfades into the next; overlay lets it ring to the window's edge —
     // reads past the source's end are silence, so the voice ends where its

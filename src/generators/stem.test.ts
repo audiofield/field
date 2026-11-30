@@ -105,6 +105,22 @@ describe('loop expansion (clip-looping.md)', () => {
     ]);
   });
 
+  it('stops a repetition where its source runs out inside its slot, and fades it out there', () => {
+    // Half a beat of kick behind a one-beat loop: each repetition plays
+    // the 12000 samples there are and fades out over 5 ms, 240 samples.
+    const spec = planTrack(
+      track([clip({ at: 0, duration: 2880, loop: { every: 960 } })]),
+      map120,
+      hashes,
+      new Map([['kick', 12000]]),
+    );
+    expect(spec.clips.map((c) => [c.start, c.duration, c.fade_in, c.fade_out])).toEqual([
+      [0, 12000, 0, 240],
+      [24000, 12000, 480, 240],
+      [48000, 12000, 480, 240],
+    ]);
+  });
+
   it('joins repetitions with no fade where the loop has none', () => {
     const spec = planTrack(
       track([clip({ at: 0, duration: 2880, loop: { every: 960, fade: 0 } })]),
