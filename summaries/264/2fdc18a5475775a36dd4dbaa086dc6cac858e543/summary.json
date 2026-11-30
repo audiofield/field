@@ -1,0 +1,202 @@
+{
+ "version": 1,
+ "name": "Song package interoperability",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 264,
+  "title": "Carry field-cli's generated entries through a song package, generate and choose there, and bounce each render to renders/ on build",
+  "head": "2fdc18a5475775a36dd4dbaa086dc6cac858e543",
+  "headRef": "renders",
+  "base": "22d05651a7e27dc01f07f22531c612db5974f8cb",
+  "baseRef": "sends",
+  "basePr": 263
+ },
+ "overview": {
+  "summary": [
+   "A song package is the folder the Field app opens and field-cli reads. Generated audio needs both its recipe, so the CLI can rebuild it, and a finished WAV, so another device can play it without running the generator.",
+   "This layer saves each generated entry inside a package part, loads its notes and generation variants, and enables <code>field generate</code> and <code>field choose</code> in packages. An ordinary build records the render key on the part and copies the WAV into <code>renders/</code>.",
+   "A rule uses its action key, the identity the remote cache uses; a chosen generation variant uses its SHA-256 because its audio is already committed. Generated parts have no comp, the package record that normally selects audio, so the app skips them until it supports render keys. Looped generated entries and record entries remain refused."
+  ],
+  "cards": [
+   {
+    "id": "review",
+    "title": "All seven findings verified fixed",
+    "html": "<p>The <a href=\"https://github.com/audiofield/field/pull/264#pullrequestreview-6105794074\">review of <code>2fdc18a5</code></a> is clean. Every earlier finding is verified fixed and resolved. No new findings, suggestions, or follow-ups remain; human review is the next step.</p>"
+   },
+   {
+    "id": "validation",
+    "title": "Current-head validation completed",
+    "html": "<p>All 115 focused package, watch, and graph-build tests pass with native rendering enabled, including real daemon and SuperCollider integration. Locked installation/build, type checking, and project-plan validation pass. Fresh independent fixtures verify all earlier repairs, including builds with and without an editor lock and a watch that follows a variant change and settles.</p>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "package-format",
+   "title": "Preserve generated entries in the package",
+   "kicker": "Parts keep the original entry beside the app placement.",
+   "intro": [
+    "A part is one placed item in a package track. Generated parts now keep the CLI entry under <code>entry:</code>, without a comp, so the reader can recover its generator and original time units. Conversion also carries notes files and generation variants into the package.",
+    "Part IDs are shared across tracks because the package resolves moved copies and deletions by identity. The new writer must preserve that identity rule and distinguish the output track, whose reader currently handles only track placements."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "docs/project-model.md",
+     "note": "Defines the package entry, render-key, generation, and selection contract.",
+     "checks": []
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Records the generated-part format and action-key choice in §9.7.",
+     "checks": []
+    },
+    {
+     "path": "src/package/write.ts",
+     "note": "Serializes a generated entry and its placement into a part.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "An independent check-clean output-track fixture is now refused before conversion changes the original song."
+      },
+      {
+       "kind": "verify",
+       "text": "Independent audio/generator name collisions receive distinct song-wide part IDs. The disambiguated generated part still receives its render."
+      },
+      {
+       "kind": "verify",
+       "text": "A written notes file, its instrument, and musical placement survive conversion. A real SuperCollider build produces non-silent audio and carries the render WAV."
+      },
+      {
+       "kind": "verify",
+       "text": "Changing 120 to 60 BPM updates a renamed generated part to anchor: bar, bar: [2], and a four-second start and duration."
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.ts",
+     "note": "Exports the shared part-file name filter and recovers generated entries from winning comp-less parts.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Temporary-project probes confirm that a generated entry still loads after its part file ID changes; the reader does not require that ID to equal the generator name."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/convert.ts",
+     "note": "Copies notes alongside audio before moving the completed package into place.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Conversion builds a staging copy before moving the original song aside; the focused conversion tests pass with native audio enabled."
+      }
+     ]
+    },
+    {
+     "path": "src/package/write.test.ts",
+     "note": "Covers generated-entry round trips, render replacement, tempo placement, and hidden editor-lock exclusion.",
+     "checks": []
+    }
+   ]
+  },
+  {
+   "id": "generation",
+   "title": "Generate and select takes in packages",
+   "kicker": "The existing generation workflow uses package tracks and their parts.",
+   "intro": [
+    "A generation request describes the sound; its variants file records the audio a worker produced and which variant is chosen. The loader now finds these files for package songs as well as plain song directories.",
+    "A new request creates a package track and an output lane, then stores its generative entry in the track’s part. Filling an existing request keeps the authored entry unchanged, and choosing edits the variants file."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/model/project.ts",
+     "note": "Loads generation variants, recorded takes, and written notes through a shared helper.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Both song layouts call the same generated-file loader. Independent current-head fixtures confirm that package notes and generation variants load for conversion and builds."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/generate.ts",
+     "note": "Creates package tracks and permits generation and selection inside packages.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The generation and selection implementation is unchanged by the scanner repair. An independent current-head watch switches a package’s variant through chooseVariant and follows its new render key."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/generate.test.ts",
+     "note": "Exercises package generation and selection through the stub worker.",
+     "checks": []
+    }
+   ]
+  },
+  {
+   "id": "renders",
+   "title": "Carry finished renders with the song",
+   "kicker": "Build outcomes expose the render identity, and the package stores its WAV.",
+   "intro": [
+    "An action key identifies a rule and its inputs in the local and remote cache. Build outcomes now expose that key on executed, locally cached, and remotely fetched rules; committed generation variants continue to use their content hash.",
+    "After ordinary builds and settled watch passes, the bounce copies reached generated outputs to renders/&lt;key&gt;.wav, updates each part’s render key and placement, and removes unreferenced WAVs. It reads actual part file IDs and preserves renders that a partial build did not reach."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/graph/build.ts",
+     "note": "Returns the same action key from executed rules and both cache-hit paths.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Read all three rule-result branches and ran the graph-build suite, including real audio and SuperCollider rendering."
+      }
+     ]
+    },
+    {
+     "path": "src/package/renders.ts",
+     "note": "Finds actual part files, updates musical placement, copies the chosen output, and removes unused renders.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The scanner now uses the reader’s yamlNames helper. A check-clean package builds with a dangling .#custom.yaml editor lock present and after removing it, preserving the part’s render key and WAV."
+      },
+      {
+       "kind": "verify",
+       "text": "A renamed generated part retains its key and WAV, and its musical placement updates after a tempo change. A variant change through a real filesystem watch replaces the old render and the watch settles."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/build.ts",
+     "note": "Adds the package bounce to ordinary buildLabels calls.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Ordinary builds publish generated WAVs and update their part keys; the focused build and conversion suites pass."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/watch.ts",
+     "note": "Bounces package renders after a successful watch pass that is neither stale nor aborted.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "An independent watch probe follows a chosen-variant change, replaces the old carried WAV, updates the part key, and settles without errors."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/watch.test.ts",
+     "note": "Covers a package render bounce and the watch settling after its own writes."
+    }
+   ]
+  }
+ ]
+}
