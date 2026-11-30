@@ -397,7 +397,9 @@ render. The Field app plays the render for that key:
 field-cli writes both when `field build` builds a package song. A
 rule's render is keyed by its action key, which the remote names it by.
 A chosen generative variant is a committed file with no action, so its
-key is its SHA-256, and only `renders/` carries it to the phone. A MIDI
+key is its SHA-256, and only `renders/` carries it to the phone. A
+build sets the key and the part's place in the part's file as it
+stands, so a comment written in the part survives every build. A MIDI
 take still can't be written to a package, so its part waits for the
 layer that writes one.
 

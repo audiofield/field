@@ -390,6 +390,42 @@ describe('field song convert', () => {
     expect(part.split('\n').slice(0, 4)).toEqual(['render: key-1', 'anchor: bar', 'bar: [2]', `at: ${4 * 705600000}`]);
   });
 
+  it("keeps a generated part's comments when a build records its render and moves it with the tempo", async () => {
+    writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
+    createTrack(root, 'creek', 'tone');
+    trackFile('creek', 'tone', ['inputs:', '  - supercollider:', '      source: tone.scd', '      seed: 1', '      duration: 1', '    at: [2]']);
+    trackFile('creek', 'master', ['inputs:', '  - track: tone']);
+    convertSong(root, 'creek');
+    const pkg = join(root, 'songs/creek.field');
+    const part = join(pkg, 'tracks/tone/parts/tone.yaml');
+    const written = readFileSync(part, 'utf8');
+    expect(written).toContain('bar: [2]\n');
+    expect(written).toContain('seed: 1\n');
+    writeFileSync(
+      part,
+      `# The tone, a bar in.\n#\n# Any seed would do.\n${written.replace('bar: [2]\n', 'bar: [2] # its bar\n').replace('seed: 1\n', 'seed: 1 # the first\n')}`,
+    );
+    const render = join(root, '..', `field-bounce-tone-${Date.now()}.wav`);
+    writeWavFloat32(render, 48000, [Float32Array.from({ length: 100 }, () => 0.25)]);
+    bounceRenders(loadProject(root), [{ label: '//songs/creek/gen:tone', cached: false, outputPath: render, key: 'key-1', sha256: 'unused' }]);
+    rmSync(render);
+    // At 60, bar 2 starts 4 s in, and a build that reaches nothing still
+    // moves the part.
+    writeFileSync(join(pkg, 'time/a.yaml'), 'source: s1\nrange: [0]\nat: start\ntempo: 60\nmeter: { numerator: 4, denominator: 4 }\n');
+    bounceRenders(loadProject(root), []);
+    const text = readFileSync(part, 'utf8');
+    expect(text.split('\n').slice(0, 7)).toEqual([
+      '# The tone, a bar in.',
+      '#',
+      '# Any seed would do.',
+      'render: key-1',
+      'anchor: bar',
+      'bar: [2] # its bar',
+      `at: ${4 * 705600000}`,
+    ]);
+    expect(text).toContain('seed: 1 # the first\n');
+  });
+
   it("bounces a chosen variant on field build, keyed by its hash", async () => {
     createTrack(root, 'creek', 'pad');
     trackFile('creek', 'pad', ['inputs:', '  - generative:', '      prompt: warm pad', '      duration_seconds: 1']);

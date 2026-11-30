@@ -286,7 +286,9 @@ Field keeps what only it has in keys and files the app reads past:
   `field push` uploads it under, and a chosen variant's, which is a
   committed file, is its SHA-256. A build replaces the render when the
   key changes, keeps the part's `at` and `duration` in step with the
-  song's tempo, and removes a render no part names.
+  song's tempo, and removes a render no part names. It sets only those
+  keys, in the part file as it stands, so the file's other keys and its
+  comments stay as they were.
 - The song's tempo and meter are one plain addition of `s1` for each
   stretch between their changes, `time/a.yaml`, `time/a-0002.yaml`, and on,
   all at the start so they play in that order. A stretch that starts

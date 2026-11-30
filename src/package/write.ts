@@ -30,7 +30,12 @@ export interface PackageFiles {
 const FLOW = new Set(['meter', 'range', 'raised', 'loop', 'started', 'bar']);
 
 export function yamlText(value: Record<string, unknown>): string {
-  const doc = new Document(value);
+  return documentText(new Document(value));
+}
+
+// A document as the app writes its files, whether built from values or
+// parsed from a file and edited in place, which keeps its comments.
+export function documentText(doc: Document): string {
   visit(doc, {
     Pair(_, pair) {
       if (isPair(pair) && isScalar(pair.key) && FLOW.has(String(pair.key.value)) && pair.value !== null) {
@@ -49,7 +54,12 @@ export function yamlText(value: Record<string, unknown>): string {
       if (!flow || !seq.items.every(isScalar)) return undefined;
       const token = `list-${randomUUID()}`;
       lists.set(token, `[${seq.items.map((item) => stringify(item, { lineWidth: 0 }).trimEnd()).join(', ')}]`);
-      return new Scalar(token);
+      // The list's comments stay where they were, on the token.
+      const scalar = new Scalar(token);
+      if (seq.comment) scalar.comment = seq.comment;
+      if (seq.commentBefore) scalar.commentBefore = seq.commentBefore;
+      if (seq.spaceBefore) scalar.spaceBefore = true;
+      return scalar;
     },
   });
   let text = doc.toString({ lineWidth: 0 });
