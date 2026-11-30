@@ -71,9 +71,6 @@ describe('choosing an audio take in a song package', () => {
       assets: ['assets:', ...assets],
       files: { 'audio/vox/takes.yaml': ['record: vox', `chosen: ${second}`, 'takes:', ...rows] },
     });
-    // The writer holds these takes as the app's and drops the takes file,
-    // which writeCompactSong copies in as one of the song's files.
-    rmSync(join(pkg, 'audio/vox/takes.yaml'));
   });
 
   it('moves the pick to the chosen take, keeping the comp and both its takes', async () => {
