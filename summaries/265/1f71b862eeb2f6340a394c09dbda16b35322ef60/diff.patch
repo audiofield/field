@@ -1,0 +1,3316 @@
+diff --git a/docs/project-model.md b/docs/project-model.md
+index 77efb3e6..97e33bd4 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -219,7 +219,20 @@ warns about each one, naming its file. The song still builds without it:
+ - an import that isn't a WAV file.
+ 
+ A song of more than one segment, such as one whose bars the app doubled
+-or cut, fails `field check`, because Field can't place its parts yet.
++or cut, or whose tempo it changed, plays through the app's full time
++order (song-packages.md §9.10):
++
++- **Each part** plays wherever a stretch plays its source, so a part in
++  doubled bars plays twice and one in a cut range plays nowhere.
++- **Each marker** shows at every place a stretch plays it.
++- **The song's `time:`** has a tempo and a meter event at the start of
++  each stretch that changes one. A meter change off a bar line moves to
++  the next bar line, with a warning.
++- **A part anchored to its bar** is placed by that bar through the
++  song's tempo and meter.
++
++A stretch at another speed, which STRETCH writes, plays nothing yet,
++and `field check` warns of it.
+ 
+ Every song is moving to the package layout (song-packages.md §9). Today
+ `field song convert <song>` rewrites one of Field's songs as a package,
+@@ -234,7 +247,7 @@ hold yet:
+ - a cable to or from the output, with one end, with a level or a window
+   on its receive, or that sends above +6 dB or below -96 dB, the app's
+   range;
+-- a tempo or meter change, and a track's own `time:`;
++- a tempo ramp, and a track's own `time:`;
+ - an `audio:` placement that loops, that pans inside its track, that
+   overlaps another on its track, or that plays a shared asset.
+ 
+@@ -266,6 +279,10 @@ Field keeps what only it has in keys and files the app reads past:
+   committed file, is its SHA-256. A build replaces the render when the
+   key changes, keeps the part's `at` and `duration` in step with the
+   song's tempo, and removes a render no part names.
++- The song's tempo and meter are one plain addition of `s1` for each
++  stretch between their changes, `time/a.yaml`, `time/a-0002.yaml`, and on,
++  all at the start so they play in that order. A stretch that starts
++  inside a bar names the next bar line as its `downbeat`.
+ - A cable is a send insert at the end of the chain it taps, before
+   the first insert for `pre` and after the last for `post`, with one
+   receive for each lane that plays its track.
+diff --git a/docs/projects/song-packages/readme.md b/docs/projects/song-packages/readme.md
+index 3e30e2d6..1edc925f 100644
+--- a/docs/projects/song-packages/readme.md
++++ b/docs/projects/song-packages/readme.md
+@@ -11,8 +11,9 @@ refusal to write, is built. Every song now moves to the package layout
+ `field track create`, `field import`, `field insert`, `field record`,
+ `field generate`, and `field choose` write a package in place (step 3).
+ Sends read and write as cables (§9.9), and generated parts carry their
+-entries and bounce their renders to `renders/` (§9.7). The full time
+-order of §6 step 2, loops, and `field ui` are next. Every session on the author's devices, ten
++entries and bounce their renders to `renders/` (§9.7). Songs of several
++segments read and write through the full time order (§9.10). Loops,
++time-stretched segments, and `field ui` are next. Every session on the author's devices, ten
+ at versions 16 and 17, passes `field check` and builds, and three tracks
+ match the app's frame counts exactly (§8).
+ 
+@@ -488,3 +489,53 @@ insert id, and writes a cable back the same way:
+ Rejected: reading a mid-chain send as a second track that renders the
+ inserts before it, which would play the tap exactly but give one send a
+ track of its own that neither program shows.
++
++### 9.10 The full time order (built, 2026-11-29)
++
++§6 step 2. `src/package/time.ts` orders a song's `time/` records as the
++Field app does: plain additions, removals, replacements with their
++chains, anchors that follow a replacement, missing anchors and anchor
++cycles playing at the end, and each `[start]` range reaching the
++furthest part or marker on its source. Its tests are the app's own time
++and segment cases, with the app's numbers. The reader uses it for any
++song of more than one record, and keeps the one-addition path every
++session written so far takes, so those still play as §8 measured them.
++
++- **Parts.** A part's source plays in each stretch that holds it. The
++  stretch moves the part to its place in the song and cuts it to the
++  stretch before its slip, as the app lowers a part. A part in doubled
++  bars plays twice, a part in a cut range plays nowhere, and a stretch
++  join is a seam with the app's seam fade.
++- **Time.** A stretch that changes the tempo or the meter starts a
++  `time:` event, in ticks through the stretches before it. A meter change
++  off a bar line moves to the next bar line, since field-cli changes
++  meter on a bar, and a downbeat off field-cli's bar line warns.
++- **Bars.** A bar-anchored part counts its bar through the song's own
++  tempo and meter, then sits on its source where that bar plays.
++- **Writing.** The writer writes each stretch between tempo and meter
++  events as a plain addition of `s1` at the start, `a`, `a-2`, and on,
++  so song and source positions stay the same, with a `downbeat` where a
++  stretch starts inside a bar. A tempo ramp is still refused.
++
++Not yet:
++
++- **A stretch at another speed** plays nothing, with a warning, because
++  field-cli has no time-stretcher. That includes a part whose own speed
++  cancels its segment's.
++- **A file still downloading** isn't distinguished from a missing anchor,
++  so a segment anchored to one plays at the end.
++- **A bar on a source played twice** counts through the song rather than
++  on its source.
++- **A generated part in bars played twice** plays only the first time,
++  with a warning, because a generator placed twice would need a second
++  name, and its takes are found by its name. For the same reason, one
++  whose window crosses a cut or a repeat plays up to the first edit, read
++  from where its first piece starts. One in a cut plays nowhere, and the
++  bounce leaves its `at` on its source as it was.
++- **A tempo or meter change past everything the song places** plays
++  nothing in the app, whose last addition reaches only as far as the
++  furthest part or marker on its source, so it doesn't survive a round
++  trip. Nothing that plays depends on it.
++- **A take recorded into an edited song** is refused before it's
++  captured, and one armed before the edit is refused when it lands,
++  until landing maps a take's position through the time order.
+diff --git a/src/commands/land.ts b/src/commands/land.ts
+index c68ec15c..38e5567e 100644
+--- a/src/commands/land.ts
++++ b/src/commands/land.ts
+@@ -17,7 +17,7 @@ import { MeterMap, musicalPosition, TempoMap } from '../time/tempo.js';
+ import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
+ import { appendLedgerRow, openLedger } from './import.js';
+ import { songAtDir, songDirOfPath } from './transport.js';
+-import { refusePackageWrite, songOrigin } from '../package/read.js';
++import { plainTime, refusePackageWrite, songOrigin } from '../package/read.js';
+ import { writePackageTake } from '../package/edit.js';
+ import { flicksOf } from '../package/flicks.js';
+ 
+@@ -61,6 +61,11 @@ export function recordNodeFor(project: LoadedProject, trackLabel: string): Recor
+     if (track.data.name === SONG_OUTPUT_NAME) {
+       throw new Error(`the output, ${SONG_OUTPUT_NAME}, doesn't record in a song package — record onto a track and place it`);
+     }
++    if (!plainTime(join(project.root, song.dir))) {
++      throw new Error(
++        `${song.name}'s bars were doubled, cut, or retimed in the Field app, and a take can't land through its time order yet (song-packages.md §9.10)`,
++      );
++    }
+     if (track.data.instrument !== undefined) {
+       throw new Error(
+         `${track.data.name} records MIDI for ${track.data.instrument}, which a song package can't hold yet (song-packages.md §9.3)`,
+@@ -450,6 +455,11 @@ async function landPackageTake(landing: Landing, take: Take): Promise<LandedTake
+   const flicks = (samples: number) => flicksOf(samples, trackRate);
+   // Song time 0 is where the song's addition starts on its source, so a
+   // take's source position counts from there.
++  // Its time may have been edited since the take was armed, and a take
++  // lands only where a song position is its source position.
++  if (!plainTime(songDir)) {
++    throw new Error(`${take.id} can't land: the song's bars were doubled, cut, or retimed since it was armed (song-packages.md §9.10)`);
++  }
+   const { source, start: sourceStart } = songOrigin(songDir);
+   writePackageTake(songDir, trackName, {
+     id: take.id,
+diff --git a/src/package/arrangement.ts b/src/package/arrangement.ts
+index 886bca86..8f19e81b 100644
+--- a/src/package/arrangement.ts
++++ b/src/package/arrangement.ts
+@@ -138,18 +138,26 @@ function repetitions(p: Placement, duration: number, low: Lowering): { start: nu
+   return reps;
+ }
+ 
+-// A part's window cut to the song's stretch of its source, [0, songEnd)
+-// in song frames, before any slip: a start cut advances where the window
+-// reads its comp, or a looped part's phase, and a part the stretch doesn't
+-// play is gone.
+-function inStretch(p: Placement, songEnd: number, low: Lowering): Placement | undefined {
++// A stretch of song time a part's source plays in: source frame x plays
++// at song frame x + shift, for song frames [lo, hi).
++export interface SongSpan {
++  shift: number;
++  lo: number;
++  hi: number;
++}
++
++// A part as one span plays it: moved by the span's shift and cut to it
++// before any slip. A start cut advances where the window reads its comp,
++// or a looped part's phase, and a part the span doesn't play is gone.
++function inSpan(p: Placement, span: SongSpan, low: Lowering): Placement | undefined {
++  const at = p.at + span.shift;
+   const duration = windowLength(p, low);
+-  if (duration === undefined) return p;
+-  const lo = Math.max(0, p.at);
+-  const hi = Math.min(songEnd, p.at + duration);
++  if (duration === undefined) return { ...p, at };
++  const lo = Math.max(span.lo, at);
++  const hi = Math.min(span.hi, at + duration);
+   if (hi <= lo) return undefined;
+-  const cut = lo - p.at;
+-  if (cut === 0 && hi === p.at + duration) return p;
++  const cut = lo - at;
++  if (cut === 0 && hi === at + duration) return { ...p, at };
+   return {
+     ...p,
+     at: lo,
+@@ -288,15 +296,17 @@ export interface Window {
+ // The track's root: its parts, lowest first, each placing its comp at
+ // its own `at` in song frames, and the picks its parts' `over` ranges
+ // make. `fadeFrames` is the app's default seam fade, 5 ms at the rate.
+-// The song plays its source up to `songEnd`, and cuts each part's window
+-// to that stretch before its slip moves it, as the app lowers a part: the
+-// slip then moves the window's audio as it would any part's.
++// `spansOf` says where each part's source plays in the song: once from
++// its start in a song of one segment, and once for each stretch that plays
++// it in a song of several. Each part's window is cut to each span before
++// its slip moves it, as the app lowers a part: the slip then moves the
++// window's audio as it would any part's.
+ export function playedWindows(
+   parts: Placement[],
+   rootPicks: Pick[],
+   low: Lowering,
+   fadeFrames: number,
+-  songEnd = Infinity,
++  spansOf: (p: Placement) => SongSpan[] = () => [{ shift: 0, lo: 0, hi: Infinity }],
+ ): Window[] {
+   const root: CompNode = {
+     kind: 'comp',
+@@ -304,7 +314,7 @@ export function playedWindows(
+     lo: 0,
+     hi: Infinity,
+     children: parts
+-      .map((p) => inStretch(p, songEnd, low))
++      .flatMap((p) => spansOf(p).map((span) => inSpan(p, span, low)))
+       .filter((p): p is Placement => p !== undefined)
+       .flatMap((p) => expand(p, p.id, 0, { lo: 0, hi: Infinity }, 0, false, low, new Set())),
+     picks: rootPicks,
+diff --git a/src/package/read.test.ts b/src/package/read.test.ts
+index 2bfc7c29..1889843b 100644
+--- a/src/package/read.test.ts
++++ b/src/package/read.test.ts
+@@ -333,16 +333,140 @@ describe('reading a song package', () => {
+     expect((await messages())[0]).toContain('songs/creek.field/tracks/main: error: is the output');
+   });
+ 
+-  it('refuses a song of several segments, and warns of a version newer than it reads', async () => {
+-    write('time/b.yaml', 'source: s2\nrange: [0, 1411200000]\nat: { segment: a, position: 0 }\n');
+-    expect((await messages())[0]).toContain('songs/creek.field/time: error: holds more than one segment');
+-    rmSync(join(pkg, 'time/b.yaml'));
++  it('warns of a version newer than it reads', async () => {
+     write('song.yaml', 'name: creek\nversion: 18\nrate: 48000\n');
+     expect(await messages()).toEqual([
+       'songs/creek.field/song.yaml: warning: is version 18, newer than the 17 this Field reads — it plays what it can',
+     ]);
+   });
+ 
++  describe('a song of several segments', () => {
++    // A bar at 120 in 4/4: 2 s, 96000 frames.
++    const BAR = 96000;
++    const placed = () => audio('track-1').map((e) => [e.at, e.source_offset]);
++    beforeEach(() => {
++      take('take-1', 3 * BAR, (i) => i / (3 * BAR));
++      write('tracks/track-1/track.yaml', 'name: track-1\n');
++      write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(3 * BAR)}\n`);
++      write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(3 * BAR)}\n`);
++      lane('master', 'track-1');
++      write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n');
++    });
++
++    it('plays doubled bars twice, and a marker in them at both passes', async () => {
++      write('time/b.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: { segment: a, position: ${f(BAR)} }\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`);
++      write('markers/m1.yaml', `start: { source: s1, position: ${f(BAR / 2)} }\nname: Hit\n`);
++      // Bar 1, then bar 1 again, which plays on into bars 2 and 3 with no
++      // seam, since the source carries on there.
++      expect(audio('track-1').map((e) => [e.at, e.source_offset, e.duration])).toEqual([
++        [0, 0, BAR],
++        [BAR, 0, 3 * BAR],
++      ]);
++      expect(song().markers?.data.markers).toEqual([
++        { at: BAR / 2, name: 'Hit' },
++        { at: BAR + BAR / 2, name: 'Hit' },
++      ]);
++      expect((await messages()).filter((m) => !m.includes('warning'))).toEqual([]);
++    });
++
++    it('moves a generated part with the time order, and plays one in a cut nowhere', async () => {
++      write('tracks/track-2/track.yaml', 'name: track-2\n');
++      lane('master', 'track-2', 'position: 2\n');
++      const generated = (at: number) =>
++        write(
++          'tracks/track-2/parts/track-2.yaml',
++          `at: ${f(at)}\nduration: ${f(BAR)}\nentry:\n  supercollider: { source: tone.scd, seed: 1, duration: 1 }\n  anchor: absolute\n  at: ${at}\n`,
++        );
++      const placed = () => track('track-2').inputs.map((e) => [e.at, e.duration]);
++      generated(2 * BAR);
++      write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(BAR)}, ${f(2 * BAR)}]\n`);
++      // Bar 3 plays as bar 2 once bar 2 is cut.
++      expect(placed()).toEqual([[BAR, BAR]]);
++      rmSync(join(pkg, 'time/r.yaml'));
++      write('time/b.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: { segment: a, position: ${f(BAR)} }\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`);
++      // And as bar 4 once bar 1 plays twice.
++      expect(placed()).toEqual([[3 * BAR, BAR]]);
++      rmSync(join(pkg, 'time/b.yaml'));
++      generated(BAR);
++      write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(BAR)}, ${f(2 * BAR)}]\n`);
++      expect(placed()).toEqual([]);
++      expect(await messages()).toContain(
++        "songs/creek.field/tracks/track-2/parts/track-2.yaml: warning: sits where the song's time cuts, so it plays nowhere",
++      );
++    });
++
++    it("plays a generated window up to a cut it crosses, and none of what the cut took", async () => {
++      write('tracks/track-2/track.yaml', 'name: track-2\n');
++      lane('master', 'track-2', 'position: 2\n');
++      // Half a bar to three and a half, across a cut of bar 2.
++      write(
++        'tracks/track-2/parts/track-2.yaml',
++        `at: ${f(BAR / 2)}\nduration: ${f(3 * BAR)}\nentry:\n  supercollider: { source: tone.scd, seed: 1, duration: 1 }\n  anchor: absolute\n  at: ${BAR / 2}\n  duration: ${3 * BAR}\n`,
++      );
++      write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(BAR)}, ${f(2 * BAR)}]\n`);
++      expect(track('track-2').inputs.map((e) => [e.at, e.duration, e.source_offset])).toEqual([[BAR / 2, BAR / 2, 0]]);
++      expect(await messages()).toContain(
++        "songs/creek.field/tracks/track-2/parts/track-2.yaml: warning: crosses where the song's time cuts or repeats it, which this Field plays only up to the first edit",
++      );
++      // One that starts inside the cut plays from where the cut ends,
++      // reading on into its render from there.
++      write(
++        'tracks/track-2/parts/track-2.yaml',
++        `at: ${f(BAR + BAR / 2)}\nduration: ${f(BAR)}\nentry:\n  supercollider: { source: tone.scd, seed: 1, duration: 1 }\n  anchor: absolute\n  at: ${BAR + BAR / 2}\n  duration: ${BAR}\n`,
++      );
++      expect(track('track-2').inputs.map((e) => [e.at, e.duration, e.source_offset])).toEqual([[BAR, BAR / 2, BAR / 2]]);
++    });
++
++    it('closes up the bars a removal cuts', () => {
++      write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(BAR)}, ${f(2 * BAR)}]\n`);
++      expect(placed()).toEqual([
++        [0, 0],
++        [BAR, 2 * BAR],
++      ]);
++    });
++
++    it('changes the tempo where a replacement does, leaving the audio where it is', () => {
++      write('time/c.yaml', `replaces:\n  - segment: a\n    source: s1\n    range: [${f(BAR)}, ${f(2 * BAR)}]\ntempo: 60\nmeter: { numerator: 4, denominator: 4 }\n`);
++      // One bar at 120 is 3840 ticks.
++      expect(song().time?.tempo).toEqual([
++        { at: 0, bpm: 120 },
++        { at: 3840, bpm: 60 },
++        { at: 3840 + 1920, bpm: 120 },
++      ]);
++      // The audio stays put, so the part still plays as one window.
++      expect(audio('track-1').map((e) => [e.at, e.duration])).toEqual([[0, 3 * BAR]]);
++    });
++
++    it('keeps one meter change where two wait for the same bar line', async () => {
++      // 4/4 from 0 s, 3/4 from 1 s, and 5/4 from 1.5 s, at 120: both
++      // changes wait for the bar line at tick 3840, where the later holds.
++      write('time/a.yaml', `source: s1\nrange: [0, ${f(48000)}]\nat: start\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`);
++      write('time/b.yaml', `source: s1\nrange: [${f(48000)}, ${f(72000)}]\nat: start\ntempo: 120\nmeter: { numerator: 3, denominator: 4 }\n`);
++      write('time/c.yaml', `source: s1\nrange: [${f(72000)}]\nat: start\ntempo: 120\nmeter: { numerator: 5, denominator: 4 }\n`);
++      expect(song().time?.meter).toEqual([
++        { at: 0, numerator: 4, denominator: 4 },
++        { at: 3840, numerator: 5, denominator: 4 },
++      ]);
++      expect((await messages()).filter((m) => !m.includes('warning'))).toEqual([]);
++    });
++
++    it('keeps its tempo and meter when a removal cuts the whole song', async () => {
++      write('time/a.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: start\ntempo: 100\nmeter: { numerator: 3, denominator: 4 }\n`);
++      write('time/r.yaml', `type: removal\nsegment: a\nrange: [0, ${f(BAR)}]\n`);
++      expect(song().time).toEqual({ tempo: [{ at: 0, bpm: 100 }], meter: [{ at: 0, numerator: 3, denominator: 4 }] });
++      expect(audio('track-1')).toEqual([]);
++      expect((await messages()).filter((m) => !m.includes('warning'))).toEqual([]);
++    });
++
++    it('warns of a stretch at another speed, and plays nothing there', async () => {
++      write('time/c.yaml', `replaces:\n  - segment: a\n    source: s1\n    range: [${f(BAR)}, ${f(2 * BAR)}]\ntempo: 156\nmeter: { numerator: 4, denominator: 4 }\nspeed: 1.3\n`);
++      expect(audio('track-1').every((e) => e.at < BAR || e.at >= BAR + Math.round(BAR / 1.3))).toBe(true);
++      expect(await messages()).toContain(
++        'songs/creek.field/time/c.yaml: warning: plays at another speed, which this Field does not play yet — its parts play nothing there',
++      );
++    });
++  });
++
+   it('reads each marker at its sample, leaving loops and skips to the app', () => {
+     write('markers/marker-1.yaml', `start: { source: s1, position: ${f(96000)} }\nname: Chorus\n`);
+     write('markers/marker-2.yaml', 'start: { source: s1, position: 0 }\n');
+diff --git a/src/package/read.ts b/src/package/read.ts
+index 49beb161..3374e3a5 100644
+--- a/src/package/read.ts
++++ b/src/package/read.ts
+@@ -4,8 +4,10 @@ import { parseDocument } from 'yaml';
+ import { isSlug } from '../ids.js';
+ import { SONG_OUTPUT_NAME } from '../labels.js';
+ import { labelName } from '../schema/common.js';
+-import { playedWindows, type Audio, type Comp, type Loop, type Pick, type Placement } from './arrangement.js';
++import { playedWindows, type Audio, type Comp, type Loop, type Pick, type Placement, type SongSpan } from './arrangement.js';
+ import { cableName, SEND_GAIN } from './cable.js';
++import { parseTimeRecord, songOrder, songPieces, type SongOrder, type TimeRecord } from './time.js';
++import { PPQ } from '../constants.js';
+ import { CHANNEL_BANDS, eqInsert, MASTER_BANDS } from './eq.js';
+ import { MeterMap, TempoMap, type MeterEvent } from '../time/tempo.js';
+ import { convertFrames, FLICKS_PER_SECOND, framesOf } from './flicks.js';
+@@ -122,6 +124,14 @@ function origin(addition: Yaml): { source: string; start: number } {
+ 
+ // The source a song's one addition plays and where it starts on it, as
+ // the reader places parts: what a new part's source position counts from.
++// Whether a package's time is the one plain addition every session the
++// app wrote before its first double, cut, or tempo change holds, where a
++// song position is its source position less the addition's start.
++export function plainTime(songDirAbs: string): boolean {
++  const records = yamlNames(join(songDirAbs, 'time')).map((id) => readYaml(join(songDirAbs, 'time', `${id}.yaml`)) ?? {});
++  return records.length <= 1 && records.every((r) => (r['type'] === undefined || r['type'] === 'addition') && r['replaces'] === undefined);
++}
++
+ export function songOrigin(songDirAbs: string): { source: string; start: number } {
+   const plays = yamlNames(join(songDirAbs, 'time'))
+     .map((id) => ({ id, data: readYaml(join(songDirAbs, 'time', `${id}.yaml`)) ?? {} }))
+@@ -156,12 +166,6 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+   let sourceEnd = Infinity;
+   if (additions.length > 0) {
+     const plays = additions.filter((a) => a.data['type'] === undefined || a.data['type'] === 'addition');
+-    if (plays.length !== additions.length || plays.length > 1 || plays[0]!.data['replaces'] !== undefined) {
+-      error(
+-        'time',
+-        'holds more than one segment — this Field plays a song of one addition, and the full time order is still to come',
+-      );
+-    }
+     const first = [...plays].sort((a, b) => idOrder(a.id, b.id))[0];
+     if (first !== undefined) {
+       const data = first.data;
+@@ -179,10 +183,54 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+       }
+     }
+   }
+-  // A position on the source, in flicks, as a song position; outside the
+-  // addition's range it plays nowhere.
+-  const songFlicks = (onSource: string, position: number): number | undefined =>
+-    onSource === source && position >= sourceStart && position < sourceEnd ? position - sourceStart : undefined;
++  // A song of more than one record, a double, a cut, or a change of tempo
++  // or meter, plays its sources through the full time order, as stretches
++  // of song time. A song of one plain addition plays its one stretch as it
++  // always has.
++  const order = additions.length > 1 || additions.some((a) => a.data['type'] === 'removal' || a.data['replaces'] !== undefined)
++    ? timeOrder(at, additions, warn)
++    : undefined;
++  const songTime =
++    order !== undefined ? songTimeOf(order, { tempo, meter }, warn) : { tempo: [{ at: 0, bpm: tempo }], meter: [{ at: 0, ...meter }] };
++
++  // A position on the source, in flicks, as the song positions it plays
++  // at: outside the addition's range it plays nowhere, and in doubled bars
++  // it plays twice.
++  const songFlicks = (onSource: string, position: number): number[] =>
++    order !== undefined
++      ? order.songPositions(onSource, BigInt(position)).map(Number)
++      : onSource === source && position >= sourceStart && position < sourceEnd
++        ? [position - sourceStart]
++        : [];
++  // A bar as a position on a source, through the song's own maps, where
++  // the stretch that plays it is on that source.
++  const songBars = order !== undefined ? { tempo: new TempoMap(songTime.tempo, FLICKS_PER_SECOND), meter: new MeterMap(songTime.meter) } : undefined;
++  const barOnSource = (position: number[], onSource: string): number | undefined => {
++    try {
++      const onSong = Math.round(songBars!.tempo.ticksToSamples(songBars!.meter.positionTicks(position[0]!, position[1] ?? 1, position[2] ?? 1)));
++      const there = order!.sourcePositionAt(BigInt(onSong));
++      return there !== undefined && there.source === onSource ? Number(there.position) : undefined;
++    } catch {
++      return undefined;
++    }
++  };
++  // Where each source plays, as spans of song frames at a rate.
++  const spanCache = new Map<string, SongSpan[]>();
++  const spansOn = (onSource: string, rate: number): SongSpan[] => {
++    const key = `${onSource}\0${rate}`;
++    let spans = spanCache.get(key);
++    if (spans === undefined) {
++      spans = songPieces(order!, onSource, 0n, 1n << 60n, { rate })
++        .filter((piece) => isOne(order!.stretches[piece.stretch]!.speed))
++        .map((piece) => ({
++          shift: Number(piece.songStart - piece.sourceStart),
++          lo: Number(piece.songStart),
++          hi: Number(piece.songEnd),
++        }));
++      spanCache.set(key, spans);
++    }
++    return spans;
++  };
+ 
+   // A position in bars, beats, and ticks, as flicks from the song's start,
+   // through the song's one tempo and meter.
+@@ -203,10 +251,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+     // Field's own keys, which the app reads past.
+     ...(songFile['length'] !== undefined ? { length: songFile['length'] } : {}),
+     ...(songFile['loop'] !== undefined ? { loop: songFile['loop'] } : {}),
+-    time: {
+-      tempo: [{ at: 0, bpm: tempo }],
+-      meter: [{ at: 0, ...meter }],
+-    },
++    time: songTime,
+   };
+ 
+   // The output's folder, which moved at version 16.
+@@ -332,12 +377,50 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+   // parts that hold the entry as the track file wrote it and no comp, so
+   // the Field app skips them until it plays their renders. The entry
+   // places itself, so a tempo change moves it as field-cli moves it.
+-  const trackGenerated = (trackId: string): Yaml[] =>
++  //
++  // In a song of several segments the part sits on its source like any
++  // other, at its `at`, and plays where a stretch plays that: nowhere in a
++  // cut, and in doubled bars only the first time, since a generator
++  // placed twice would need a second name, and its takes go by its name.
++  const trackGenerated = (trackId: string, rate: number): Yaml[] =>
+     yamlNames(at(`tracks/${trackId}/parts`))
+       .filter((id) => winners.get(id) === `tracks/${trackId}/parts/${id}.yaml`)
+-      .map((id) => readYaml(at(`tracks/${trackId}/parts/${id}.yaml`)) ?? {})
+-      .filter((data) => data['comp'] === undefined && Object.keys(map(data['entry'])).length > 0)
+-      .map((data) => map(data['entry']));
++      .map((id) => ({ file: `tracks/${trackId}/parts/${id}.yaml`, data: readYaml(at(`tracks/${trackId}/parts/${id}.yaml`)) ?? {} }))
++      .filter(({ data }) => data['comp'] === undefined && Object.keys(map(data['entry'])).length > 0)
++      .flatMap(({ file, data }) => {
++        const entry = map(data['entry']);
++        if (order === undefined) return [entry];
++        // The window on its source, in frames, as the time order plays it:
++        // its first piece, read from where that piece starts in it.
++        const from = int(data['at']) ?? 0;
++        const length = int(data['duration']);
++        const start = framesOf(from, rate);
++        const end = length !== undefined ? framesOf(from + length, rate) : Number.MAX_SAFE_INTEGER;
++        const pieces = songPieces(order, str(data['source']) ?? 's1', BigInt(start), BigInt(end), { rate }).filter((piece) =>
++          isOne(order.stretches[piece.stretch]!.speed),
++        );
++        const first = pieces[0];
++        if (first === undefined) {
++          warn(file, "sits where the song's time cuts, so it plays nowhere");
++          return [];
++        }
++        const whole = first.sourceStart === BigInt(start) && (length === undefined || first.sourceEnd === BigInt(end));
++        if (pieces.length > 1 || !whole) {
++          warn(file, "crosses where the song's time cuts or repeats it, which this Field plays only up to the first edit");
++        }
++        const { anchor: _anchor, at: _at, duration: _duration, source_offset: offset, ...rest } = entry;
++        const skipped = Number(first.sourceStart) - start + (int(offset) ?? 0);
++        const open = length === undefined && pieces.length === 1 && first.sourceEnd >= BigInt(end);
++        return [
++          {
++            ...rest,
++            anchor: 'absolute',
++            at: Number(first.songStart),
++            ...(open ? {} : { duration: Number(first.songEnd - first.songStart) }),
++            ...(skipped !== 0 ? { source_offset: skipped } : {}),
++          },
++        ];
++      });
+ 
+   const sendsOf = new Map<string, SendInsert[]>();
+   for (const id of tracks) {
+@@ -358,7 +441,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+     const inserts = channelInserts(at, `tracks/${id}`, false, warn, error, sends);
+     const lanes = lanesOf(id, id);
+     const audioInputs = trackAudio(id, rate);
+-    const generated = trackGenerated(id);
++    const generated = trackGenerated(id, rate);
+     out.push({
+       path,
+       data: {
+@@ -398,10 +481,11 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+     if (data === undefined || (data['type'] !== undefined && data['type'] !== 'marker')) continue;
+     const start = map(data['start']);
+     const position = int(start['position']);
+-    const onSong = position !== undefined ? songFlicks(str(start['source']) ?? 's1', position) : undefined;
+-    if (onSong === undefined) continue;
++    if (position === undefined) continue;
+     const name = data['name'] === undefined ? undefined : String(data['name']).trim().slice(0, 60);
+-    markers.push({ at: framesOf(onSong, songRate), ...(name ? { name } : {}) });
++    for (const onSong of songFlicks(str(start['source']) ?? 's1', position)) {
++      markers.push({ at: framesOf(onSong, songRate), ...(name ? { name } : {}) });
++    }
+   }
+   markers.sort((a, b) => (a['at'] as number) - (b['at'] as number));
+ 
+@@ -505,7 +589,12 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+       compPlacements.set(compId, { children: children.map((c) => c.p), picks });
+     }
+ 
+-    const songEndFrames = Number.isFinite(sourceEnd) ? framesOf(sourceEnd - sourceStart, rate) : Infinity;
++    const songEndFrames = order === undefined && Number.isFinite(sourceEnd) ? framesOf(sourceEnd - sourceStart, rate) : Infinity;
++    // Each part's source, which says where it plays in a song of several
++    // segments.
++    const sourceOf = new Map<string, string>();
++    const spansOf = (p: Placement): SongSpan[] =>
++      order !== undefined ? spansOn(sourceOf.get(p.id) ?? 's1', rate) : [{ shift: 0, lo: 0, hi: songEndFrames }];
+     const parts: { raised: [number, string, string]; p: Placement; over: Pick[]; fades: [number, number] }[] = [];
+     for (const id of yamlNames(at(`tracks/${trackId}/parts`))) {
+       if (winners.get(id) !== `tracks/${trackId}/parts/${id}.yaml`) continue;
+@@ -524,15 +613,20 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+       // where the song begins, and nothing past `sourceEnd` plays. A part
+       // anchored to its bar is placed by its bar, which counts from where
+       // the addition starts its bars, and its `at` is only kept in step.
+-      if ((str(data['source']) ?? 's1') !== source) continue;
++      const partSource = str(data['source']) ?? 's1';
++      if (order === undefined && partSource !== source) continue;
++      sourceOf.set(id, partSource);
+       const bar = data['anchor'] === 'bar' ? barPosition(data['bar']) : undefined;
+-      const atBar = bar !== undefined ? barFlicks(bar) : undefined;
++      // In a song of several segments a bar counts through the song's
++      // tempo and meter, and the part sits on its source where that bar
++      // plays.
++      const atBar = bar === undefined ? undefined : order === undefined ? barFlicks(bar) : barOnSource(bar, partSource);
+       // A bar the song's meter doesn't have, say beat 4 after the meter
+       // became 3/4, places nothing, and the part's `at` still does.
+       if (bar !== undefined && atBar === undefined) {
+         warn(file, `is anchored to bar ${bar.join('.')}, which the song's meter doesn't have, so it plays at its \`at\``);
+       }
+-      const onSong = atBar ?? (int(data['at']) ?? 0) - sourceStart;
++      const onSong = atBar ?? (int(data['at']) ?? 0) - (order === undefined ? sourceStart : 0);
+       const raised = map(data['raised']);
+       const stamp = Date.parse(String(raised['at']));
+       parts.push({
+@@ -557,11 +651,15 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+           // On the part's source, like its position: song frames are the
+           // source less where the song's stretch of it starts, and nothing
+           // past the stretch plays.
+-          .map((o) => ({
+-            from: Math.max(0, toFrames(int(o['from'])! - sourceStart)),
+-            to: Math.min(songEndFrames, toFrames(int(o['to'])! - sourceStart)),
+-            id,
+-          }))
++          .flatMap((o) =>
++            order === undefined
++              ? [{ from: Math.max(0, toFrames(int(o['from'])! - sourceStart)), to: Math.min(songEndFrames, toFrames(int(o['to'])! - sourceStart)), id }]
++              : spansOn(partSource, rate).map((span) => ({
++                  from: Math.max(span.lo, toFrames(int(o['from'])!) + span.shift),
++                  to: Math.min(span.hi, toFrames(int(o['to'])!) + span.shift),
++                  id,
++                })),
++          )
+           .filter((o) => o.from < o.to),
+       });
+     }
+@@ -581,18 +679,25 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+       parts.flatMap((p) => p.over),
+       { comps: compPlacements, audio, missing, capped },
+       Math.round(0.005 * rate),
+-      songEndFrames,
++      spansOf,
+     );
+     for (const { p, fades } of parts) {
+       if (fades[0] === 0 && fades[1] === 0) continue;
+       const start = p.at + p.slip;
+       const end = p.duration !== undefined ? start + p.duration : undefined;
++      // Where the part starts and ends in the song: once in a song of one
++      // segment, and each time a stretch plays its edge in several.
++      const spans = spansOf(p);
++      const starts = new Set(spans.filter((s) => start + s.shift >= s.lo && start + s.shift < s.hi).map((s) => start + s.shift));
++      const ends = new Set(
++        end === undefined ? [] : spans.filter((s) => end + s.shift > s.lo && end + s.shift <= s.hi).map((s) => end + s.shift),
++      );
+       // Only the windows this part plays: another part raised over it may
+       // play where it starts or ends, and its fades aren't that part's.
+       for (const w of windows) {
+         if (w.part !== p.id) continue;
+-        if (w.at === start) w.fadeIn = Math.max(w.fadeIn, fades[0]);
+-        if (end !== undefined && w.at + w.duration === end) w.fadeOut = Math.max(w.fadeOut, fades[1]);
++        if (starts.has(w.at)) w.fadeIn = Math.max(w.fadeIn, fades[0]);
++        if (ends.has(w.at + w.duration)) w.fadeOut = Math.max(w.fadeOut, fades[1]);
+         if (w.fadeIn + w.fadeOut > w.duration) w.fadeOut = Math.max(0, w.duration - w.fadeIn);
+       }
+     }
+@@ -622,6 +727,111 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+   }
+ }
+ 
++const isOne = (f: { numerator: bigint; denominator: bigint }) => f.numerator === f.denominator;
++
++// The song's time order from its records, with the extent each source
++// plays to when an addition's range names no end: the furthest end of a
++// part or a marker on it, as the app finds it.
++function timeOrder(at: (rel: string) => string, additions: { id: string; data: Yaml }[], warn: Report): SongOrder {
++  const records: TimeRecord[] = [];
++  for (const { id, data } of additions) {
++    const record = parseTimeRecord(id, data);
++    if (record === undefined) continue;
++    if ('error' in record) {
++      warn(`time/${id}.yaml`, `${record.error}, so the Field app opens the song read-only`);
++      continue;
++    }
++    records.push(record);
++  }
++  const extent = new Map<string, bigint>();
++  const reach = (onSource: string, end: number | undefined) => {
++    if (end === undefined) return;
++    const now = extent.get(onSource);
++    if (now === undefined || BigInt(end) > now) extent.set(onSource, BigInt(end));
++  };
++  for (const track of folders(at('tracks'))) {
++    for (const id of yamlNames(at(`tracks/${track}/parts`))) {
++      const part = readYaml(at(`tracks/${track}/parts/${id}.yaml`)) ?? {};
++      const start = int(part['at']) ?? 0;
++      reach(str(part['source']) ?? 's1', start + (int(part['duration']) ?? 0));
++    }
++  }
++  for (const id of yamlNames(at('markers'))) {
++    const start = map(readYaml(at(`markers/${id}.yaml`))?.['start']);
++    reach(str(start['source']) ?? 's1', int(start['position']));
++  }
++  const order = songOrder(records, (onSource) => extent.get(onSource));
++  for (const s of order.stretches) {
++    if (!isOne(s.speed)) warn(`time/${s.segment}.yaml`, 'plays at another speed, which this Field does not play yet — its parts play nothing there');
++  }
++  return order;
++}
++
++// The song's tempo and meter as events at each stretch's start, in ticks
++// through the tempo before it. A meter change off a bar line of the meter
++// before it moves to the next bar line, since a meter changes on a bar.
++function songTimeOf(
++  order: SongOrder,
++  first: { tempo: number; meter: { numerator: number; denominator: number } },
++  warn: Report,
++): { tempo: { at: number; bpm: number }[]; meter: MeterEvent[] } {
++  const tempo: { at: number; bpm: number }[] = [];
++  const meter: MeterEvent[] = [];
++  let ticks = 0;
++  let rounded = false;
++  const toTicks = (s: { tempo: { numerator: bigint; denominator: bigint } }, length: bigint): { ticks: number; exact: boolean } => {
++    const n = length * s.tempo.numerator * BigInt(PPQ);
++    const d = 60n * 705_600_000n * s.tempo.denominator;
++    const whole = (n * 2n + d) / (2n * d);
++    // A tick is hundreds of thousands of flicks, so a join written from
++    // ticks rounds by a flick at most; anything further is off the grid.
++    const back = (whole * d * 2n + s.tempo.numerator * BigInt(PPQ)) / (2n * s.tempo.numerator * BigInt(PPQ));
++    return { ticks: Number(whole), exact: back - length <= 1n && length - back <= 1n };
++  };
++  for (const s of order.stretches) {
++    // Stretches shorter than a tick can start on one, so the last change
++    // at a tick is the one that holds there.
++    const bpm = Number(s.tempo.numerator) / Number(s.tempo.denominator);
++    const last = tempo[tempo.length - 1];
++    if (last !== undefined && last.at === ticks) last.bpm = bpm;
++    else if (last === undefined || last.bpm !== bpm) tempo.push({ at: ticks, bpm });
++    const m = meter[meter.length - 1];
++    if (m === undefined) meter.push({ at: 0, ...s.meter });
++    else if (m.numerator !== s.meter.numerator || m.denominator !== s.meter.denominator) {
++      // Measured from the meter that holds before this one, since a
++      // change already waiting at the next bar line gives way to it.
++      const held = m.at > ticks && meter.length > 1 ? meter[meter.length - 2]! : m;
++      const bar = (held.numerator * PPQ * 4) / held.denominator;
++      const onBar = Math.ceil((ticks - held.at) / bar) * bar + held.at;
++      if (onBar !== ticks) warn(`time/${s.segment}.yaml`, "changes the meter off a bar line, which this Field changes at the next bar");
++      if (m.at >= onBar && meter.length > 1) meter[meter.length - 1] = { at: onBar, ...s.meter };
++      else meter.push({ at: onBar, ...s.meter });
++    }
++    // Bars begin at the stretch's downbeat; one that isn't on field-cli's
++    // bar line can't be shown.
++    const current = meter[meter.length - 1]!;
++    const barTicks = (current.numerator * PPQ * 4) / current.denominator;
++    if (s.downbeat !== s.sourceStart && s.entry === 0) {
++      const offset = toTicks(s, s.downbeat - s.sourceStart);
++      if (!offset.exact || (ticks + offset.ticks - current.at) % barTicks !== 0) {
++        warn(`time/${s.segment}.yaml`, 'starts its bars off the segment start, which this Field does not show yet');
++      }
++    }
++    // The stretch's length in ticks: its flicks at its tempo, as heard.
++    const length = toTicks(s, s.songLength);
++    if (!length.exact) rounded = true;
++    ticks += length.ticks;
++  }
++  if (rounded) warn('time', 'joins segments off a tick, which this Field rounds to the nearest');
++  // A song every stretch of which a removal cut plays nothing, at the
++  // tempo and meter it was made with.
++  if (tempo.length === 0) tempo.push({ at: 0, bpm: first.tempo });
++  if (meter.length === 0) meter.push({ at: 0, ...first.meter } as MeterEvent);
++  // Two changes waiting at one bar line leave the later.
++  const meters = meter.filter((e, i) => i + 1 === meter.length || meter[i + 1]!.at !== e.at);
++  return { tempo, meter: meters };
++}
++
+ // A part's `bar`: one to three positive whole numbers, bar, beat, and tick,
+ // as musical time spells a position, or undefined for any other value.
+ function barPosition(value: unknown): number[] | undefined {
+diff --git a/src/package/record.test.ts b/src/package/record.test.ts
+index 59a5a2d0..13764e11 100644
+--- a/src/package/record.test.ts
++++ b/src/package/record.test.ts
+@@ -75,6 +75,13 @@ describe('recording into a song package', () => {
+     expect(recordNodeFor(loadProject(root), '//songs/creek/track:bass')).toMatchObject({ trackName: 'bass', node: 'bass' });
+   });
+ 
++  it("refuses to arm a track in a song whose bars the Field app doubled, cut, or retimed", () => {
++    write('time/b.yaml', 'type: removal\nsegment: a\nrange: [705600000, 1411200000]\n');
++    expect(() => recordNodeFor(loadProject(root), '//songs/creek/track:bass')).toThrow(
++      "creek's bars were doubled, cut, or retimed in the Field app, and a take can't land through its time order yet",
++    );
++  });
++
+   it('lands a take as audio of its own, placed where it was heard, on top of the track', async () => {
+     const landed = await landTake(root, transaction('take-20260907-100000', 48000));
+     // 48000 less the 120 samples of round-trip latency
+diff --git a/src/package/renders.ts b/src/package/renders.ts
+index d53f22bf..363a35d3 100644
+--- a/src/package/renders.ts
++++ b/src/package/renders.ts
+@@ -6,7 +6,7 @@ import type { BuildOutcome } from '../graph/build.js';
+ import { formatLabel } from '../labels.js';
+ import type { LoadedProject } from '../model/project.js';
+ import { MeterMap, TempoMap } from '../time/tempo.js';
+-import { yamlNames } from './read.js';
++import { plainTime, yamlNames } from './read.js';
+ import { generatedPlacement, yamlText } from './write.js';
+ 
+ // After a build, each song package's generated parts record the key of
+@@ -22,6 +22,9 @@ export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]):
+     if (song.package === undefined || song.time === undefined) continue;
+     const dir = join(project.root, song.dir);
+     const songRate = song.song?.data.rate ?? project.manifest?.data.sample_rate ?? 48000;
++    // In a song whose time was edited, a part's `at` is its place on its
++    // source, which the entry as loaded no longer says, so it stays.
++    const plain = plainTime(dir);
+     const named = new Set<string>();
+     for (const track of song.tracks) {
+       const folder = join(dir, 'tracks', track.data.name, 'parts');
+@@ -66,7 +69,7 @@ export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]):
+         const { render: _render, anchor: _anchor, bar: _bar, at: _at, duration: _duration, ...rest } = part;
+         const next = yamlText({
+           ...(key !== undefined ? { render: key } : {}),
+-          ...(entry !== undefined
++          ...(entry !== undefined && plain
+             ? generatedPlacement(entry, tempoMap, meterMap, rate)
+             : Object.fromEntries(Object.entries({ anchor: _anchor, bar: _bar, at: _at, duration: _duration }).filter(([, v]) => v !== undefined))),
+           ...rest,
+diff --git a/src/package/time.test.ts b/src/package/time.test.ts
+new file mode 100644
+index 00000000..5f4faf44
+--- /dev/null
++++ b/src/package/time.test.ts
+@@ -0,0 +1,1045 @@
++import { describe, expect, it } from 'vitest';
++import { parseDocument } from 'yaml';
++import {
++  barsOf,
++  fractionProduct,
++  ONE,
++  parseTimeRecord,
++  roundedQuotient,
++  songOrder,
++  songPieces,
++  songPositionOf,
++  sourcePositionOf,
++  type Addition,
++  type Anchor,
++  type Entry,
++  type Fraction,
++  type Removal,
++  type SegmentPosition,
++  type SongOrder,
++  type SourceRange,
++  type TimeRecord,
++} from './time.js';
++
++// The numbers here are the Field app's own: a bar is two seconds, 120 in
++// 4/4 from a source's start, unless a case says otherwise.
++const bar = 1_411_200_000n;
++const start = (n: number) => BigInt(n - 1) * bar;
++const bars = (first: number, last: number): SourceRange => ({ start: start(first), end: start(last + 1) });
++const name = (segment: string, n: number): SegmentPosition => ({ segment, position: start(n) });
++const anchor = name;
++const frac = (numerator: bigint, denominator = 1n): Fraction => ({ numerator, denominator });
++
++type Draft = Omit<Addition, 'id'> | Omit<Removal, 'id'>;
++type Drafts = Record<string, Draft>;
++
++function plain(source: string, range: SourceRange, at: Anchor | undefined = 'start', speed: Fraction = ONE): Draft {
++  return {
++    type: 'addition',
++    material: { source, range },
++    at,
++    tempo: frac(120n),
++    meter: { numerator: 4, denominator: 4 },
++    speed,
++    keepsPitch: true,
++  };
++}
++
++const s1 = (range: SourceRange, at: Anchor | undefined = 'start', speed: Fraction = ONE) => plain('s1', range, at, speed);
++
++function replacement(entries: Entry[], at?: Anchor, tempo: Fraction = frac(120n), speed: Fraction = ONE): Omit<Addition, 'id'> {
++  return { type: 'addition', material: { replaces: entries }, at, tempo, meter: { numerator: 4, denominator: 4 }, speed, keepsPitch: true };
++}
++
++const entry = (segment: string, source: string, range: SourceRange, chain: string[] = []): Entry => ({ segment, source, range, chain });
++
++const replacing = (segment: string, range: SourceRange, chain: string[] = [], at?: Anchor) =>
++  replacement([entry(segment, 's1', range, chain)], at);
++
++const removal = (segment: string, range: SourceRange, chain: string[] = []): Draft => ({
++  type: 'removal',
++  removes: [{ segment, range, chain }],
++});
++
++const recordsOf = (drafts: Drafts): TimeRecord[] => Object.entries(drafts).map(([id, d]) => ({ ...d, id }) as TimeRecord);
++
++const order = (drafts: Drafts, extents: Record<string, bigint> = {}) => songOrder(recordsOf(drafts), (s) => extents[s]);
++
++// What the song plays, each stretch as its segment and its bars on its
++// source, such as `a 1-12`.
++const played = (o: SongOrder) => o.stretches.map((s) => `${s.segment} ${s.sourceStart / bar + 1n}-${(s.sourceEnd - 1n) / bar + 1n}`);
++const plays = (drafts: Drafts, extents?: Record<string, bigint>) => played(order(drafts, extents));
++
++// Bars 1 to 40 of s1, with bars 9 to 12 doubled.
++const doubled: Drafts = { a: s1(bars(1, 40)), repeat: s1(bars(9, 12), anchor('a', 13)) };
++
++function read(id: string, yaml: string, intAsBigInt = false) {
++  return parseTimeRecord(id, parseDocument(yaml, { intAsBigInt }).toJS() as Record<string, unknown>);
++}
++
++function recordOf(id: string, yaml: string): TimeRecord {
++  const r = read(id, yaml);
++  if (r === undefined || 'error' in r) throw new Error(`${id} does not read`);
++  return r;
++}
++
++// The plan's 40-bar song, as its files.
++const fortyBarFiles: Record<string, string> = {
++  a: 'source: s1\nrange: [0, 56448000000]\nat: start\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n',
++  repeat:
++    'source: s1\nrange: [11289600000, 16934400000]\nat: { segment: a, position: 16934400000 }\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n',
++  b: 'source: 20260101-100000-tablet\nrange: [0, 5644800000]\nat: { segment: a, position: 39513600000 }\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n',
++  '20260101-103000-phone': 'type: removal\nsegment: a\nrange: [26812800000, 32457600000]\n',
++};
++const fortyBars = () => songOrder(Object.entries(fortyBarFiles).map(([id, yaml]) => recordOf(id, yaml)));
++
++const outroFile = `replaces:
++  - segment: a
++    source: s1
++    range: [127008000000, 155232000000]
++tempo: 156
++meter: { numerator: 4, denominator: 4 }
++speed: 1.3
++keeps_pitch: true
++`;
++
++describe("a song's order", () => {
++  it("gives the forty-bar song's four edits as forty-four bars in order", () => {
++    const o = fortyBars();
++    expect(played(o)).toEqual(['a 1-12', 'repeat 9-12', 'a 13-19', 'a 24-28', 'b 1-4', 'a 29-40']);
++    expect(o.length).toBe(44n * bar);
++    expect(barsOf(o.stretches).count).toBe(44);
++    expect(o.stretches.map((s) => s.songStart)).toEqual([0n, 12n, 16n, 23n, 28n, 32n].map((n) => n * bar));
++  });
++
++  it('plays splices at one anchor in id order and keeps a chain together', () => {
++    expect(
++      plays({
++        a: s1(bars(1, 8)),
++        x2: plain('q', bars(1, 1), anchor('a', 5)),
++        x1: plain('p', bars(1, 2), anchor('a', 5)),
++        y: plain('r', bars(1, 1), anchor('x1', 2)),
++      }),
++    ).toEqual(['a 1-4', 'x1 1-1', 'y 1-1', 'x1 2-2', 'x2 1-1', 'a 5-8']);
++  });
++
++  it('plays the segments at the start first, in id order', () => {
++    expect(plays({ b: plain('q', bars(1, 1)), a: plain('p', bars(1, 2)) })).toEqual(['a 1-2', 'b 1-1']);
++  });
++
++  it('plays a splice inside a cut range where the range was', () => {
++    expect(plays({ a: s1(bars(1, 40)), new: plain('p', bars(1, 2), anchor('a', 27)), cut: removal('a', bars(25, 28)) })).toEqual([
++      'a 1-24',
++      'new 1-2',
++      'a 29-40',
++    ]);
++  });
++
++  it('lands two cuts and two splices at one bar', () => {
++    expect(
++      plays({
++        a: s1(bars(1, 40)),
++        one: plain('p', bars(1, 1), anchor('a', 29)),
++        two: plain('q', bars(1, 1), anchor('a', 29)),
++        'cut-1': removal('a', bars(20, 23)),
++        'cut-2': removal('a', bars(33, 36)),
++      }),
++    ).toEqual(['a 1-19', 'a 24-28', 'one 1-1', 'two 1-1', 'a 29-32', 'a 37-40']);
++  });
++
++  it("plays an anchor at a segment's end after it", () => {
++    expect(
++      plays({ a: s1(bars(1, 4)), b: plain('p', bars(1, 1), { segment: 'a', position: start(5) }), c: plain('q', bars(1, 1)) }),
++    ).toEqual(['a 1-4', 'b 1-1', 'c 1-1']);
++  });
++
++  it("plays a range with no end to what's on the source", () => {
++    const drafts = { a: s1({ start: 0n }), b: plain('p', bars(1, 1), anchor('a', 3)) };
++    expect(order(drafts).length).toBe(bar);
++    expect(plays(drafts, { s1: start(5) })).toEqual(['a 1-2', 'b 1-1', 'a 3-4']);
++    expect(plays(drafts, { s1: start(9) })).toEqual(['a 1-2', 'b 1-1', 'a 3-8']);
++  });
++
++  it('never loses a plain addition with no place', () => {
++    expect(plays({ a: s1(bars(1, 2)), stray: plain('p', bars(1, 1), undefined) })).toEqual(['a 1-2', 'stray 1-1']);
++  });
++
++  it('plays the one addition a of s1 for a package with no time/ files', () => {
++    const o = songOrder(undefined, (s) => (s === 's1' ? 8n * bar : undefined), {
++      tempo: frac(90n),
++      meter: { numerator: 3, denominator: 4 },
++    });
++    expect(played(o)).toEqual(['a 1-8']);
++    expect(o.stretches[0]).toMatchObject({ source: 's1', tempo: frac(90n), meter: { numerator: 3, denominator: 4 } });
++  });
++});
++
++describe('reading time/ records', () => {
++  it('reads the outro as its file says', () => {
++    expect(recordOf('outro', outroFile)).toEqual({
++      type: 'addition',
++      id: 'outro',
++      material: { replaces: [entry('a', 's1', { start: 127_008_000_000n, end: 155_232_000_000n })] },
++      at: undefined,
++      tempo: frac(156n),
++      meter: { numerator: 4, denominator: 4 },
++      downbeat: undefined,
++      speed: frac(13n, 10n),
++      keepsPitch: true,
++    });
++  });
++
++  it('reads additions and removals by type', () => {
++    const verse = recordOf('verse', 'type: addition\nsource: s1\nrange: [0]\nat: start\ntempo: 90\n');
++    expect(verse).toMatchObject({ type: 'addition', tempo: frac(90n), material: { source: 's1', range: { start: 0n } } });
++    const leftOut = recordOf('left-out', 'source: s2\nrange: [0, 5]\nat: start\n');
++    expect(leftOut).toMatchObject({ tempo: frac(120n), meter: { numerator: 4, denominator: 4 } });
++    expect(recordOf('take-out', 'type: removal\nsegment: verse\nrange: [1, 2]\n')).toEqual({
++      type: 'removal',
++      id: 'take-out',
++      removes: [{ segment: 'verse', range: { start: 1n, end: 2n }, chain: [] }],
++    });
++  });
++
++  it("reports a type the app doesn't know", () => {
++    expect(read('later', 'type: ramp\nsegment: a\n')).toHaveProperty('error');
++    expect(read('x', 'type: 3\n')).toHaveProperty('error');
++    expect(read('a', 'source: s1\nrange: [0]\nat: start\n')).toMatchObject({ type: 'addition' });
++  });
++
++  it('repairs a bad value to absent', () => {
++    expect(read('no-range', 'source: s1\nat: start\n')).toBeUndefined();
++    expect(read('backwards', 'source: s1\nrange: [5, 1]\nat: start\n')).toBeUndefined();
++    expect(read('before-zero', 'source: s1\nrange: [-1, 5]\nat: start\n')).toBeUndefined();
++    expect(read('three-ends', 'source: s1\nrange: [1, 2, 3]\nat: start\n')).toBeUndefined();
++    expect(read('no-segment', 'type: removal\nrange: [1, 2]\n')).toBeUndefined();
++    const fine = recordOf(
++      'fine',
++      'source: s1\nrange: [0, 8]\nat: somewhere\ntempo: fast\nmeter: { numerator: 0, denominator: 4 }\nspeed: 0\ndownbeat: -3\nkeeps_pitch: maybe\n',
++    );
++    expect(fine).toMatchObject({
++      at: undefined,
++      tempo: frac(120n),
++      meter: { numerator: 4, denominator: 4 },
++      speed: ONE,
++      downbeat: undefined,
++      keepsPitch: true,
++    });
++  });
++
++  it("drops an id that isn't a file name", () => {
++    expect(parseTimeRecord('../escape', { source: 's1', range: [0] })).toBeUndefined();
++  });
++
++  it('reads the records the app writes, chains, downbeats, and lists of removes included', () => {
++    const moved = recordOf(
++      'moved',
++      `replaces:
++  - segment: plain
++    source: s1
++    range: [0, 2822400000]
++  - segment: b
++    source: s2
++    range: [2822400000, 5644800000]
++    chain: [a, a-1]
++at: { segment: plain, position: 11289600000 }
++tempo: 10/3
++meter: { numerator: 4, denominator: 4 }
++speed: 1.5
++keeps_pitch: false
++`,
++    );
++    expect(moved).toEqual({
++      type: 'addition',
++      id: 'moved',
++      material: { replaces: [entry('plain', 's1', bars(1, 2)), entry('b', 's2', bars(3, 4), ['a', 'a-1'])] },
++      at: { segment: 'plain', position: start(9) },
++      tempo: frac(10n, 3n),
++      meter: { numerator: 4, denominator: 4 },
++      downbeat: undefined,
++      speed: frac(3n, 2n),
++      keepsPitch: false,
++    });
++    expect(
++      recordOf('plain', 'source: s1\nrange: [8]\nat: start\ntempo: 120\nmeter: { numerator: 6, denominator: 8 }\ndownbeat: 700\n'),
++    ).toMatchObject({
++      material: { source: 's1', range: { start: 8n } },
++      meter: { numerator: 6, denominator: 8 },
++      downbeat: 700n,
++    });
++    const several = recordOf(
++      'several',
++      'type: removal\nremoves:\n  - segment: a\n    range: [0, 1411200000]\n  - segment: repeat\n    range: [11289600000, 12700800000]\n',
++    );
++    expect(several).toEqual({
++      type: 'removal',
++      id: 'several',
++      removes: [
++        { segment: 'a', range: bars(1, 1), chain: [] },
++        { segment: 'repeat', range: bars(9, 9), chain: [] },
++      ],
++    });
++    // A reader that keeps integers as bigints reads the same.
++    expect(read('outro', outroFile, true)).toEqual(recordOf('outro', outroFile));
++  });
++});
++
++describe('removals', () => {
++  it('does nothing for a removal of a segment that is gone', () => {
++    expect(plays({ a: s1(bars(1, 4)), cut: removal('gone', bars(1, 2)) })).toEqual(['a 1-4']);
++  });
++
++  it('takes a removal across a join as one record', () => {
++    const cut: Draft = {
++      type: 'removal',
++      removes: [
++        { segment: 'a', range: bars(11, 12), chain: [] },
++        { segment: 'repeat', range: bars(9, 10), chain: [] },
++      ],
++    };
++    expect(plays({ ...doubled, cut })).toEqual(['a 1-10', 'repeat 11-12', 'a 13-40']);
++  });
++
++  it('removes nothing inside a range a replacement wins', () => {
++    expect(plays({ a: s1(bars(1, 8)), r: replacing('a', bars(3, 6)), cut: removal('a', bars(4, 5)) })).toEqual(['a 1-2', 'r 3-6', 'a 7-8']);
++  });
++
++  it('removes from a replacement a removal names', () => {
++    expect(plays({ a: s1(bars(1, 8)), r: replacing('a', bars(3, 6)), cut: removal('r', bars(4, 5)) })).toEqual([
++      'a 1-2',
++      'r 3-3',
++      'r 6-6',
++      'a 7-8',
++    ]);
++  });
++});
++
++describe('missing anchors and cycles', () => {
++  it('plays a segment anchored in one that is missing at the end, with what is anchored in it', () => {
++    const o = order({
++      a: s1(bars(1, 4)),
++      late: plain('p', bars(1, 2), anchor('not-here', 1)),
++      inside: plain('q', bars(1, 1), anchor('late', 2)),
++    });
++    expect(played(o)).toEqual(['a 1-4', 'late 1-1', 'inside 1-1', 'late 2-2']);
++    expect(o.atEnd).toEqual(['late']);
++  });
++
++  it('lands an anchor where it names once that segment arrives', () => {
++    const drafts: Drafts = { a: s1(bars(1, 4)), late: plain('p', bars(1, 1), anchor('b', 1)) };
++    expect(plays(drafts)).toEqual(['a 1-4', 'late 1-1']);
++    expect(plays({ ...drafts, b: plain('q', bars(1, 2), anchor('a', 3)) })).toEqual(['a 1-2', 'late 1-1', 'b 1-2', 'a 3-4']);
++  });
++
++  it('plays a move whose anchor is missing at the end, and its material once', () => {
++    expect(plays({ a: s1(bars(1, 4)), move: replacing('a', bars(2, 2), [], anchor('not-here', 1)) })).toEqual([
++      'a 1-1',
++      'a 3-4',
++      'move 2-2',
++    ]);
++  });
++
++  it('breaks a cycle of anchors at its highest id', () => {
++    const o = order({
++      a: s1(bars(1, 10)),
++      m1: replacing('a', bars(3, 4), [], anchor('a', 7)),
++      m2: replacing('a', bars(7, 8), [], anchor('a', 3)),
++    });
++    expect(played(o)).toEqual(['a 1-2', 'a 5-6', 'a 9-10', 'm1 3-4', 'm2 7-8']);
++    expect(o.atEnd).toEqual(['m2']);
++  });
++
++  it('takes an anchor inside itself as a cycle', () => {
++    expect(plays({ a: s1(bars(1, 4)), move: replacing('a', bars(2, 3), [], anchor('a', 3)) })).toEqual(['a 1-1', 'a 4-4', 'move 2-3']);
++  });
++
++  it('plays replacements that name each other once', () => {
++    const o = order({ a: s1(bars(1, 4)), x: replacing('y', bars(1, 2)), y: replacing('x', bars(1, 2)) });
++    expect(o.stretches.filter((s) => s.segment !== 'a').reduce((sum, s) => sum + s.songLength, 0n)).toBe(2n * bar);
++  });
++});
++
++describe('which replacement wins', () => {
++  it('gives each position to the highest id', () => {
++    expect(plays({ a: s1(bars(1, 4)), r1: replacing('a', bars(2, 3)), r2: replacing('a', bars(2, 3)) })).toEqual([
++      'a 1-1',
++      'r2 2-3',
++      'a 4-4',
++    ]);
++  });
++
++  it('plays every position of overlapping replacements once', () => {
++    expect(plays({ a: s1(bars(1, 40)), r1: replacing('a', bars(33, 40)), r2: replacing('a', bars(37, 40)) })).toEqual([
++      'a 1-32',
++      'r1 33-36',
++      'r2 37-40',
++    ]);
++    expect(plays({ a: s1(bars(1, 40)), r2: replacing('a', bars(33, 40)), r1: replacing('a', bars(37, 40)) })).toEqual([
++      'a 1-32',
++      'r2 33-40',
++    ]);
++  });
++
++  it('keeps the material of an overlap in order', () => {
++    const with2 = (r1: SourceRange, r2: SourceRange) => plays({ a: s1(bars(1, 10)), r1: replacing('a', r1), r2: replacing('a', r2) });
++    expect(with2(bars(3, 8), bars(3, 5))).toEqual(['a 1-2', 'r2 3-5', 'r1 6-8', 'a 9-10']);
++    expect(with2(bars(3, 8), bars(5, 6))).toEqual(['a 1-2', 'r1 3-4', 'r2 5-6', 'r1 7-8', 'a 9-10']);
++    expect(with2(bars(3, 6), bars(5, 8))).toEqual(['a 1-2', 'r1 3-4', 'r2 5-8', 'a 9-10']);
++    expect(with2(bars(5, 8), bars(3, 6))).toEqual(['a 1-2', 'r2 3-6', 'r1 7-8', 'a 9-10']);
++  });
++
++  it('plays the last of a chain and resolves a name through it', () => {
++    const o = order({
++      a: s1(bars(1, 8)),
++      x1: replacing('a', bars(3, 6)),
++      x2: replacing('x1', bars(3, 6)),
++      x3: replacing('x2', bars(3, 6)),
++    });
++    expect(played(o)).toEqual(['a 1-2', 'x3 3-6', 'a 7-8']);
++    for (const link of ['a', 'x1', 'x2', 'x3']) expect(o.resolved(name(link, 4))?.segment).toBe('x3');
++    expect(o.resolved(name('a', 7))?.segment).toBe('a');
++  });
++
++  it('plays the newest replacement overall, and resolves a name in the other chain to it', () => {
++    const drafts: Drafts = {
++      a: s1(bars(1, 8)),
++      x1: replacing('a', bars(3, 6)),
++      x3: replacing('x1', bars(3, 6)),
++      x5: replacing('x3', bars(3, 6)),
++      x2: replacing('a', bars(3, 6)),
++      x4: replacing('x2', bars(3, 6)),
++    };
++    const o = order(drafts);
++    expect(played(o)).toEqual(['a 1-2', 'x5 3-6', 'a 7-8']);
++    for (const link of ['a', 'x1', 'x2', 'x3', 'x4', 'x5']) expect(o.resolved(name(link, 4))?.segment).toBe('x5');
++    expect(plays({ ...drafts, new: plain('p', bars(1, 1), anchor('x4', 5)) })).toEqual(['a 1-2', 'x5 3-4', 'new 1-1', 'x5 5-6', 'a 7-8']);
++  });
++
++  it('places no replacement in a cycle when ids sort out of order with their chains', () => {
++    const o = order({
++      a: s1(bars(1, 10)),
++      outro: replacing('a', bars(3, 4)),
++      b: replacing('outro', bars(3, 4)),
++      c: replacing('a', bars(3, 4)),
++    });
++    expect(played(o)).toEqual(['a 1-2', 'c 3-4', 'a 5-10']);
++    expect(o.atEnd).toEqual([]);
++  });
++
++  it('lets a timestamped replacement of a hand-named one beat it', () => {
++    const o = order({ a: s1(bars(1, 8)), outro: replacing('a', bars(5, 8)), '20260102-120000-phone': replacing('outro', bars(5, 8)) });
++    expect(played(o)).toEqual(['a 1-4', '20260102-120000-phone 5-8']);
++    expect(o.resolved(name('outro', 6))?.segment).toBe('20260102-120000-phone');
++  });
++
++  it("lets a timestamped replacement of a converted song's addition beat it", () => {
++    expect(
++      plays({
++        a: s1(bars(1, 8)),
++        '20260102-120000-phone': replacing('a', bars(3, 6)),
++        '20260102-130000-ipad': replacing('20260102-120000-phone', bars(3, 4)),
++        chorus: replacing('20260102-120000-phone', bars(5, 6)),
++        '20260102-140000-phone': replacing('chorus', bars(5, 6)),
++      }),
++    ).toEqual(['a 1-2', '20260102-130000-ipad 3-4', '20260102-140000-phone 5-6', 'a 7-8']);
++  });
++
++  const sameSecond = (n: number) => '20260103-120000-abcd1234' + (n === 1 ? '' : `-${n}`);
++
++  it('orders replacements made in one second by their suffix as a number', () => {
++    const o = order({
++      a: s1(bars(1, 8)),
++      [sameSecond(9)]: replacing('a', bars(3, 6)),
++      [sameSecond(10)]: replacing('a', bars(3, 6)),
++      [sameSecond(12)]: replacing('a', bars(5, 6)),
++    });
++    expect(played(o)).toEqual(['a 1-2', `${sameSecond(10)} 3-4`, `${sameSecond(12)} 5-6`, 'a 7-8']);
++    expect(o.resolved(name(sameSecond(9), 3))?.segment).toBe(sameSecond(10));
++  });
++
++  it('plays splices made in one second in the order they were made', () => {
++    const spliced = plays({
++      a: s1(bars(1, 4)),
++      [sameSecond(12)]: plain('p12', bars(1, 1), anchor('a', 3)),
++      [sameSecond(9)]: plain('p9', bars(1, 1), anchor('a', 3)),
++      [sameSecond(10)]: plain('p10', bars(1, 1), anchor('a', 3)),
++    });
++    expect(spliced.map((s) => s.split(' ')[0])).toEqual(['a', sameSecond(9), sameSecond(10), sameSecond(12), 'a']);
++    const started = order({
++      [sameSecond(12)]: plain('p12', bars(1, 1)),
++      [sameSecond(9)]: plain('p9', bars(1, 1)),
++      [sameSecond(10)]: plain('p10', bars(1, 1)),
++      [sameSecond(1)]: plain('p1', bars(1, 1)),
++    });
++    expect(started.stretches.map((s) => s.source)).toEqual(['p1', 'p9', 'p10', 'p12']);
++  });
++
++  it('lets the newest replacement win only where it reaches', () => {
++    expect(
++      plays({ a: s1(bars(1, 8)), x1: replacing('a', bars(3, 6)), x3: replacing('x1', bars(3, 4)), x2: replacing('a', bars(3, 6)) }),
++    ).toEqual(['a 1-2', 'x3 3-4', 'x2 5-6', 'a 7-8']);
++  });
++
++  it('keeps a splice inside a retempoed section inside the replacement', () => {
++    expect(plays({ a: s1(bars(1, 8)), new: plain('p', bars(1, 1), anchor('a', 4)), retempo: replacing('a', bars(3, 6)) })).toEqual([
++      'a 1-2',
++      'retempo 3-3',
++      'new 1-1',
++      'retempo 4-6',
++      'a 7-8',
++    ]);
++  });
++
++  it('moves a splice inside a moved section with it', () => {
++    expect(
++      plays({ a: s1(bars(1, 10)), new: plain('p', bars(1, 1), anchor('a', 8)), move: replacing('a', bars(7, 9), [], anchor('a', 3)) }),
++    ).toEqual(['a 1-2', 'move 7-7', 'new 1-1', 'move 8-9', 'a 3-6', 'a 10-10']);
++  });
++
++  it('plays a section two moves name once', () => {
++    expect(
++      plays({ a: s1(bars(1, 10)), m1: replacing('a', bars(5, 6), [], anchor('a', 1)), m2: replacing('a', bars(5, 6), [], anchor('a', 9)) }),
++    ).toEqual(['a 1-4', 'a 7-8', 'm2 5-6', 'a 9-10']);
++  });
++
++  it("plays a replacement's ranges across a join in its list's order", () => {
++    expect(
++      plays({
++        a: s1(bars(1, 12)),
++        b: plain('p', bars(1, 4), anchor('a', 9)),
++        r: replacement([entry('a', 's1', bars(7, 8)), entry('b', 'p', bars(1, 2))]),
++      }),
++    ).toEqual(['a 1-6', 'r 7-8', 'r 1-2', 'b 3-4', 'a 9-12']);
++  });
++});
++
++describe('chains in entries', () => {
++  // A section retempoed three times, with a splice named in each link, and
++  // the same after compaction took x1's and x2's records into x3's chain.
++  const chainWithFiles: Drafts = {
++    a: s1(bars(1, 8)),
++    x1: replacing('a', bars(3, 6)),
++    x2: replacing('x1', bars(3, 6)),
++    x3: replacing('x2', bars(3, 6)),
++    'in-a': plain('p', bars(1, 1), anchor('a', 4)),
++    'in-x1': plain('q', bars(1, 1), anchor('x1', 5)),
++  };
++  const { x1: _x1, x2: _x2, ...kept } = chainWithFiles;
++  const chainFolded: Drafts = { ...kept, x3: replacing('x2', bars(3, 6), ['a', 'x1']) };
++
++  it("plays and resolves the same with its links' records present or removed", () => {
++    const [withFiles, folded] = [order(chainWithFiles), order(chainFolded)];
++    expect(played(folded)).toEqual(['a 1-2', 'x3 3-3', 'in-a 1-1', 'x3 4-4', 'in-x1 1-1', 'x3 5-6', 'a 7-8']);
++    expect(withFiles.stretches).toEqual(folded.stretches);
++    for (const link of ['a', 'x1', 'x2', 'x3']) {
++      for (let n = 3; n <= 6; n++) {
++        expect(withFiles.resolved(name(link, n))?.segment).toBe('x3');
++        expect(folded.resolved(name(link, n))?.segment).toBe('x3');
++        expect(withFiles.songPosition(name(link, n))).toBe(folded.songPosition(name(link, n)));
++      }
++    }
++  });
++
++  it('resolves a record arriving late that names a link only a chain holds', () => {
++    const late: Drafts = { 'late-splice': plain('r', bars(1, 1), anchor('x1', 3)), 'z-late': replacing('x1', bars(6, 6)) };
++    const [withFiles, folded] = [order({ ...chainWithFiles, ...late }), order({ ...chainFolded, ...late })];
++    expect(played(folded)).toEqual(played(withFiles));
++    expect(folded.stretches).toEqual(withFiles.stretches);
++    expect(folded.resolved(name('x3', 6))?.segment).toBe('z-late');
++    expect(folded.resolved(name('a', 3))?.segment).toBe('x3');
++  });
++
++  it("plays a chain's head where the addition that places it does", () => {
++    expect(
++      plays({
++        a: s1(bars(1, 8)),
++        b: plain('p', bars(1, 4), anchor('a', 5)),
++        c: plain('q', bars(1, 1), anchor('a', 5)),
++        x2: replacement([entry('x1', 'p', bars(1, 4), ['b'])]),
++      }),
++    ).toEqual(['a 1-4', 'x2 1-4', 'c 1-1', 'a 5-8']);
++    expect(
++      plays({ a: s1(bars(1, 8)), m: replacing('a', bars(2, 3), [], anchor('a', 7)), x2: replacing('x1', bars(2, 3), ['a', 'm']) }),
++    ).toEqual(['a 1-1', 'a 4-6', 'x2 2-3', 'a 7-8']);
++  });
++
++  it('plays a replacement with nothing left to name at the end', () => {
++    expect(plays({ a: s1(bars(1, 4)), r: replacing('repeat', bars(1, 2)) })).toEqual(['a 1-4', 'r 1-2']);
++  });
++
++  it("keeps a replacement past an open range's end in its place", () => {
++    expect(plays({ a: s1({ start: 0n }), after: plain('p', bars(1, 1)), r: replacing('a', bars(5, 6)) }, { s1: start(3) })).toEqual([
++      'a 1-2',
++      'r 5-6',
++      'after 1-1',
++    ]);
++  });
++
++  it('keeps a replacement on a shrunk second source after the first', () => {
++    const drafts: Drafts = {
++      a: s1(bars(1, 4)),
++      b: plain('p', { start: 0n }, { segment: 'a', position: start(5) }),
++      r: replacement([entry('a', 's1', bars(1, 4)), entry('b', 'p', { start: 0n })]),
++      z: replacement([entry('r', 'p', bars(2, 3))]),
++    };
++    expect(plays(drafts, { p: start(5) })).toEqual(['r 1-4', 'r 1-1', 'z 2-3', 'r 4-4']);
++    expect(plays(drafts, { p: 0n })).toEqual(['r 1-4', 'z 2-3']);
++  });
++
++  it("keeps a replacement of one of a segment's ranges on one source in that range", () => {
++    const drafts: Drafts = {
++      a: s1({ start: 0n }),
++      b: plain('p', bars(1, 2), anchor('a', 3)),
++      r: replacement([entry('a', 's1', bars(1, 2)), entry('b', 'p', bars(1, 2)), entry('a', 's1', { start: start(3) })]),
++      z: replacing('r', bars(4, 4)),
++    };
++    expect(plays(drafts, { s1: start(6) })).toEqual(['r 1-2', 'r 1-2', 'r 3-3', 'z 4-4', 'r 5-5']);
++    expect(plays(drafts, { s1: start(3) })).toEqual(['r 1-2', 'r 1-2', 'z 4-4']);
++  });
++
++  it('stands a shrunk replacement of a removed link where its chain does', () => {
++    const drafts: Drafts = {
++      a: s1({ start: 0n }),
++      after: plain('p', bars(1, 1)),
++      r: replacement([entry('x', 's1', { start: start(5) }, ['a'])]),
++      z: replacing('r', bars(6, 6)),
++    };
++    expect(plays(drafts, { s1: start(8) })).toEqual(['a 1-4', 'r 5-5', 'z 6-6', 'r 7-7', 'after 1-1']);
++    expect(plays(drafts, { s1: start(5) })).toEqual(['a 1-4', 'z 6-6', 'after 1-1']);
++  });
++
++  it('keeps a replacement of a shrunk pass in that pass', () => {
++    const drafts: Drafts = {
++      a: s1({ start: 0n }),
++      repeat: s1({ start: 0n }),
++      r: replacement([entry('repeat', 's1', { start: start(5) }), entry('a', 's1', { start: start(5) })]),
++      x1: replacing('r', bars(6, 6), ['a']),
++      x2: replacing('r', bars(7, 7), ['repeat']),
++    };
++    expect(plays(drafts, { s1: start(9) })).toEqual(['a 1-4', 'repeat 1-4', 'r 5-6', 'x2 7-7', 'r 8-8', 'r 5-5', 'x1 6-6', 'r 7-8']);
++    expect(plays(drafts, { s1: start(5) })).toEqual(['a 1-4', 'repeat 1-4', 'x2 7-7', 'x1 6-6']);
++  });
++
++  it('keeps the place of a replacement whose ranges all shrank', () => {
++    const drafts: Drafts = {
++      a: s1({ start: 0n }),
++      after: plain('p', bars(1, 1)),
++      r: replacement([entry('a', 's1', { start: start(5) })]),
++      z: replacing('r', bars(6, 6)),
++    };
++    expect(plays(drafts, { s1: start(9) })).toEqual(['a 1-4', 'r 5-5', 'z 6-6', 'r 7-8', 'after 1-1']);
++    expect(plays(drafts, { s1: start(5) })).toEqual(['a 1-4', 'z 6-6', 'after 1-1']);
++  });
++});
++
++describe('a replacement of both passes of a double', () => {
++  const bothPasses: Drafts = { ...doubled, fast: replacement([entry('a', 's1', bars(9, 12)), entry('repeat', 's1', bars(9, 12))]) };
++
++  it('plays both passes in their place', () => {
++    const o = order(bothPasses);
++    expect(played(o)).toEqual(['a 1-8', 'fast 9-12', 'fast 9-12', 'a 13-40']);
++    expect(o.stretches.map((s) => s.entry)).toEqual([0, 0, 1, 0]);
++  });
++
++  it("resolves a name of each pass to that pass's entry", () => {
++    const o = order(bothPasses);
++    expect(o.resolved(name('a', 10))).toEqual({ segment: 'fast', entry: 0 });
++    expect(o.resolved(name('repeat', 10))).toEqual({ segment: 'fast', entry: 1 });
++    expect(o.songPosition(name('a', 10))).toBe(start(10));
++    expect(o.songPosition(name('repeat', 10))).toBe(start(14));
++  });
++
++  it('takes a name of the replacement where it plays twice as its first entry', () => {
++    const o = order(bothPasses);
++    expect(o.resolved(name('fast', 10))?.entry).toBe(0);
++    expect(o.songPosition(name('fast', 10))).toBe(start(10));
++  });
++
++  it('replaces one pass alone with a replacement of that pass', () => {
++    const o = order({ ...bothPasses, slip: replacing('fast', bars(10, 10), ['repeat']) });
++    expect(played(o)).toEqual(['a 1-8', 'fast 9-12', 'fast 9-9', 'slip 10-10', 'fast 11-12', 'a 13-40']);
++    expect(o.resolved(name('repeat', 10))?.segment).toBe('slip');
++    expect(o.resolved(name('a', 10))?.segment).toBe('fast');
++  });
++
++  it('keeps a splice in one pass in that pass', () => {
++    expect(plays({ ...bothPasses, new: plain('p', bars(1, 1), anchor('repeat', 11)) })).toEqual([
++      'a 1-8',
++      'fast 9-12',
++      'fast 9-10',
++      'new 1-1',
++      'fast 11-12',
++      'a 13-40',
++    ]);
++  });
++
++  it("reads both passes the same with the replacement's record folded", () => {
++    const withFile: Drafts = {
++      ...bothPasses,
++      slip: replacement([entry('fast', 's1', bars(9, 12), ['a']), entry('fast', 's1', bars(9, 12), ['repeat'])]),
++    };
++    const { fast: _fast, ...folded } = withFile;
++    expect(order(folded).stretches).toEqual(order(withFile).stretches);
++    for (const [pass, n] of [
++      ['a', 0],
++      ['repeat', 1],
++      ['fast', 0],
++      ['slip', 0],
++    ] as const) {
++      expect(order(folded).resolved(name(pass, 10))?.entry).toBe(n);
++      expect(order(withFile).resolved(name(pass, 10))?.entry).toBe(n);
++    }
++  });
++
++  it('removes from the pass a removal names, and from the first entry where it names none', () => {
++    expect(plays({ ...bothPasses, deleted: removal('fast', bars(10, 10), ['repeat']) })).toEqual([
++      'a 1-8',
++      'fast 9-12',
++      'fast 9-9',
++      'fast 11-12',
++      'a 13-40',
++    ]);
++    expect(plays({ ...bothPasses, deleted: removal('fast', bars(10, 10)) })).toEqual([
++      'a 1-8',
++      'fast 9-9',
++      'fast 11-12',
++      'fast 9-12',
++      'a 13-40',
++    ]);
++  });
++});
++
++describe('numbers', () => {
++  it('rounds a quotient to the nearest, a half up, negatives included', () => {
++    expect([5n, -1n, -3n, -5n, 7n].map((n) => roundedQuotient(n, 2n))).toEqual([3n, 0n, -1n, -2n, 4n]);
++    expect(roundedQuotient(1n, 0n)).toBeUndefined();
++  });
++
++  it('shortens a sped-up stretch by one rounding', () => {
++    const outro = recordOf('outro', outroFile);
++    const o = songOrder([{ ...(s1({ start: 0n, end: 155_232_000_000n }) as Omit<Addition, 'id'>), id: 'a' }, outro]);
++    expect(o.stretches.map((s) => s.segment)).toEqual(['a', 'outro']);
++    expect(o.stretches.map((s) => s.songLength)).toEqual([127_008_000_000n, 21_710_769_231n]);
++    expect(o.length).toBe(127_008_000_000n + 21_710_769_231n);
++    expect(o.stretches[1]).toMatchObject({ tempo: frac(156n), keepsPitch: true });
++  });
++
++  it('accumulates no rounding across stretches', () => {
++    const o = order({ a: s1({ start: 0n, end: 1_000n }, 'start', frac(13n, 10n)), cut: removal('a', { start: 333n, end: 334n }) });
++    expect(o.stretches.map((s) => s.songLength)).toEqual([256n, 512n]);
++    expect(o.stretches[1]!.songStart).toBe(256n);
++    expect(o.length).toBe(768n);
++  });
++
++  it('joins the cells of one pass, so a cell boundary rounds nothing', () => {
++    const at = (position: bigint) =>
++      order({ a: s1({ start: 0n, end: 10n }, 'start', frac(3n)), nothing: plain('p', { start: 0n, end: 0n }, { segment: 'a', position }) });
++    expect(at(4n).stretches).toHaveLength(1);
++    expect(at(4n).length).toBe(3n);
++    expect(at(5n).length).toBe(3n);
++  });
++
++  it('maps positions both ways', () => {
++    const o = fortyBars();
++    expect(o.sourcePositionAt(start(13))).toEqual({ source: 's1', position: start(9) });
++    expect(o.stretchAt(start(13))?.segment).toBe('repeat');
++    expect(o.sourcePositionAt(start(29))).toEqual({ source: '20260101-100000-tablet', position: 0n });
++    expect(o.sourcePositionAt(o.length)).toBeUndefined();
++    expect(o.sourcePositionAt(-1n)).toBeUndefined();
++  });
++
++  it('maps positions at a speed by the one rule', () => {
++    const s = order({ a: s1({ start: 100n, end: 1_100n }, 'start', frac(13n, 10n)) }).stretches[0]!;
++    expect(s.songLength).toBe(769n);
++    expect([100n, 1_100n, 113n].map((p) => songPositionOf(s, p))).toEqual([0n, 769n, 10n]);
++    expect([10n, 768n].map((p) => sourcePositionOf(s, p))).toEqual([113n, 1_098n]);
++  });
++
++  it('cancels a placement in a sped-up segment to exactly one', () => {
++    const s = order({ a: s1(bars(1, 4), 'start', frac(13n, 10n)) }).stretches[0]!;
++    expect(fractionProduct(s.speed, frac(10n, 13n))).toEqual(ONE);
++  });
++
++  it("doesn't overflow at the limits", () => {
++    const top = (1n << 63n) - 2n;
++    const o = order({ a: s1({ start: 0n, end: top }) });
++    expect(o.length).toBe(top);
++    expect(o.songPosition({ segment: 'a', position: top - 5n })).toBe(top - 5n);
++    expect(barsOf(o.stretches).count).toBeGreaterThan(0);
++    expect(order({ a: s1({ start: 0n, end: top }, 'start', frac(1n, (1n << 31n) - 1n)) }).length).toBe(0n);
++  });
++});
++
++describe('bars', () => {
++  it('renumbers the bars after a cut', () => {
++    const o = order({ a: s1(bars(1, 10)), cut: removal('a', bars(3, 4)) });
++    const b = barsOf(o.stretches);
++    expect(b.count).toBe(8);
++    expect([0n, start(2), start(3)].map((p) => b.at(p))).toEqual([1, 2, 3]);
++    expect(b.start(3)).toBe(start(3));
++    expect(o.sourcePositionAt(start(3))?.position).toBe(start(5));
++    expect(b.start(8)).toBe(start(8));
++    expect(b.start(9)).toBeUndefined();
++  });
++
++  it('renumbers the bars after inserted bars', () => {
++    const o = order({ a: s1(bars(1, 4)), b: plain('p', bars(1, 2), anchor('a', 3)) });
++    expect(barsOf(o.stretches).count).toBe(6);
++    expect(barsOf(o.stretches).at(start(3))).toBe(3);
++    expect(o.sourcePositionAt(start(5))?.position).toBe(start(3));
++  });
++
++  it('starts no bar at a join between two bar lines', () => {
++    const half = bar / 2n;
++    const o = order({ a: s1(bars(1, 4)), cut: removal('a', { start: start(2) + half, end: start(3) + half }) });
++    const b = barsOf(o.stretches);
++    expect(o.stretches).toHaveLength(2);
++    expect(b.count).toBe(3);
++    expect(b.at(start(2) + half)).toBe(2);
++    expect(b.start(3)).toBe(start(3) + half - bar + half);
++  });
++
++  it('moves the bar lines to a downbeat inside a segment', () => {
++    const half = bar / 2n;
++    const b = barsOf(order({ a: { ...(s1(bars(1, 3)) as Omit<Addition, 'id'>), downbeat: half } }).stretches);
++    expect(b.count).toBe(3);
++    expect(b.at(0n)).toBe(0);
++    expect(b.start(1)).toBe(half);
++    expect(b.start(2)).toBe(half + bar);
++    expect([half, half + bar - 1n, half + bar].map((p) => b.at(p))).toEqual([1, 1, 2]);
++  });
++
++  it('runs bar lines both ways from the downbeat', () => {
++    const b = barsOf(order({ a: { ...(s1(bars(1, 4)) as Omit<Addition, 'id'>), downbeat: start(3) } }).stretches);
++    expect(b.count).toBe(4);
++    expect(b.start(1)).toBe(0n);
++  });
++
++  it('starts a segment without a downbeat on one', () => {
++    const b = barsOf(order({ a: plain('p', { start: 700_000_000n, end: 700_000_000n + 2n * bar }) }).stretches);
++    expect(b.count).toBe(2);
++    expect(b.at(0n)).toBe(1);
++    expect(b.start(2)).toBe(bar);
++  });
++
++  it("follows a meter's tempo in quarter notes", () => {
++    const sixEight = { ...(s1({ start: 0n, end: 2n * 1_058_400_000n }) as Omit<Addition, 'id'>), meter: { numerator: 6, denominator: 8 } };
++    const b = barsOf(order({ a: sixEight }).stretches);
++    expect(b.count).toBe(2);
++    expect(b.start(2)).toBe(1_058_400_000n);
++  });
++
++  it('keeps the bars on the audio at a speed', () => {
++    const fast = { ...replacing('a', bars(3, 4)), tempo: frac(156n), speed: frac(13n, 10n) };
++    const o = order({ a: s1(bars(1, 4)), fast });
++    const b = barsOf(o.stretches);
++    expect(b.count).toBe(4);
++    const fourth = b.start(4)!;
++    expect(fourth).toBe(start(3) + 1_085_538_462n);
++    const back = o.sourcePositionAt(fourth)!.position - start(4);
++    expect(back >= -1n && back <= 1n).toBe(true);
++  });
++
++  it("moves the bars over the audio for a tempo change that doesn't stretch", () => {
++    const o = order({ a: s1(bars(1, 2)), corrected: { ...replacing('a', bars(1, 2)), tempo: frac(118n) } });
++    expect(o.length).toBe(2n * bar);
++    expect(barsOf(o.stretches).start(2)).toBe(roundedQuotient(705_600_000n * 240n, 118n));
++  });
++
++  it('starts an entry on another source on a downbeat', () => {
++    const half = bar / 2n;
++    const o = order({
++      a: s1(bars(1, 4)),
++      b: plain('p', { start: half, end: half + 2n * bar }, anchor('a', 3)),
++      r: replacement([entry('a', 's1', bars(2, 2)), entry('b', 'p', { start: half, end: half + bar })]),
++    });
++    expect(o.stretches.map((s) => s.segment)).toEqual(['a', 'r', 'r', 'b', 'a']);
++    expect(barsOf(o.stretches).count).toBe(6);
++    expect(barsOf(o.stretches).start(3)).toBe(start(3));
++  });
++});
++
++describe("loops' and skips' ends", () => {
++  const span = (o: SongOrder, from: SegmentPosition, to: SegmentPosition) => o.span(from, to);
++  const range = (a: bigint, b: bigint) => ({ start: a, end: b });
++
++  it('names what plays from a join and up to it', () => {
++    const o = order(doubled);
++    expect(span(o, name('a', 9), name('a', 13))).toEqual(range(start(9), start(13)));
++    expect(span(o, name('repeat', 9), name('repeat', 13))).toEqual(range(start(13), start(17)));
++    expect(span(o, name('a', 11), name('repeat', 11))).toEqual(range(start(11), start(15)));
++    expect(span(o, name('a', 13), name('a', 15))).toEqual(range(start(17), start(19)));
++  });
++
++  it('never reads an end at a join as a start after it', () => {
++    const o = order(doubled);
++    expect(o.songPosition(name('a', 13), 'upTo')).toBe(start(13));
++    expect(o.songPosition(name('a', 13), 'from')).toBe(start(17));
++  });
++
++  it('follows a replacement into it', () => {
++    const o = order({ ...doubled, fast: { ...replacing('a', bars(13, 16)), speed: frac(2n) } });
++    expect(span(o, name('a', 13), name('a', 17))).toEqual(range(start(17), start(17) + 2n * bar));
++    expect(span(o, name('a', 15), name('a', 17))).toEqual(range(start(17) + bar, start(17) + 2n * bar));
++  });
++
++  it("marks a cut's place for an end in the cut range", () => {
++    const o = order({ a: s1(bars(1, 40)), cut: removal('a', bars(20, 23)) });
++    expect(o.songPosition(name('a', 21))).toBe(start(20));
++    expect(o.songPosition(name('a', 21), 'upTo')).toBe(start(20));
++    expect(span(o, name('a', 21), name('a', 25))).toEqual(range(start(20), start(21)));
++  });
++
++  it('does nothing where a segment is gone', () => {
++    const o = order({ a: s1(bars(1, 8)) });
++    expect(span(o, name('repeat', 1), name('repeat', 3))).toBeUndefined();
++    expect(span(o, name('a', 1), name('repeat', 3))).toBeUndefined();
++    expect(span(o, name('repeat', 1), name('a', 3))).toBeUndefined();
++  });
++
++  it('plays a splice anchored inside the span inside it', () => {
++    expect(span(order({ a: s1(bars(1, 8)), new: plain('p', bars(1, 2), anchor('a', 4)) }), name('a', 3), name('a', 5))).toEqual(
++      range(start(3), start(7)),
++    );
++  });
++
++  it('shortens the span by a removal inside it', () => {
++    expect(span(order({ a: s1(bars(1, 8)), cut: removal('a', bars(4, 4)) }), name('a', 3), name('a', 6))).toEqual(
++      range(start(3), start(5)),
++    );
++  });
++
++  it('does nothing once a move puts the end before the start', () => {
++    expect(span(order({ a: s1(bars(1, 10)) }), name('a', 5), name('a', 9))).toBeDefined();
++    expect(
++      span(order({ a: s1(bars(1, 10)), m: replacing('a', bars(5, 6), [], anchor('a', 10)) }), name('a', 5), name('a', 9)),
++    ).toBeUndefined();
++  });
++});
++
++describe('markers', () => {
++  const at = (n: number) => start(n);
++
++  it('shows in every pass that plays its position', () => {
++    const o = order(doubled);
++    expect(o.songPositions('s1', at(10))).toEqual([at(10), at(14)]);
++    expect(o.songPositions('s1', at(20))).toEqual([at(24)]);
++    expect(o.songPositions('other', 0n)).toEqual([]);
++  });
++
++  it('shows in the pass only: names alone', () => {
++    const o = order(doubled);
++    expect(o.songPositions('s1', at(10), ['repeat'])).toEqual([at(14)]);
++    expect(o.songPositions('s1', at(10), ['a'])).toEqual([at(10)]);
++    expect(o.songPositions('s1', at(10), ['a', 'repeat'])).toEqual([at(10), at(14)]);
++    expect(o.songPositions('s1', at(10), ['gone'])).toEqual([]);
++  });
++
++  it('follows an only: tag into a replacement', () => {
++    const o = order({ ...doubled, fast: replacement([entry('a', 's1', bars(9, 12)), entry('repeat', 's1', bars(9, 12))]) });
++    expect(o.songPositions('s1', at(10))).toEqual([at(10), at(14)]);
++    expect(o.songPositions('s1', at(10), ['repeat'])).toEqual([at(14)]);
++    expect(o.songPositions('s1', at(10), ['fast'])).toEqual([at(10)]);
++  });
++
++  it('shows nothing in a cut range, and shows at the very end of what plays', () => {
++    const o = order({ a: s1({ start: 0n }), cut: removal('a', bars(2, 3)) }, { s1: at(5) });
++    expect(o.songPositions('s1', at(3))).toEqual([]);
++    expect(o.songPositions('s1', at(2))).toEqual([]);
++    expect(o.songPositions('s1', at(5))).toEqual([at(3)]);
++    expect(o.songPositions('s1', at(5), ['a'])).toEqual([at(3)]);
++  });
++});
++
++describe('pieces of a source window', () => {
++  // Seconds, in flicks; the double plays s1 16–24 at song 16–24 and again at
++  // 24–32, and s1 24 on from song 32.
++  const sec = 705_600_000n;
++  const secs = (from: bigint, to: bigint): SourceRange => ({ start: from * sec, end: to * sec });
++  const a = s1({ start: 0n });
++  const doubledSecs: Drafts = { a, repeat: s1(secs(16n, 24n), { segment: 'a', position: 24n * sec }) };
++  const song = (pieces: ReturnType<typeof songPieces>, unit = sec) => pieces.map((p) => [p.songStart / unit, p.songEnd / unit]);
++
++  it('plays a window across a double in each pass', () => {
++    const o = order(doubledSecs, { s1: 30n * sec });
++    const pieces = songPieces(o, 's1', 10n * sec, 30n * sec);
++    expect(song(pieces)).toEqual([
++      [10n, 24n],
++      [24n, 32n],
++      [32n, 38n],
++    ]);
++    expect(pieces.map((p) => p.sourceStart / sec)).toEqual([10n, 16n, 24n]);
++    expect(pieces.map((p) => p.segment)).toEqual(['a', 'repeat', 'a']);
++    const frames = songPieces(o, 's1', 10n * 48000n, 30n * 48000n, { rate: 48000 });
++    expect(song(frames, 48000n)).toEqual(song(pieces));
++  });
++
++  it('keeps a window tagged only: to its pass, and one naming a pass that is gone nowhere', () => {
++    const o = order(doubledSecs, { s1: 24n * sec });
++    expect(song(songPieces(o, 's1', 16n * sec, 24n * sec, { only: ['repeat'] }))).toEqual([[24n, 32n]]);
++    expect(songPieces(o, 's1', 16n * sec, 24n * sec, { only: ['gone'] })).toEqual([]);
++  });
++
++  it('plays a window across a cut on either side of it', () => {
++    const o = order({ a, cut: removal('a', secs(20n, 26n)) }, { s1: 30n * sec });
++    const pieces = songPieces(o, 's1', 10n * sec, 30n * sec);
++    expect(song(pieces)).toEqual([
++      [10n, 20n],
++      [20n, 24n],
++    ]);
++    expect(pieces.map((p) => p.sourceStart / sec)).toEqual([10n, 26n]);
++  });
++
++  it('plays a window a cut takes whole nowhere', () => {
++    const o = order({ a, cut: removal('a', secs(8n, 32n)) }, { s1: 36n * sec });
++    expect(songPieces(o, 's1', 10n * sec, 30n * sec)).toEqual([]);
++    expect(song(songPieces(o, 's1', 34n * sec, 36n * sec))).toEqual([[10n, 12n]]);
++  });
++
++  it("plays a spliced source's window there, and later windows later by its length", () => {
++    const ipad = '20260101-100000-tablet';
++    const o = order({ a, b: plain(ipad, secs(0n, 4n), { segment: 'a', position: 20n * sec }) }, { s1: 30n * sec });
++    expect(song(songPieces(o, ipad, 0n, 4n * sec))).toEqual([[20n, 24n]]);
++    expect(song(songPieces(o, 's1', 20n * sec, 30n * sec))).toEqual([[24n, 34n]]);
++  });
++
++  it('plays a window in a sped-up segment in less song time', () => {
++    const spedUp: Drafts = { a, x1: { ...replacement([entry('a', 's1', secs(20n, 30n))]), tempo: frac(240n), speed: frac(2n) } };
++    const o = order(spedUp, { s1: 30n * sec });
++    expect(song(songPieces(o, 's1', 10n * sec, 30n * sec))).toEqual([
++      [10n, 20n],
++      [20n, 25n],
++    ]);
++    expect(song(songPieces(o, 's1', 10n * 48000n, 30n * 48000n, { rate: 48000 }), 48000n)).toEqual([
++      [10n, 20n],
++      [20n, 25n],
++    ]);
++  });
++
++  it('plays a window with no length where its start does, once', () => {
++    const o = order(doubledSecs, { s1: 30n * sec });
++    expect(songPieces(o, 's1', 18n * sec, 18n * sec).map((p) => [p.songStart / sec, p.songEnd / sec])).toEqual([[18n, 18n]]);
++  });
++
++  it('shows a marker on material that plays twice in each pass', () => {
++    expect(order(doubledSecs, { s1: 30n * sec }).songPositions('s1', 18n * sec)).toEqual([18n * sec, 26n * sec]);
++  });
++
++  it('gives the tempo and meter of the stretch a song position falls in', () => {
++    const outro = {
++      ...plain('20260101-110000-phone', secs(0n, 8n), { segment: 'a', position: 20n * sec }),
++      tempo: frac(90n),
++      meter: { numerator: 3, denominator: 4 },
++    };
++    const o = order({ a: s1(secs(0n, 40n)), outro });
++    const settings = (p: bigint) => {
++      const s = o.stretchAt(p * sec)!;
++      return [s.tempo.numerator, s.meter.numerator, s.meter.denominator];
++    };
++    expect([10n, 22n, 30n].map(settings)).toEqual([
++      [120n, 4, 4],
++      [90n, 3, 4],
++      [120n, 4, 4],
++    ]);
++  });
++});
+diff --git a/src/package/time.ts b/src/package/time.ts
+new file mode 100644
+index 00000000..7cc23d5d
+--- /dev/null
++++ b/src/package/time.ts
+@@ -0,0 +1,1278 @@
++import { FLICKS_PER_SECOND } from './flicks.js';
++
++// A song package's time, as the Field app orders it (docs/project-model.md
++// "Song packages"). time/ holds one record a file: an addition puts a range
++// of a source into the song, or, as a replacement, plays material other
++// segments held in their place, and a removal takes a range out of a
++// segment. The song is the stretches those records make, in order: each a
++// range of a source that one segment plays whole at its tempo, meter, and
++// speed. Positions are whole flicks, tempos and speeds exact fractions, and
++// every quotient rounds once by the package's one rule, in bigints, so this
++// computes exactly the numbers the app does.
++
++export interface Fraction {
++  numerator: bigint;
++  denominator: bigint;
++}
++
++export interface Meter {
++  numerator: number;
++  denominator: number;
++}
++
++// [start, end) on a source; an end left out plays on to the source's extent.
++export interface SourceRange {
++  start: bigint;
++  end?: bigint | undefined;
++}
++
++// Where `segment`'s `position` on its source begins, or with side 'upTo',
++// where it ends.
++export interface SegmentPosition {
++  segment: string;
++  position: bigint;
++}
++
++export type Side = 'from' | 'upTo';
++
++export type Anchor = 'start' | SegmentPosition;
++
++// What a replacement plays in place of `segment`: `range` of `source`, with
++// the segments the material played in before it, oldest first, in `chain`.
++export interface Entry {
++  segment: string;
++  source: string;
++  range: SourceRange;
++  chain: string[];
++}
++
++export interface Addition {
++  type: 'addition';
++  id: string;
++  material: { source: string; range: SourceRange } | { replaces: Entry[] };
++  at?: Anchor | undefined;
++  tempo: Fraction; // quarter notes a minute, as heard
++  meter: Meter;
++  downbeat?: bigint | undefined; // a position on the source where a bar begins
++  speed: Fraction;
++  keepsPitch: boolean;
++}
++
++export interface Removed {
++  segment: string;
++  range: SourceRange;
++  chain: string[];
++}
++
++export interface Removal {
++  type: 'removal';
++  id: string;
++  removes: Removed[];
++}
++
++export type TimeRecord = Addition | Removal;
++
++// One stretch of the song: a range of a source one segment plays whole.
++export interface Stretch {
++  segment: string;
++  entry: number; // its place in the segment's replaces, 0 for a plain addition
++  source: string;
++  sourceStart: bigint;
++  sourceEnd: bigint;
++  songStart: bigint;
++  songLength: bigint;
++  tempo: Fraction;
++  meter: Meter;
++  downbeat: bigint;
++  speed: Fraction;
++  keepsPitch: boolean;
++}
++
++// MARK: Numbers
++
++const I64_MIN = -(1n << 63n);
++const I64_MAX = (1n << 63n) - 1n;
++const I128_MIN = -(1n << 127n);
++const I128_MAX = (1n << 127n) - 1n;
++const fits64 = (x: bigint) => x >= I64_MIN && x <= I64_MAX;
++const fits128 = (x: bigint) => x >= I128_MIN && x <= I128_MAX;
++const big = (a: bigint, b: bigint) => (a > b ? a : b);
++const small = (a: bigint, b: bigint) => (a < b ? a : b);
++const F = BigInt(FLICKS_PER_SECOND);
++
++// The app multiplies in 128 bits and gives up where a step passes them, so
++// these do too.
++function product128(a: bigint, b: bigint): bigint | undefined {
++  const p = a * b;
++  return fits128(p) ? p : undefined;
++}
++
++function floorQuotient(n: bigint, d: bigint): bigint {
++  const q = n / d;
++  return n % d < 0n ? q - 1n : q;
++}
++
++function ceilingQuotient(n: bigint, d: bigint): bigint {
++  const q = n / d;
++  return n % d > 0n ? q + 1n : q;
++}
++
++// n / d to the nearest whole number, a half rounding up, as
++// floor((2n + d) / 2d) with floor division, negatives included; undefined
++// where d isn't positive or a step passes 128 bits.
++export function roundedQuotient(n: bigint, d: bigint): bigint | undefined {
++  if (d <= 0n) return undefined;
++  const top = 2n * n + d;
++  const bottom = 2n * d;
++  if (!fits128(2n * n) || !fits128(top) || !fits128(bottom)) return undefined;
++  return floorQuotient(top, bottom);
++}
++
++// value × ratio by the one rule, or undefined where 64 bits can't hold it.
++function scaled(value: bigint, ratio: Fraction): bigint | undefined {
++  const p = product128(value, ratio.numerator);
++  const r = p === undefined ? undefined : roundedQuotient(p, ratio.denominator);
++  return r !== undefined && fits64(r) ? r : undefined;
++}
++
++function gcd(a: bigint, b: bigint): bigint {
++  let [x, y] = [a < 0n ? -a : a, b < 0n ? -b : b];
++  while (y !== 0n) [x, y] = [y, x % y];
++  return x;
++}
++
++// A stored fraction's parts are each below 2³¹.
++const FRACTION_LIMIT = 1n << 31n;
++
++export const ONE: Fraction = { numerator: 1n, denominator: 1n };
++export const DEFAULT_TEMPO: Fraction = { numerator: 120n, denominator: 1n };
++export const FOUR_FOUR: Meter = { numerator: 4, denominator: 4 };
++
++const isOne = (f: Fraction) => f.numerator === f.denominator;
++const inverted = (f: Fraction): Fraction => ({ numerator: f.denominator, denominator: f.numerator });
++
++// The exact product, as a placement's speed times its segment's, or
++// undefined past 64 bits, which two stored fractions never reach.
++export function fractionProduct(a: Fraction, b: Fraction): Fraction | undefined {
++  const first = gcd(a.numerator, b.denominator);
++  const second = gcd(b.numerator, a.denominator);
++  const n = (a.numerator / first) * (b.numerator / second);
++  const d = (a.denominator / second) * (b.denominator / first);
++  return fits64(n) && fits64(d) ? { numerator: n, denominator: d } : undefined;
++}
++
++// The value a decimal or a p/q spells, exactly, read from its digits and
++// never through a float; undefined where it isn't above zero or a part
++// passes 128 bits.
++function exactValue(text: string): [bigint, bigint] | undefined {
++  const ratio = /^([0-9]+)\/([0-9]+)$/.exec(text);
++  if (ratio !== null) {
++    const [n, d] = [BigInt(ratio[1]!), BigInt(ratio[2]!)];
++    return fits128(n) && fits128(d) && n > 0n && d > 0n ? [n, d] : undefined;
++  }
++  const m = /^\+?([0-9]*)(?:\.([0-9]*))?(?:[eE]([-+]?[0-9]+))?$/.exec(text);
++  if (m === null) return undefined;
++  const exponent = m[3] === undefined ? 0n : BigInt(m[3]);
++  if (!fits64(exponent)) return undefined;
++  const fraction = m[2] ?? '';
++  const places = BigInt(fraction.length) - exponent;
++  if (!fits64(places)) return undefined;
++  let digits = (m[1]! + fraction).replace(/^0+/, '');
++  let p = places;
++  // Zeros at the end of what's past the point change nothing.
++  while (p > 0n && digits.endsWith('0')) {
++    digits = digits.slice(0, -1);
++    p -= 1n;
++  }
++  if (digits === '' || p > 38n || p < -38n) return undefined;
++  let n = BigInt(digits);
++  if (!fits128(n)) return undefined;
++  let d = 1n;
++  for (let k = 0n; k < (p < 0n ? -p : p); k++) {
++    if (p > 0n) d *= 10n;
++    else {
++      n *= 10n;
++      if (!fits128(n)) return undefined;
++    }
++  }
++  return [n, d];
++}
++
++// A tempo or speed as a file spells it, `1.3` or `10/13`; a value no
++// fraction with parts under 2³¹ holds exactly reads as absent.
++export function parseFraction(text: string): Fraction | undefined {
++  const exact = exactValue(text);
++  if (exact === undefined) return undefined;
++  const divisor = gcd(exact[0], exact[1]);
++  const [n, d] = [exact[0] / divisor, exact[1] / divisor];
++  return n < FRACTION_LIMIT && d < FRACTION_LIMIT ? { numerator: n, denominator: d } : undefined;
++}
++
++// MARK: Ids
++
++// Whether id `a` comes before `b` in the order the app takes as the order
++// things were made: by the stamp and device as text, then a trailing -n as a
++// number, with none counting as 1, then the whole id as text.
++export function idBefore(a: string, b: string): boolean {
++  const split = (id: string): [string, string] => {
++    const m = /^(.*[0-9]{8}-[0-9]{6}-[^-]+)-0*([0-9]+)$/.exec(id);
++    return m !== null ? [m[1]!, m[2]!] : [id, '1'];
++  };
++  const [ab, an] = split(a);
++  const [bb, bn] = split(b);
++  if (ab !== bb) return ab < bb;
++  if (an.length !== bn.length) return an.length < bn.length;
++  if (an !== bn) return an < bn;
++  return a < b;
++}
++
++const idOrder = (a: string, b: string) => (idBefore(a, b) ? -1 : idBefore(b, a) ? 1 : 0);
++const sortedIds = (ids: Iterable<string>) => [...ids].sort(idOrder);
++
++// The first of `xs` that nothing after it beats, and the first that
++// nothing beats, as the app's max and min pick among equals.
++function maxBy<T>(xs: readonly T[], less: (a: T, b: T) => boolean): T | undefined {
++  let result: T | undefined;
++  xs.forEach((x, i) => {
++    if (i === 0 || less(result as T, x)) result = x;
++  });
++  return result;
++}
++
++function minBy<T>(xs: readonly T[], less: (a: T, b: T) => boolean): T | undefined {
++  let result: T | undefined;
++  xs.forEach((x, i) => {
++    if (i === 0 || less(x, result as T)) result = x;
++  });
++  return result;
++}
++
++function namesBefore(a: readonly string[], b: readonly string[]): boolean {
++  for (let i = 0; i < Math.min(a.length, b.length); i++) {
++    if (idBefore(a[i]!, b[i]!)) return true;
++    if (idBefore(b[i]!, a[i]!)) return false;
++  }
++  return a.length < b.length;
++}
++
++// MARK: Reading records
++
++type Yaml = Record<string, unknown>;
++
++const has = (data: Yaml, key: string) => Object.prototype.hasOwnProperty.call(data, key);
++const asMap = (v: unknown): Yaml => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Yaml) : {});
++const items = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
++
++// Any scalar as text, as the app reads a name: a number written plain keeps
++// its digits.
++function text(v: unknown): string | undefined {
++  if (typeof v === 'string') return v;
++  if (typeof v === 'number' || typeof v === 'bigint' || typeof v === 'boolean') return String(v);
++  return undefined;
++}
++
++// A whole number of flicks. A YAML reader that keeps integers as bigints
++// keeps every one exact; a plain number is exact up to 2⁵³.
++function int64(v: unknown): bigint | undefined {
++  if (typeof v === 'bigint') return fits64(v) ? v : undefined;
++  if (typeof v === 'number' && Number.isInteger(v) && Math.abs(v) < 2 ** 63) return BigInt(v);
++  return undefined;
++}
++
++function integer(v: unknown): number | undefined {
++  const n = int64(v);
++  return n !== undefined && n >= BigInt(Number.MIN_SAFE_INTEGER) && n <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(n) : undefined;
++}
++
++function fractionOf(v: unknown): Fraction | undefined {
++  const t = typeof v === 'string' || typeof v === 'number' || typeof v === 'bigint' ? String(v) : undefined;
++  return t === undefined ? undefined : parseFraction(t);
++}
++
++const bool = (v: unknown): boolean | undefined => (typeof v === 'boolean' ? v : undefined);
++
++// [start, end] or [start], neither before 0 and the end not before the
++// start.
++function rangeOf(v: unknown): SourceRange | undefined {
++  const xs = items(v);
++  if (xs.length < 1 || xs.length > 2) return undefined;
++  const start = int64(xs[0]);
++  if (start === undefined || start < 0n) return undefined;
++  if (xs.length === 1) return { start };
++  const end = int64(xs[1]);
++  return end !== undefined && end >= start ? { start, end } : undefined;
++}
++
++function anchorOf(v: unknown): Anchor | undefined {
++  if (v === undefined) return undefined;
++  if (text(v) === 'start') return 'start';
++  const m = asMap(v);
++  const segment = text(m['segment']);
++  const position = int64(m['position']);
++  return segment !== undefined && position !== undefined && position >= 0n ? { segment, position } : undefined;
++}
++
++function meterOf(v: unknown): Meter | undefined {
++  const m = asMap(v);
++  const numerator = integer(m['numerator']);
++  const denominator = integer(m['denominator']);
++  return numerator !== undefined && denominator !== undefined && numerator > 0 && denominator > 0 ? { numerator, denominator } : undefined;
++}
++
++const chainOf = (v: unknown): string[] => items(v).flatMap((x) => text(x) ?? []);
++
++function entryOf(v: unknown): Entry | undefined {
++  const m = asMap(v);
++  const segment = text(m['segment']);
++  const source = text(m['source']);
++  const range = rangeOf(m['range']);
++  return segment !== undefined && source !== undefined && range !== undefined
++    ? { segment, source, range, chain: chainOf(m['chain']) }
++    : undefined;
++}
++
++function removedOf(v: unknown): Removed | undefined {
++  const m = asMap(v);
++  const segment = text(m['segment']);
++  const range = rangeOf(m['range']);
++  return segment !== undefined && range !== undefined ? { segment, range, chain: chainOf(m['chain']) } : undefined;
++}
++
++// An id that is a plain file name; anything else drops.
++const isSafeId = (id: string) => id !== '' && !id.includes('/') && !id.includes('\\') && id !== '.' && id !== '..';
++
++// One time/<id>.yaml, read as the app reads it, leniently: a bad value
++// reads as its default, and a record without what its type needs reads as
++// absent, undefined here. A type the app doesn't know could change what
++// the song plays, so the app opens such a song read-only; that is the
++// error.
++export function parseTimeRecord(id: string, data: Record<string, unknown>): TimeRecord | { error: string } | undefined {
++  if (!isSafeId(id)) return undefined;
++  const type = has(data, 'type') ? (text(data['type']) ?? '') : 'addition';
++  if (type === 'removal') {
++    const removes = has(data, 'removes')
++      ? items(data['removes']).flatMap((x) => removedOf(x) ?? [])
++      : [removedOf(data)].flatMap((x) => x ?? []);
++    return removes.length > 0 ? { type: 'removal', id, removes } : undefined;
++  }
++  if (type !== 'addition') return { error: `is of type ${JSON.stringify(type)}, which the Field app opens read-only` };
++  let material: Addition['material'];
++  const source = text(data['source']);
++  const range = rangeOf(data['range']);
++  if (Array.isArray(data['replaces'])) material = { replaces: data['replaces'].flatMap((x) => entryOf(x) ?? []) };
++  else if (source !== undefined && range !== undefined) material = { source, range };
++  else return undefined;
++  const downbeat = int64(data['downbeat']);
++  return {
++    type: 'addition',
++    id,
++    material,
++    at: anchorOf(data['at']),
++    tempo: fractionOf(data['tempo']) ?? DEFAULT_TEMPO,
++    meter: meterOf(data['meter']) ?? FOUR_FOUR,
++    downbeat: downbeat !== undefined && downbeat >= 0n ? downbeat : undefined,
++    speed: fractionOf(data['speed']) ?? ONE,
++    keepsPitch: bool(data['keeps_pitch']) ?? true,
++  };
++}
++
++// What a song with no time/ files plays: one addition `a` of source `s1`,
++// from the start and on to its extent, at the song's tempo, in quarter
++// notes, and meter.
++export function defaultTime(tempo: Fraction = DEFAULT_TEMPO, meter: Meter = FOUR_FOUR): TimeRecord[] {
++  return [
++    {
++      type: 'addition',
++      id: 'a',
++      material: { source: 's1', range: { start: 0n } },
++      at: 'start',
++      tempo,
++      meter,
++      speed: ONE,
++      keepsPitch: true,
++    },
++  ];
++}
++
++// MARK: Stretches
++
++// Where in the song `position`, on the stretch's range, plays.
++export function songPositionOf(s: Stretch, position: bigint): bigint {
++  const offset = scaled(position - s.sourceStart, inverted(s.speed)) ?? s.songLength;
++  return s.songStart + small(offset, s.songLength);
++}
++
++// The position on the stretch's source that plays at `songPosition`.
++export function sourcePositionOf(s: Stretch, songPosition: bigint): bigint {
++  const offset = scaled(songPosition - s.songStart, s.speed) ?? s.sourceEnd - s.sourceStart;
++  return small(s.sourceStart + offset, big(s.sourceEnd - 1n, s.sourceStart));
++}
++
++// MARK: Who plays each position
++
++interface Time {
++  additions: Map<string, Addition>;
++  removals: Map<string, Removal>;
++}
++
++// A range one segment plays: a plain addition's, or one replacement entry's.
++interface Pass {
++  segment: string;
++  entry: number;
++  source: string;
++  start: bigint;
++  end: bigint;
++  // The names it replaces, oldest first, ending in its entry's segment;
++  // empty for a plain addition.
++  path: string[];
++}
++
++// A range a name can be read over: a pass of its own, or, for a name only a
++// chain or an entry's segment holds, that entry's range.
++interface NameRange {
++  source: string;
++  start: bigint;
++  end: bigint;
++  pass: number | undefined;
++}
++
++const holds = (h: NameRange, position: bigint, side: Side) =>
++  side === 'from' ? h.start <= position && position < h.end : h.start < position && position <= h.end;
++const distance = (h: NameRange, position: bigint) => big(big(h.start - position, position - h.end), 0n);
++
++interface TreeNode {
++  name: string;
++  pass: number | undefined;
++  parent: number | undefined;
++  children: number[];
++  removed: boolean;
++}
++
++// A range of a source across which nothing changes. The passes covering it
++// form trees: a root is a plain addition, or a name only a chain holds, and
++// each replacement's entry hangs under what it replaces, so a link a chain
++// names reads the same with its own record here or gone.
++class Cell {
++  readonly nodes: TreeNode[] = [];
++  readonly nodeByPass = new Map<number, number>();
++
++  constructor(
++    readonly start: bigint,
++    readonly end: bigint,
++  ) {}
++
++  add(name: string, pass: number | undefined, parent: number | undefined): number {
++    this.nodes.push({ name, pass, parent, children: [], removed: false });
++    const index = this.nodes.length - 1;
++    if (parent !== undefined) this.nodes[parent]!.children.push(index);
++    if (pass !== undefined) this.nodeByPass.set(pass, index);
++    return index;
++  }
++
++  // What plays what `node` holds: a replacement always beats what it
++  // replaces, so of those nothing here replaces, the highest id wins, and
++  // of one replacement's entries the first; where none is here, the root.
++  // Every name in a tree resolves to that head.
++  head(node: number): number {
++    const root = this.root(node);
++    return this.winner(root, () => true) ?? root;
++  }
++
++  root(node: number): number {
++    let root = node;
++    for (let p = this.nodes[root]!.parent; p !== undefined; p = this.nodes[root]!.parent) root = p;
++    return root;
++  }
++
++  winner(root: number, included: (node: number) => boolean): number | undefined {
++    const accepted: number[] = [];
++    const pending = [...this.nodes[root]!.children];
++    for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
++      pending.push(...this.nodes[node]!.children);
++      if (this.nodes[node]!.pass !== undefined && included(node)) accepted.push(node);
++    }
++    const replaced = new Set<number>();
++    for (const node of accepted) {
++      for (let at = this.nodes[node]!.parent; at !== undefined && at !== root; at = this.nodes[at]!.parent) replaced.add(at);
++    }
++    return maxBy(
++      accepted.filter((n) => !replaced.has(n)),
++      (a, b) => {
++        const [x, y] = [this.nodes[a]!, this.nodes[b]!];
++        return x.name !== y.name ? idBefore(x.name, y.name) : (x.pass ?? 0) > (y.pass ?? 0);
++      },
++    );
++  }
++
++  // Id order, and of one name's nodes, the one made first.
++  private idBefore(a: number, b: number): boolean {
++    const [x, y] = [this.nodes[a]!.name, this.nodes[b]!.name];
++    return x !== y ? idBefore(x, y) : a < b;
++  }
++
++  // The nodes under `root` in the order they're taken to arrive: in id
++  // order, each after what it replaces.
++  arrivalOrder(root: number): number[] {
++    const order: number[] = [];
++    const ready = [...this.nodes[root]!.children];
++    while (ready.length > 0) {
++      const next = minBy(
++        ready.map((_, i) => i),
++        (i, j) => this.idBefore(ready[i]!, ready[j]!),
++      )!;
++      const [node] = ready.splice(next, 1);
++      order.push(node!);
++      ready.push(...this.nodes[node!]!.children);
++    }
++    return order;
++  }
++
++  // The names from the tree's root down to `node`, itself included.
++  path(node: number): string[] {
++    const names = [this.nodes[node]!.name];
++    for (let p = this.nodes[node]!.parent; p !== undefined; p = this.nodes[p]!.parent) names.unshift(this.nodes[p]!.name);
++    return names;
++  }
++}
++
++// Where a name falls: the pass that plays its material, and the position on
++// that pass.
++interface Place {
++  pass: number;
++  position: bigint;
++  cellStart: bigint;
++}
++
++type Placing = { kind: 'start' } | { kind: 'inside'; pass: number; position: bigint } | { kind: 'loose' };
++
++type Extent = (source: string) => bigint | undefined;
++
++function push<K, V>(map: Map<K, V[]>, key: K, value: V) {
++  const list = map.get(key);
++  if (list === undefined) map.set(key, [value]);
++  else list.push(value);
++}
++
++const compareBig = (a: bigint, b: bigint) => (a < b ? -1 : a > b ? 1 : 0);
++
++// Which segment plays each position of each source: the highest id among
++// the replacements that name a position, through chains, with each removal
++// marking what it names.
++class Coverage {
++  readonly passes: Pass[] = [];
++  readonly passesBySegment = new Map<string, number[]>();
++  private readonly nameRanges = new Map<string, NameRange[]>();
++  private readonly cellsBySource = new Map<string, Cell[]>();
++
++  constructor(time: Time, extent: Extent) {
++    const add = (id: string, entry: number, source: string, range: SourceRange, path: string[]) => {
++      const end = big(range.start, range.end ?? extent(source) ?? range.start);
++      this.passes.push({ segment: id, entry, source, start: range.start, end, path });
++      push(this.passesBySegment, id, this.passes.length - 1);
++    };
++    for (const id of sortedIds(time.additions.keys())) {
++      const material = time.additions.get(id)!.material;
++      if ('source' in material) add(id, 0, material.source, material.range, []);
++      else material.replaces.forEach((e, i) => add(id, i, e.source, e.range, [...e.chain, e.segment]));
++    }
++    // A name's own passes come first, in list order, so a name that doesn't
++    // say which pass means the first entry that plays the position.
++    this.passes.forEach((p, i) => push(this.nameRanges, p.segment, { source: p.source, start: p.start, end: p.end, pass: i }));
++    for (const p of this.passes) {
++      for (const name of p.path) push(this.nameRanges, name, { source: p.source, start: p.start, end: p.end, pass: undefined });
++    }
++    this.buildCells(time);
++    for (const id of sortedIds(time.removals.keys())) {
++      for (const removed of time.removals.get(id)!.removes) this.apply(removed);
++    }
++  }
++
++  private buildCells(time: Time) {
++    const boundaries = new Map<string, Set<bigint>>();
++    const onSource = new Map<string, number[]>();
++    const mark = (source: string, position: bigint) => {
++      const set = boundaries.get(source);
++      if (set === undefined) boundaries.set(source, new Set([position]));
++      else set.add(position);
++    };
++    this.passes.forEach((p, i) => {
++      if (p.start >= p.end) return;
++      mark(p.source, p.start);
++      mark(p.source, p.end);
++      push(onSource, p.source, i);
++    });
++    const markIn = (position: bigint, segment: string) => {
++      for (const h of this.nameRanges.get(segment) ?? []) if (h.start < position && position < h.end) mark(h.source, position);
++    };
++    for (const a of time.additions.values()) if (a.at !== undefined && a.at !== 'start') markIn(a.at.position, a.at.segment);
++    for (const r of time.removals.values()) {
++      for (const removed of r.removes) {
++        markIn(removed.range.start, removed.segment);
++        if (removed.range.end !== undefined) markIn(removed.range.end, removed.segment);
++      }
++    }
++    for (const [source, points] of boundaries) {
++      const sorted = [...points].sort(compareBig);
++      const covering = onSource.get(source) ?? [];
++      const cells: Cell[] = [];
++      for (let k = 0; k + 1 < sorted.length; k++) {
++        const [start, end] = [sorted[k]!, sorted[k + 1]!];
++        const here = covering.filter((i) => this.passes[i]!.start <= start && end <= this.passes[i]!.end);
++        if (here.length > 0) cells.push(this.cell(start, end, here));
++      }
++      this.cellsBySource.set(source, cells);
++    }
++  }
++
++  private cell(start: bigint, end: bigint, covering: number[]): Cell {
++    const cell = new Cell(start, end);
++    for (const i of covering) if (this.passes[i]!.path.length === 0) cell.add(this.passes[i]!.segment, i, undefined);
++    // The highest id first, so a cycle of replacements breaks at its
++    // highest id, and one replacement's entries in their list's order.
++    const replacing = covering
++      .filter((i) => this.passes[i]!.path.length > 0)
++      .sort((x, y) => {
++        const [a, b] = [this.passes[x]!, this.passes[y]!];
++        return a.segment !== b.segment ? (idBefore(b.segment, a.segment) ? -1 : 1) : a.entry - b.entry;
++      });
++    const placing = new Set<number>();
++    for (const i of replacing) this.place(i, covering, cell, placing);
++    return cell;
++  }
++
++  // Hangs a replacement's entry under the node its path ends in, making a
++  // node with no pass for each link that isn't here. What says where a name
++  // sits goes first: the name's own entries, and for the name a path starts
++  // from, each entry whose chain holds it below its root.
++  private place(index: number, covering: number[], cell: Cell, placing: Set<number>) {
++    if (cell.nodeByPass.has(index) || placing.has(index)) return;
++    placing.add(index);
++    let current: number | undefined;
++    for (const name of this.passes[index]!.path) {
++      for (const other of covering) {
++        const o = this.passes[other]!;
++        if (o.path.length === 0) continue;
++        const holdsName = current === undefined && o.path.slice(1).includes(name);
++        if (o.segment === name || holdsName) this.place(other, covering, cell, placing);
++      }
++      if (current !== undefined) {
++        const parent = current;
++        current = cell.nodes[parent]!.children.find((c) => cell.nodes[c]!.name === name) ?? cell.add(name, undefined, parent);
++      } else {
++        current = this.nodeNamed(name, cell) ?? cell.add(name, undefined, undefined);
++      }
++    }
++    cell.add(this.passes[index]!.segment, index, current);
++    placing.delete(index);
++  }
++
++  // The first entry of `name` in the cell, or where only chains hold it,
++  // the one under the lowest root.
++  private nodeNamed(name: string, cell: Cell): number | undefined {
++    for (const pass of this.passesBySegment.get(name) ?? []) {
++      const node = cell.nodeByPass.get(pass);
++      if (node !== undefined) return node;
++    }
++    const named = cell.nodes.flatMap((n, i) => (n.name === name ? [i] : []));
++    return minBy(named, (a, b) => namesBefore(cell.path(a), cell.path(b)));
++  }
++
++  private nodeAtPath(path: string[], cell: Cell): number | undefined {
++    let current = path.length > 0 ? this.nodeNamed(path[0]!, cell) : undefined;
++    for (const name of path.slice(1)) {
++      if (current === undefined) return undefined;
++      current = cell.nodes[current]!.children.find((c) => cell.nodes[c]!.name === name);
++    }
++    return current;
++  }
++
++  // Marks the node a removal names in each cell of its range, in the first
++  // of the name's ranges that holds the cell. Where a replacement wins that
++  // node, the replacement still plays.
++  private apply(removed: Removed) {
++    const taken = new Map<string, Set<bigint>>();
++    for (const span of this.nameRanges.get(removed.segment) ?? []) {
++      const lower = big(span.start, removed.range.start);
++      const upper = removed.range.end === undefined ? span.end : small(span.end, removed.range.end);
++      for (const cell of this.cellsBySource.get(span.source) ?? []) {
++        if (!(lower <= cell.start && cell.end <= upper) || taken.get(span.source)?.has(cell.start)) continue;
++        const node =
++          removed.chain.length > 0
++            ? this.nodeAtPath([...removed.chain, removed.segment], cell)
++            : ((span.pass === undefined ? undefined : cell.nodeByPass.get(span.pass)) ?? this.nodeNamed(removed.segment, cell));
++        if (node === undefined) continue;
++        cell.nodes[node]!.removed = true;
++        const set = taken.get(span.source);
++        if (set === undefined) taken.set(span.source, new Set([cell.start]));
++        else set.add(cell.start);
++      }
++    }
++  }
++
++  cellsOf(pass: Pass): Cell[] {
++    const cells = this.cellsBySource.get(pass.source);
++    const first = this.cellIndex(pass.source, pass.start);
++    if (pass.start >= pass.end || cells === undefined || first === undefined) return [];
++    let end = cells.findIndex((c, i) => i >= first && c.end > pass.end);
++    if (end < 0) end = cells.length;
++    return cells.slice(first, end);
++  }
++
++  private cellIndex(source: string, position: bigint): number | undefined {
++    const cells = this.cellsBySource.get(source);
++    if (cells === undefined) return undefined;
++    let [low, high] = [0, cells.length];
++    while (low < high) {
++      const middle = (low + high) >> 1;
++      if (cells[middle]!.end <= position) low = middle + 1;
++      else high = middle;
++    }
++    return low < cells.length && cells[low]!.start <= position ? low : undefined;
++  }
++
++  plays(pass: number, cell: Cell): boolean {
++    const node = cell.nodeByPass.get(pass);
++    return node !== undefined && cell.head(node) === node && !cell.nodes[node]!.removed;
++  }
++
++  // Where `name` falls, on `side` of its position, resolved through
++  // replacements. A position past what its segment holds reads at the
++  // nearest end of it.
++  placeOf(name: SegmentPosition, side: Side): Place | undefined {
++    const list = this.nameRanges.get(name.segment) ?? [];
++    const span =
++      list.find((h) => holds(h, name.position, side)) ?? minBy(list, (a, b) => distance(a, name.position) < distance(b, name.position));
++    if (span === undefined) return undefined;
++    const position = small(big(name.position, span.start), span.end);
++    if (span.start >= span.end) {
++      return span.pass === undefined ? undefined : { pass: span.pass, position: span.start, cellStart: span.start };
++    }
++    const readsFrom = side === 'from' ? position < span.end : position === span.start;
++    return this.placeOn(span, name.segment, readsFrom ? position : position - 1n, position);
++  }
++
++  // Where an only: tag of `name` falls at a position on a source. It has to
++  // hold that position: the very end of what it holds counts, and nothing
++  // past it.
++  placeNaming(name: string, source: string, position: bigint): Place | undefined {
++    const list = (this.nameRanges.get(name) ?? []).filter((h) => h.source === source && h.start < h.end);
++    const reaching = list.find((h) => holds(h, position, 'from'));
++    if (reaching !== undefined) return this.placeOn(reaching, name, position, position);
++    const ending = list.find((h) => h.end === position);
++    return ending === undefined ? undefined : this.placeOn(ending, name, position - 1n, position);
++  }
++
++  private placeOn(span: NameRange, name: string, probe: bigint, position: bigint): Place | undefined {
++    const index = this.cellIndex(span.source, probe);
++    const cell = index === undefined ? undefined : this.cellsBySource.get(span.source)![index]!;
++    if (cell === undefined) return undefined;
++    const node = (span.pass === undefined ? undefined : cell.nodeByPass.get(span.pass)) ?? this.nodeNamed(name, cell);
++    const pass = node === undefined ? undefined : cell.nodes[cell.head(node)]!.pass;
++    return pass === undefined ? undefined : { pass, position, cellStart: cell.start };
++  }
++
++  // Where an addition plays in the song's order.
++  placing(id: string, addition: Addition): Placing {
++    if (addition.at === 'start') return { kind: 'start' };
++    if (addition.at !== undefined) {
++      const place = this.placeOf(addition.at, 'from');
++      return place === undefined ? { kind: 'loose' } : { kind: 'inside', pass: place.pass, position: place.position };
++    }
++    const entries = this.passesBySegment.get(id) ?? [];
++    const firstEntry = entries[0];
++    if (firstEntry === undefined || this.passes[firstEntry]!.path.length === 0) return { kind: 'loose' };
++    const first = entries.find((i) => this.passes[i]!.start < this.passes[i]!.end);
++    if (first === undefined) {
++      // Every range ends where it starts, as open ranges a shrinking extent
++      // reached do, so no cell holds one: it stands where what its first
++      // entry names stands, from the newest link back.
++      const entry = this.passes[firstEntry]!;
++      for (let link = entry.path.length - 1; link >= 0; link--) {
++        const pass = this.passReaching(entry.path[link]!, entry.path.slice(0, link), entry.source, entry.start);
++        if (pass !== undefined) return { kind: 'inside', pass, position: entry.start };
++      }
++      return { kind: 'loose' };
++    }
++    const p = this.passes[first]!;
++    const index = this.cellIndex(p.source, p.start);
++    const cell = index === undefined ? undefined : this.cellsBySource.get(p.source)![index]!;
++    const node = cell?.nodeByPass.get(first);
++    const place = cell === undefined || node === undefined ? undefined : this.playedBefore(node, cell, p.source);
++    return place === undefined ? { kind: 'loose' } : { kind: 'inside', pass: place, position: p.start };
++  }
++
++  // The pass a replacement without an at plays in: what played its first
++  // position before it, the newest replacement there of those that arrive
++  // before it, so overlapping replacements keep the material in order, or
++  // else what it replaces. Where that link's record is gone, the same
++  // question is asked of the link.
++  private playedBefore(node: number, cell: Cell, source: string): number | undefined {
++    const parent = cell.nodes[node]!.parent;
++    if (parent === undefined) return undefined;
++    const root = cell.root(node);
++    const arrival = cell.arrivalOrder(root);
++    const at = arrival.indexOf(node);
++    const before = new Set(at < 0 ? arrival : arrival.slice(0, at));
++    const earlier = cell.winner(root, (n) => before.has(n));
++    if (earlier !== undefined) return cell.nodes[earlier]!.pass;
++    return (
++      cell.nodes[parent]!.pass ??
++      this.passReaching(cell.nodes[parent]!.name, cell.path(parent).slice(0, -1), source, cell.start) ??
++      this.playedBefore(parent, cell, source)
++    );
++  }
++
++  // The pass of segment `name` that would hold `position` on `source` were
++  // its range longer: of its passes there that replace `lineage`, or of all
++  // of them where none does, the one starting latest at or before it, else
++  // the one starting earliest.
++  private passReaching(name: string, lineage: string[], source: string, position: bigint): number | undefined {
++    const onSource = (this.passesBySegment.get(name) ?? []).filter((i) => this.passes[i]!.source === source);
++    const ofLineage = onSource.filter((i) => {
++      const path = this.passes[i]!.path;
++      return path.length === lineage.length && path.every((x, k) => x === lineage[k]);
++    });
++    const candidates = ofLineage.length === 0 ? onSource : ofLineage;
++    const startOf = (i: number) => this.passes[i]!.start;
++    return (
++      maxBy(
++        candidates.filter((i) => startOf(i) <= position),
++        (a, b) => startOf(a) < startOf(b),
++      ) ?? minBy(candidates, (a, b) => startOf(a) < startOf(b))
++    );
++  }
++
++  // The first stretch of `event`, with its segment's settings. On a source
++  // other than the segment's first, a position on the first means nothing,
++  // so the start of the segment's first entry on that source is a downbeat.
++  stretch(event: PlayEvent, time: Time): Stretch | undefined {
++    const pass = this.passes[event.pass]!;
++    const addition = time.additions.get(pass.segment);
++    const ofSegment = (this.passesBySegment.get(pass.segment) ?? []).map((i) => this.passes[i]!);
++    const first = ofSegment.find((p) => p.source === pass.source);
++    if (addition === undefined || first === undefined) return undefined;
++    return {
++      segment: pass.segment,
++      entry: pass.entry,
++      source: pass.source,
++      sourceStart: event.start,
++      sourceEnd: event.end,
++      songStart: 0n,
++      songLength: 0n,
++      tempo: addition.tempo,
++      meter: addition.meter,
++      downbeat: first.source === ofSegment[0]?.source ? (addition.downbeat ?? first.start) : first.start,
++      speed: addition.speed,
++      keepsPitch: addition.keepsPitch,
++    };
++  }
++
++  endsAPass(stretch: Stretch, source: string, position: bigint): boolean {
++    if (stretch.source !== source || stretch.sourceEnd !== position) return false;
++    return (this.passesBySegment.get(stretch.segment) ?? []).some(
++      (i) => this.passes[i]!.source === source && this.passes[i]!.end === position,
++    );
++  }
++}
++
++// One cell of a pass, in song order, played or marking its place.
++interface PlayEvent {
++  pass: number;
++  start: bigint;
++  end: bigint;
++  plays: boolean;
++  stretch: number | undefined;
++  songStart: bigint;
++}
++
++// A depth-first playthrough of what each addition's passes hold: each segment
++// plays its cells in order, and at each position, what's anchored there
++// first, in id order.
++class Playthrough {
++  readonly events: PlayEvent[] = [];
++  readonly visited = new Set<string>();
++  private readonly children = new Map<number, { position: bigint; id: string }[]>();
++
++  constructor(
++    private readonly coverage: Coverage,
++    placings: Map<string, Placing>,
++  ) {
++    for (const [id, a] of placings) if (a.kind === 'inside') push(this.children, a.pass, { position: a.position, id });
++    for (const list of this.children.values()) {
++      list.sort((x, y) => (x.position !== y.position ? compareBig(x.position, y.position) : idOrder(x.id, y.id)));
++    }
++  }
++
++  emit(id: string) {
++    if (this.visited.has(id)) return;
++    this.visited.add(id);
++    for (const pass of this.coverage.passesBySegment.get(id) ?? []) this.playthrough(pass);
++  }
++
++  private playthrough(index: number) {
++    const pass = this.coverage.passes[index]!;
++    const attached = this.children.get(index) ?? [];
++    let k = 0;
++    const event = (start: bigint, end: bigint, plays: boolean) =>
++      this.events.push({ pass: index, start, end, plays, stretch: undefined, songStart: 0n });
++    if (pass.start === pass.end) event(pass.start, pass.end, false);
++    for (const cell of this.coverage.cellsOf(pass)) {
++      while (k < attached.length && attached[k]!.position < cell.end) this.emit(attached[k++]!.id);
++      event(cell.start, cell.end, this.coverage.plays(index, cell));
++    }
++    for (; k < attached.length; k++) this.emit(attached[k]!.id);
++  }
++}
++
++// Breaks each anchor cycle at its highest id, which then plays at the end.
++function breakAnchorCycles(placings: Map<string, Placing>, coverage: Coverage) {
++  const settled = new Set<string>();
++  for (const id of sortedIds(placings.keys())) {
++    const path: string[] = [];
++    let current = id;
++    while (!settled.has(current)) {
++      const start = path.indexOf(current);
++      if (start >= 0) {
++        const highest = maxBy(path.slice(start), idBefore);
++        if (highest !== undefined) placings.set(highest, { kind: 'loose' });
++        break;
++      }
++      path.push(current);
++      const a = placings.get(current);
++      if (a?.kind !== 'inside') break;
++      current = coverage.passes[a.pass]!.segment;
++    }
++    for (const p of path) settled.add(p);
++  }
++}
++
++// The song's stretches in order, with the maps between song time and
++// positions on sources.
++export class SongOrder {
++  readonly stretches: Stretch[] = [];
++  // The additions that play at the end of the song, in order: each whose
++  // anchor names nothing here, and each anchor cycle's highest id.
++  readonly atEnd: string[];
++  private readonly coverage: Coverage;
++  private readonly events: PlayEvent[];
++  private readonly eventIndex = new Map<string, number>();
++
++  constructor(time: Time, extent: Extent) {
++    const coverage = new Coverage(time, extent);
++    const placings = new Map<string, Placing>();
++    for (const [id, addition] of time.additions) placings.set(id, coverage.placing(id, addition));
++    breakAnchorCycles(placings, coverage);
++    const playthrough = new Playthrough(coverage, placings);
++    const ids = sortedIds(placings.keys());
++    for (const id of ids) if (placings.get(id)!.kind === 'start') playthrough.emit(id);
++    const loose = ids.filter((id) => placings.get(id)!.kind === 'loose');
++    for (const id of loose) playthrough.emit(id);
++
++    // Cells of one segment that meet on its source join into one stretch,
++    // so each length rounds once.
++    const events = playthrough.events;
++    for (const e of events) {
++      if (!e.plays) continue;
++      const pass = coverage.passes[e.pass]!;
++      const last = this.stretches[this.stretches.length - 1];
++      if (last !== undefined && last.segment === pass.segment && last.source === pass.source && last.sourceEnd === e.start) {
++        last.sourceEnd = e.end;
++      } else {
++        const stretch = coverage.stretch(e, time);
++        if (stretch === undefined) continue;
++        this.stretches.push(stretch);
++      }
++      e.stretch = this.stretches.length - 1;
++    }
++    let cursor = 0n;
++    for (const s of this.stretches) {
++      const length = scaled(s.sourceEnd - s.sourceStart, inverted(s.speed)) ?? 0n;
++      const end = cursor + length;
++      s.songStart = cursor;
++      s.songLength = fits64(end) ? length : 0n;
++      if (fits64(end)) cursor = end;
++    }
++    let position = 0n;
++    for (const e of events) {
++      if (e.stretch !== undefined) {
++        e.songStart = songPositionOf(this.stretches[e.stretch]!, e.start);
++        position = songPositionOf(this.stretches[e.stretch]!, e.end);
++      } else {
++        e.songStart = position;
++      }
++    }
++    events.forEach((e, i) => {
++      const key = `${e.pass}:${e.start}`;
++      if (!this.eventIndex.has(key)) this.eventIndex.set(key, i);
++    });
++    this.coverage = coverage;
++    this.events = events;
++    this.atEnd = loose;
++  }
++
++  get length(): bigint {
++    const last = this.stretches[this.stretches.length - 1];
++    return last === undefined ? 0n : last.songStart + last.songLength;
++  }
++
++  stretchAt(songPosition: bigint): Stretch | undefined {
++    return this.stretches.find((s) => s.songStart <= songPosition && songPosition < s.songStart + s.songLength);
++  }
++
++  sourcePositionAt(songPosition: bigint): { source: string; position: bigint } | undefined {
++    const s = this.stretchAt(songPosition);
++    return s === undefined ? undefined : { source: s.source, position: sourcePositionOf(s, songPosition) };
++  }
++
++  private eventOf(place: Place): PlayEvent | undefined {
++    const i = this.eventIndex.get(`${place.pass}:${place.cellStart}`);
++    return i === undefined ? undefined : this.events[i];
++  }
++
++  // Where in the song a name falls, as an anchor, a loop's or a skip's end
++  // does, resolved through replacements. At a position a removal took, it
++  // marks where the cut was. Undefined where its segment is gone.
++  songPosition(name: SegmentPosition, side: Side = 'from'): bigint | undefined {
++    const place = this.coverage.placeOf(name, side);
++    const event = place === undefined ? undefined : this.eventOf(place);
++    if (place === undefined || event === undefined) return undefined;
++    return event.stretch !== undefined ? songPositionOf(this.stretches[event.stretch]!, place.position) : event.songStart;
++  }
++
++  // The segment, and which of its entries, that plays a name's material.
++  resolved(name: SegmentPosition, side: Side = 'from'): { segment: string; entry: number } | undefined {
++    const place = this.coverage.placeOf(name, side);
++    if (place === undefined) return undefined;
++    const pass = this.coverage.passes[place.pass]!;
++    return { segment: pass.segment, entry: pass.entry };
++  }
++
++  // Everything between a loop's or a skip's ends, in song time, or
++  // undefined where an end's segment is gone or the end isn't after the
++  // start.
++  span(start: SegmentPosition, end: SegmentPosition): { start: bigint; end: bigint } | undefined {
++    const from = this.songPosition(start, 'from');
++    const to = this.songPosition(end, 'upTo');
++    return from !== undefined && to !== undefined && from < to ? { start: from, end: to } : undefined;
++  }
++
++  // Where each pass that plays `position` on `source` plays it, in song
++  // order, as a marker shows. With `only`, each name means the pass it
++  // resolves to there, and a name that's gone plays nowhere. A position at
++  // the very end of what a segment plays shows there.
++  songPositions(source: string, position: bigint, only?: readonly string[]): bigint[] {
++    let found: bigint[];
++    if (only !== undefined) {
++      found = only.flatMap((name) => {
++        const place = this.coverage.placeNaming(name, source, position);
++        const event = place === undefined ? undefined : this.eventOf(place);
++        return place === undefined || event?.stretch === undefined ? [] : [songPositionOf(this.stretches[event.stretch]!, place.position)];
++      });
++    } else {
++      const playing = this.stretches.filter((s) => s.source === source && s.sourceStart <= position && position < s.sourceEnd);
++      const shown = playing.length > 0 ? playing : this.stretches.filter((s) => this.coverage.endsAPass(s, source, position));
++      found = shown.map((s) => songPositionOf(s, position));
++    }
++    return [...new Set(found)].sort(compareBig);
++  }
++}
++
++// What the song plays, from its time/ records: `records` as parsed, or
++// undefined for a package with no time/ files, which plays the default
++// addition at `defaults`. `extent` gives each source's end, past every
++// placement and marker on it, where a range with no end plays to.
++export function songOrder(
++  records: readonly TimeRecord[] | undefined,
++  extent: Extent = () => undefined,
++  defaults: { tempo?: Fraction | undefined; meter?: Meter | undefined } = {},
++): SongOrder {
++  const time: Time = { additions: new Map(), removals: new Map() };
++  for (const r of records ?? defaultTime(defaults.tempo, defaults.meter)) {
++    if (r.type === 'addition') time.additions.set(r.id, r);
++    else time.removals.set(r.id, r);
++  }
++  return new SongOrder(time, extent);
++}
++
++// MARK: Bars
++
++// The bar lines one stretch plays, numbered through the song. A bar begins
++// at its segment's downbeat and every whole bar from there, both ways, so a
++// line sits on the source and a join between two lines starts no bar.
++interface BarLines {
++  stretch: number;
++  numerator: bigint; // flicks of source in a bar, as a reduced ratio
++  denominator: bigint;
++  firstLine: bigint;
++  count: bigint;
++  firstNumber: bigint;
++}
++
++// Flicks of source in one bar: a minute of flicks over the tempo as heard,
++// times the quarters in a bar, times the speed.
++function barLength(s: Stretch): [bigint, bigint] | undefined {
++  const product = (factors: bigint[]) => factors.reduce<bigint | undefined>((r, f) => (r === undefined ? r : product128(r, f)), 1n);
++  const top = product([F, 60n, 4n, BigInt(s.meter.numerator), s.tempo.denominator, s.speed.numerator]);
++  const bottom = product([BigInt(s.meter.denominator), s.tempo.numerator, s.speed.denominator]);
++  if (top === undefined || bottom === undefined || top <= 0n || bottom <= 0n) return undefined;
++  const divisor = gcd(top, bottom);
++  return [top / divisor, bottom / divisor];
++}
++
++// The smallest k whose line rounds to `position` or later: the k where
++// k × n / d + 1/2 ≥ position − downbeat.
++function firstLine(position: bigint, s: Stretch, numerator: bigint, denominator: bigint): bigint | undefined {
++  const top = product128(2n * (position - s.downbeat) - 1n, denominator);
++  const bottom = product128(numerator, 2n);
++  return top === undefined || bottom === undefined ? undefined : ceilingQuotient(top, bottom);
++}
++
++function lineAt(run: BarLines, line: bigint, stretches: readonly Stretch[]): bigint {
++  const s = stretches[run.stretch]!;
++  const p = product128(run.firstLine + line, run.numerator);
++  const offset = p === undefined ? undefined : roundedQuotient(p, run.denominator);
++  const position = offset === undefined ? undefined : s.downbeat + offset;
++  return position === undefined || !fits64(position) ? s.songStart : songPositionOf(s, position);
++}
++
++export interface SongBars {
++  count: number;
++  // Where bar `n`, from 1, begins in song flicks, or undefined past the last.
++  start(n: number): bigint | undefined;
++  // The bar playing at a song position, from 1, or 0 before the first bar
++  // line, as in a pickup.
++  at(songPosition: bigint): number;
++}
++
++// The song's bars, counted through its stretches.
++export function barsOf(stretches: readonly Stretch[]): SongBars {
++  const runs: BarLines[] = [];
++  let number = 1n;
++  stretches.forEach((s, index) => {
++    const length = barLength(s);
++    if (length === undefined) return;
++    const [numerator, denominator] = length;
++    const first = firstLine(s.sourceStart, s, numerator, denominator);
++    const end = firstLine(s.sourceEnd, s, numerator, denominator);
++    if (first === undefined || end === undefined || end <= first) return;
++    const count = small(small(end - first, I64_MAX), I64_MAX - number);
++    runs.push({ stretch: index, numerator, denominator, firstLine: first, count, firstNumber: number });
++    number += count;
++  });
++  const last = runs[runs.length - 1];
++  return {
++    count: last === undefined ? 0 : Number(last.firstNumber + last.count - 1n),
++    start(n) {
++      const bar = BigInt(n);
++      const run = runs.find((r) => r.firstNumber <= bar && bar < r.firstNumber + r.count);
++      return run === undefined ? undefined : lineAt(run, bar - run.firstNumber, stretches);
++    },
++    at(songPosition) {
++      let bar = 0n;
++      for (const run of runs) {
++        if (run.count <= 0n || lineAt(run, 0n, stretches) > songPosition) break;
++        let [low, high] = [0n, run.count - 1n];
++        while (low < high) {
++          const middle = low + (high - low + 1n) / 2n;
++          if (lineAt(run, middle, stretches) <= songPosition) low = middle;
++          else high = middle - 1n;
++        }
++        bar = run.firstNumber + low;
++      }
++      return Number(bar);
++    },
++  };
++}
++
++// MARK: Pieces
++
++// A part of a source window that one stretch plays, in frames at the rate
++// asked for, or flicks.
++export interface Piece {
++  stretch: number; // its place in the order's stretches
++  segment: string;
++  sourceStart: bigint;
++  sourceEnd: bigint;
++  songStart: bigint;
++  songEnd: bigint;
++}
++
++interface MapStretch {
++  index: number;
++  source: string;
++  songStart: bigint;
++  songEnd: bigint;
++  sourceStart: bigint;
++  sourceEnd: bigint | undefined; // at a speed other than 1, where song and source lengths differ
++  speed: Fraction;
++}
++
++const sourceEndOf = (m: MapStretch) => big(m.sourceStart, m.sourceEnd ?? m.sourceStart + (m.songEnd - m.songStart));
++const songFrame = (m: MapStretch, frame: bigint) =>
++  m.songStart + (isOne(m.speed) ? frame - m.sourceStart : (scaled(frame - m.sourceStart, inverted(m.speed)) ?? frame - m.sourceStart));
++
++// The stretches that play [start, end) of `source`, in song order, each with
++// the part of the window it plays, kept to the passes `only` names: a window
++// in doubled bars plays twice, and one a removal took plays nowhere. With
++// `rate`, positions are frames at that rate and the stretches are laid out
++// in frames first, as the app maps a track's parts; without it, flicks. A
++// window with no length plays where its start does, once.
++export function songPieces(
++  order: SongOrder,
++  source: string,
++  start: bigint,
++  end: bigint,
++  options: { only?: readonly string[] | undefined; rate?: number | undefined } = {},
++): Piece[] {
++  const asked = options.rate ?? FLICKS_PER_SECOND;
++  if (!Number.isFinite(asked)) return [];
++  const rate = BigInt(Math.round(asked));
++  if (rate <= 0n || rate > 1n << 32n) return [];
++  const frames = (flicks: bigint) => {
++    const r = roundedQuotient(flicks * rate, F);
++    return r !== undefined && fits64(r) ? r : undefined;
++  };
++  const map: MapStretch[] = [];
++  for (const [index, s] of order.stretches.entries()) {
++    const [songStart, songEnd] = [frames(s.songStart), frames(s.songStart + s.songLength)];
++    const [sourceStart, sourceEnd] = [frames(s.sourceStart), frames(s.sourceEnd)];
++    if (songStart === undefined || songEnd === undefined || sourceStart === undefined || sourceEnd === undefined) return [];
++    if (songStart >= songEnd) continue;
++    map.push({
++      index,
++      source: s.source,
++      songStart,
++      songEnd,
++      sourceStart,
++      sourceEnd: isOne(s.speed) ? undefined : sourceEnd,
++      speed: s.speed,
++    });
++  }
++  const only = options.only;
++  const plays = (m: MapStretch, frame: bigint) => {
++    if (only === undefined) return true;
++    const position = roundedQuotient(frame * F, rate);
++    if (position === undefined || !fits64(position)) return false;
++    const played = songPositionOf(order.stretches[m.index]!, position);
++    return order.songPositions(m.source, position, only).includes(played);
++  };
++  const piece = (m: MapStretch, lo: bigint, hi: bigint): Piece => ({
++    stretch: m.index,
++    segment: order.stretches[m.index]!.segment,
++    sourceStart: lo,
++    sourceEnd: hi,
++    songStart: songFrame(m, lo),
++    songEnd: songFrame(m, hi),
++  });
++  if (end <= start) {
++    const found = map.find((m) => m.source === source && m.sourceStart <= start && start < sourceEndOf(m) && plays(m, start));
++    return found === undefined ? [] : [piece(found, start, start)];
++  }
++  return map.flatMap((m) => {
++    if (m.source !== source) return [];
++    const [limitLo, limitHi] = [m.sourceStart, sourceEndOf(m)];
++    const lo = small(big(start, limitLo), limitHi);
++    const hi = big(small(end, limitHi), limitLo);
++    return lo < hi && plays(m, lo) ? [piece(m, lo, hi)] : [];
++  });
++}
+diff --git a/src/package/write.test.ts b/src/package/write.test.ts
+index 354a6f9c..41c11480 100644
+--- a/src/package/write.test.ts
++++ b/src/package/write.test.ts
+@@ -14,6 +14,7 @@ import { createSong, createTrack } from '../commands/create.js';
+ import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
+ import { loadProject } from '../model/project.js';
++import { TempoMap } from '../time/tempo.js';
+ import type { Track } from '../schema/index.js';
+ import { stableSongId } from './write.js';
+ 
+@@ -409,6 +410,69 @@ describe('field song convert', () => {
+     expect(readFileSync(join(pkg, 'tracks/pad/parts/pad.yaml'), 'utf8').split('\n')[0]).toBe(`render: ${sha256}`);
+   });
+ 
++  it("writes tempo and meter changes as the app's segments, and reads them back as the same time and placements", async () => {
++    await source('riff', 48000, (i) => Math.sin(i / 20) * 0.5);
++    createTrack(root, 'creek', 'keys');
++    writeFileSync(
++      join(root, 'songs/creek/song.yaml'),
++      [
++        'name: creek',
++        'time:',
++        '  tempo:',
++        '    - at: 0',
++        '      bpm: 120',
++        '    - at: 7680',
++        '      bpm: 90',
++        '  meter:',
++        '    - at: 0',
++        '      numerator: 4',
++        '      denominator: 4',
++        '    - at: 15360',
++        '      numerator: 3',
++        '      denominator: 4',
++        '',
++      ].join('\n'),
++    );
++    trackFile('creek', 'keys', ['inputs:', '  - audio: riff', '    at: [4, 2]', '  - audio: riff', '    at: [6]']);
++    trackFile('creek', 'master', ['inputs:', '  - track: keys']);
++    expect((await check(root)).diagnostics).toEqual([]);
++    const time = loadProject(root).songs[0]!.time;
++    const at = (t: Map<string, Track>) => t.get('keys')!.inputs.map((e) => e.at);
++    const before = tracks();
++
++    convertSong(root, 'creek');
++    expect(readdirSync(join(root, 'songs/creek.field/time')).sort()).toEqual(['a-0002.yaml', 'a-0003.yaml', 'a.yaml']);
++    const song = loadProject(root).songs[0]!;
++    expect(song.time).toEqual(time);
++    // Each placement reads back at the sample it played at.
++    expect(at(tracks())).toEqual(
++      before.get('keys')!.inputs.map((e) => Math.round(new TempoMap(time!.tempo, 48000).ticksToSamples(e.at))),
++    );
++    expect((await check(root)).diagnostics).toEqual([]);
++  });
++
++  it('names eleven sections so the app plays them in order', async () => {
++    createTrack(root, 'creek', 'keys');
++    // A tempo change at every bar from bar 2 to bar 11.
++    const tempo = Array.from({ length: 11 }, (_, k) => [`    - at: ${k * 3840}`, `      bpm: ${k % 2 === 0 ? 120 : 100}`]).flat();
++    writeFileSync(
++      join(root, 'songs/creek/song.yaml'),
++      ['name: creek', 'time:', '  tempo:', ...tempo, '  meter:', '    - at: 0', '      numerator: 4', '      denominator: 4', ''].join('\n'),
++    );
++    trackFile('creek', 'master', ['inputs:', '  - track: keys']);
++    // A marker a beat into the last section, so the song reaches it: a
++    // section nothing on its source reaches plays nothing in the app.
++    // Five bars at 120 and five at 100 come before it.
++    writeFileSync(join(root, 'songs/creek/markers.yaml'), `markers:\n  - at: ${5 * 96000 + 5 * 115200 + 12000}\n`);
++    expect((await check(root)).diagnostics).toEqual([]);
++    const time = loadProject(root).songs[0]!.time;
++    convertSong(root, 'creek');
++    // The app orders the ids as text, which puts them in time order.
++    const ids = readdirSync(join(root, 'songs/creek.field/time')).map((n) => n.slice(0, -'.yaml'.length));
++    expect([...ids].sort()).toEqual(['a', ...Array.from({ length: 10 }, (_, k) => `a-${String(k + 2).padStart(4, '0')}`)]);
++    expect(loadProject(root).songs[0]!.time).toEqual(time);
++  });
++
+   it("writes a cable as the app's send and one receive for each lane that plays the sender, and reads it back", async () => {
+     await source('riff', 48000, (i) => Math.sin(i / 20) * 0.5);
+     createTrack(root, 'creek', 'keys');
+diff --git a/src/package/write.ts b/src/package/write.ts
+index 0aa10fe4..de33b79b 100644
+--- a/src/package/write.ts
++++ b/src/package/write.ts
+@@ -8,7 +8,7 @@ import { isHostedInsert, type Asset, type EqBand, type InputEntry, type Insert,
+ import { MeterMap, musicalPosition, TempoMap } from '../time/tempo.js';
+ import { cableName, SEND_GAIN } from './cable.js';
+ import { CHANNEL_BANDS } from './eq.js';
+-import { flicksOf } from './flicks.js';
++import { FLICKS_PER_SECOND, flicksOf } from './flicks.js';
+ 
+ // A song written as a song package (song-packages.md §9): the files the
+ // Field app reads, holding everything the song's own layout held that the
+@@ -125,11 +125,9 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+   const songRate = song.song?.data.rate ?? projectRate;
+   const time = song.time;
+   if (time === undefined) throw new Unwritable(`${song.dir} has no time: to write`);
+-  if (time.tempo.length > 1 || time.meter.length > 1 || time.tempo[0]!.ramp !== undefined) {
+-    refuse(`${song.dir}/song.yaml`, "changes tempo or meter, which Field doesn't write as segments yet");
++  if (time.tempo.some((e) => e.ramp !== undefined)) {
++    refuse(`${song.dir}/song.yaml`, "ramps its tempo, which Field doesn't write as segments yet");
+   }
+-  const tempo = time.tempo[0]!;
+-  const meter = time.meter[0]!;
+ 
+   const songData = song.song!.data;
+   files.set(
+@@ -145,10 +143,7 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+       ...(songData.loop !== undefined ? { loop: songData.loop } : {}),
+     }),
+   );
+-  files.set(
+-    'time/a.yaml',
+-    yamlText({ source: 's1', range: [0], at: 'start', tempo: tempo.bpm, meter: { numerator: meter.numerator, denominator: meter.denominator } }),
+-  );
++  for (const [path, record] of timeRecords(time)) files.set(path, yamlText(record));
+ 
+   const assets = new Map((song.assets?.data.assets ?? []).map((a) => [a.name, a]));
+   const written = new Set<string>();
+@@ -436,6 +431,41 @@ export function generatedPlacement(entry: InputEntry, tempoMap: TempoMap, meterM
+   };
+ }
+ 
++// The song's time as the app's segments: one plain addition of s1 for
++// each stretch between tempo and meter events, all at the start, so they
++// play in id order, a, a-0002, a-0003, and the last open to the end. Song and
++// source positions are then the same, so every part sits where it plays.
++// A stretch that starts inside a bar names the next bar line as its
++// downbeat, so the app's bars fall where field-cli's do.
++function timeRecords(time: NonNullable<LoadedSong['time']>): [string, Record<string, unknown>][] {
++  const tempoMap = new TempoMap(time.tempo, FLICKS_PER_SECOND);
++  const meterMap = new MeterMap(time.meter);
++  const flicks = (ticks: number) => Math.round(tempoMap.ticksToSamples(ticks));
++  const bounds = [...new Set([...time.tempo.map((e) => e.at), ...time.meter.map((e) => e.at)])].sort((a, b) => a - b);
++  // The app orders segments at the start by their ids as text, so each
++  // number is padded to one width: a-0002 comes before a-0010.
++  const width = Math.max(4, String(bounds.length).length);
++  return bounds.map((at, k) => {
++    const tempo = [...time.tempo].reverse().find((e) => e.at <= at)!;
++    const meter = [...time.meter].reverse().find((e) => e.at <= at)!;
++    const start = flicks(at);
++    const end = k + 1 < bounds.length ? flicks(bounds[k + 1]!) : undefined;
++    const [bar, beat, tick] = meterMap.position(at);
++    const downbeat = beat === 1 && tick === 1 ? start : flicks(meterMap.positionTicks(bar + 1));
++    return [
++      `time/${k === 0 ? 'a' : `a-${String(k + 1).padStart(width, '0')}`}.yaml`,
++      {
++        source: 's1',
++        range: end !== undefined ? [start, end] : [start],
++        at: 'start',
++        tempo: tempo.bpm,
++        meter: { numerator: meter.numerator, denominator: meter.denominator },
++        ...(downbeat !== start ? { downbeat } : {}),
++      },
++    ];
++  });
++}
++
+ // An insert's file, at `position` in its chain.
+ export function insertRecordText(insert: Insert, position: number): string {
+   return yamlText(!isHostedInsert(insert) && insert.effect === 'eq' ? eqRecord(insert, position, true) : insertRecord(insert, position));

@@ -1,0 +1,220 @@
+{
+ "version": 1,
+ "name": "Shared song packages",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 265,
+  "title": "Play a song package of several segments through its full time order, and write tempo and meter changes as the app's segments",
+  "head": "1f71b862eeb2f6340a394c09dbda16b35322ef60",
+  "headRef": "time-order",
+  "base": "2fdc18a5475775a36dd4dbaa086dc6cac858e543",
+  "baseRef": "renders",
+  "basePr": 264
+ },
+ "overview": {
+  "summary": [
+   "A song package stores editing decisions as separate files so that changes can be shared between devices. Its time records can repeat, remove, move, or replace source material. This change makes the command-line reader play those records as a complete song instead of refusing a package with several records.",
+   "The reader first resolves the records into an ordered sequence of source stretches, then places each part and marker wherever its source plays. The writer takes the opposite path: it writes each interval between tempo or meter changes as a segment, keeping audio on its original source positions.",
+   "All five earlier findings are addressed under the documented limit that a generated window plays only its first supported piece. Three new boundary findings remain: advancing a mixed-rate render uses the wrong frame units; an omitted generated placement duration can lose the source extent; and a wholly cut chosen part loses the ownership record for its takes and blocks validation."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Time and placement terms",
+    "html": "<ul class=\"tight\"><li><b>Source:</b> the original timeline that holds parts and markers.</li><li><b>Segment:</b> a time record that adds, removes, or replaces source material.</li><li><b>Stretch:</b> one uninterrupted source range in the resolved playback order.</li><li><b>Flick:</b> the package time unit, with 705600000 flicks per second.</li><li><b>Tick:</b> musical time, with 960 ticks per quarter note.</li></ul>"
+   },
+   {
+    "id": "checks",
+    "title": "Review evidence and limits",
+    "html": "<ul class=\"tight\"><li>Read all twelve changed files and traced generated-window mapping, source extents, resampling, take ownership, native rendering, bouncing, and recording.</li><li>222 focused package, timing, and landing tests pass, as do the build, type check, and plan validation. Plan validation reports the existing Projector template warning.</li><li>Native controls verify a crossing window stops at the first edit and a same-rate window starting inside a cut reads the correct remaining source.</li><li>Separate controls reproduce the mixed-rate offset, open-placement extent, and cut-take ownership findings.</li><li>Original ordering, empty-map, rounded-event, cache-hit, and recording-refusal controls pass. Physical audio devices and phone playback were not exercised.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "time-core",
+   "title": "Resolve the song playback order",
+   "kicker": "Exact source ranges become an ordered song",
+   "intro": [
+    "A source is the original timeline on which audio parts sit. An addition inserts a source range into the song; a removal cuts a named range; and a replacement takes over material previously held by another segment. The new time core resolves these records into stretches, each with its source range, song position, tempo, meter, and speed.",
+    "Replacement chains preserve old names after editing records are compacted. Anchors follow the replacement that owns their material, while missing anchors and anchor cycles place material at the end. Integer arithmetic follows the package rounding rules so that repeated edits agree about exact boundaries."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "Ran all 96 time-core tests, covering replacement ownership, compacted chains, repeated passes, removals, anchor cycles, bar lines, source windows, and integer limits."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/package/time.ts",
+     "note": "New core parses time records, resolves source ownership and playback order, and maps source windows and bar lines into the song."
+    },
+    {
+     "path": "src/package/time.test.ts",
+     "note": "New behavioral cases exercise the time core with concrete segment and source positions.",
+     "collapsed": true
+    }
+   ]
+  },
+  {
+   "id": "read-playback",
+   "title": "Read parts through every played stretch",
+   "kicker": "Audio windows, markers, and musical positions follow the resolved order",
+   "intro": [
+    "A part places audio on a source timeline. Audio parts map through every stretch that plays their source, so repeats play again and cuts remove the matching audio. A generated part now maps its whole window through that order, then plays the first supported piece as an absolute-frame entry. Its duration ends at that piece, and its read offset advances past any cut at its start.",
+    "Playing later pieces of one generated window remains unsupported and warns. This prevents removed material from playing while preserving one generator name and its takes. The new mapping also filters out time-stretched pieces, matching the existing warning that those pieces do not play yet."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The 222-test focused run passes. Independent native controls verify the original crossing-cut failure is fixed under the first-piece limit, including the remaining content when a same-rate window begins inside a cut."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/package/arrangement.ts",
+     "note": "Cuts each root part to the source stretches that play it before expanding loops, resolving picks, and making file windows.",
+     "checks": [
+      {
+       "kind": "context",
+       "text": "The source stretch trims the grid window before slip moves its audio. The resulting audio may extend past the stretch after slip."
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.ts",
+     "note": "Resolves source stretches, maps audio and generated windows, derives musical time events, and computes source extents.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The original sub-tick tempo and off-bar meter reproducers now load without duplicate events. The 4/4→3/4→5/4 case keeps only 5/4 at tick 3840."
+      },
+      {
+       "kind": "verify",
+       "text": "The whole-song removal reproducer now returns valid tick-zero tempo and meter events and silent playback rather than throwing."
+      },
+      {
+       "kind": "flag",
+       "line": 412,
+       "text": "The skipped span is measured in track frames but source_offset uses render-file frames. A half-second cut in a 48 kHz track adds 24000 frames to a 44.1 kHz chosen render, where 22050 is required. Native playback reads about 0.264736 instead of the identical imported control value 0.25. Convert the skipped span to the rendered source rate before adding it."
+      },
+      {
+       "kind": "flag",
+       "line": 756,
+       "text": "An omitted placement duration is valid and can be written by conversion, but this gives the part zero extent. A generated-only 0.2-second clip at source second 3 disappears after cutting unrelated source seconds 1–2; adding only its placement duration restores the expected playback at seconds 2–2.2. Derive an open placement end from its generated or rendered content."
+      },
+      {
+       "kind": "flag",
+       "line": 405,
+       "text": "Excluding a wholly cut chosen generated part from the loaded inputs also removes the request that claims its takes. Its unchanged variants.yaml is then rejected as an orphan, so a valid 0.2-second clip at second 1.5 cut by range 1–2 seconds blocks check and build. Preserve take ownership when playback is suppressed."
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.test.ts",
+     "note": "Exercises generated first-piece trimming and skipped content, audio time edits, repeated markers, unsupported speeds, rounded events, and empty orders.",
+     "collapsed": true
+    }
+   ]
+  },
+  {
+   "id": "write-segments",
+   "title": "Write tempo and meter as segments",
+   "kicker": "Conversion expresses the musical timeline in package time files",
+   "intro": [
+    "The command-line song model stores tempo and meter as events in musical ticks. Conversion now splits that timeline at every event and writes a plain addition for each interval, with source positions calculated through the tempo map. An interval that starts inside a bar records the next bar line as its downbeat.",
+    "All additions are anchored at the start and rely on their IDs to play in chronological order. The writer now pads every numeric suffix to one width, with at least four digits, so a-0010 follows a-0009. This keeps audio on the same song positions when the package is read again."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "note": "Replaces the single time record with one interval per tempo or meter change.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 454,
+       "text": "The original ten-section conversion control retains all ten tempo events and its native render keeps the same placement and duration. Only the expected package take fade differs, and the repeated build is a cache hit."
+      }
+     ]
+    },
+    {
+     "path": "src/package/write.test.ts",
+     "note": "Checks tempo/meter placement round trips and adds an eleven-section boundary case for padded segment IDs.",
+     "collapsed": true
+    }
+   ]
+  },
+  {
+   "id": "record-guard",
+   "title": "Refuse recording where takes cannot land",
+   "kicker": "Capture and landing require a single plain addition",
+   "intro": [
+    "A recorded take arrives at a position on the played song timeline. Landing currently writes that position relative to the first source origin, which works only when one plain addition makes up the song. A cut, double, or move can make song time refer to a different source position.",
+    "The new guard refuses arming a track in an edited package. Landing checks again, so a take captured before an edit stays in its transaction rather than becoming a misplaced part. Mapping recorded windows through the full time order remains future work."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "Independent transaction controls confirm a plain song still lands at the captured frame. An edited song refuses arming and landing, preserves the transaction WAV, and creates no part."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/commands/land.ts",
+     "note": "Checks for a plain time layout before arming, and checks it again before writing the landed part."
+    },
+    {
+     "path": "src/package/record.test.ts",
+     "note": "Adds an arming refusal case for a package with a removal.",
+     "collapsed": true
+    }
+   ]
+  },
+  {
+   "id": "render-source-placement",
+   "title": "Keep bounced renders on their source",
+   "kicker": "A build updates the render key without moving an edited source placement",
+   "intro": [
+    "A generated part keeps a key naming its rendered audio. After a build, the bounce copies that audio into the package and updates the key. In an unedited song it also keeps the saved part position in step with the generated entry and current tempo.",
+    "In an edited song, the loaded generated entry now names a position on the played song timeline, while the saved part still names its original source position. Copying the loaded position back would move the source part again on every build. The bounce therefore preserves the saved anchor, position, and duration whenever the song has an edited time order."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "Independent native cut/double controls build the generated track and confirm the saved part keeps its original source at and duration after the render is bounced."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/package/renders.ts",
+     "note": "Preserves source placement metadata in edited songs while continuing to update and retain render keys."
+    }
+   ]
+  },
+  {
+   "id": "docs",
+   "title": "Record the supported behavior",
+   "kicker": "Living documentation and the plan describe full time-order playback",
+   "intro": [
+    "The project model now describes how repeated, cut, and replaced source material plays, how markers and musical positions follow it, and how conversion writes tempo and meter changes. The plan records this layer as built and lists the remaining support gaps.",
+    "The plan records that a generated window crossing a cut or repeat plays only its first piece, starting at the correct place within its render, and warns about that limit. The other recorded gaps remain time stretching, repeated-source bar counting, time events beyond placed content, and recording into edited songs."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "docs/project-model.md",
+     "note": "Updates the current package read/write contract and its time-stretching limitation.",
+     "collapsed": true
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Records the completed time-order layer in §9.10, including source stretches, event conversion, writing, and the remaining gaps.",
+     "collapsed": true
+    }
+   ]
+  }
+ ]
+}
