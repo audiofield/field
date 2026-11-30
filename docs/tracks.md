@@ -324,7 +324,22 @@ would repeat a plugin, it refuses until each existing instance has an
 ([projects/add-insert/readme.md](projects/add-insert/readme.md)).
 State beyond the parameter list lives in a content-addressed blob under
 `shared/plugins/`, referenced as `state: <short-hash>` and resolved by
-hash — the directory is a convention, never load-bearing. One chain
+hash — the directory is a convention, never load-bearing. The Field
+app writes a `Name#<id>` key for every parameter it sets, with an Audio
+Unit's parameter address as the id, and may bind a key to the
+parameter's key path in a `param_paths:` map:
+
+```yaml
+    params:
+      Gain#9: 0.4
+    param_paths:
+      Gain#9: gain        # params key → the AU parameter's key path
+```
+
+The render can't see key paths, because JUCE hosts Audio Units through
+an API that has none, so it resolves the key by its id. `field check`
+keeps `param_paths:` as written and warns about a binding for a key
+`params:` doesn't hold. One chain
 repeating a plugin needs an `id:` per instance, the gen-node rule at
 the same scope. Hosted chains render offline and run live — a dirty
 plugin track evaluates in the engine, a cached one plays as its frozen

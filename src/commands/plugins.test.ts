@@ -337,6 +337,59 @@ describe('hosted-insert check rules', () => {
     expect(onDisk().diagnostics).toEqual([]);
   });
 
+  it('reads and writes param_paths: unchanged, and checks a bound key by its id (decision 14)', () => {
+    writeInventory();
+    track(
+      [
+        'name: lead',
+        'inserts:',
+        '  - plugin: Field Fixture',
+        '    vst3: 1beeb215',
+        '    version: 1.0.0',
+        '    params:',
+        '      Gain#3165055: 3',
+        '    param_paths:',
+        '      Gain#3165055: right.gain',
+        'inputs: []',
+        '',
+      ].join('\n'),
+    );
+    const project = onDisk();
+    expect(project.diagnostics).toEqual([]);
+    const lead = project.songs[0]!.tracks.find((t) => t.data.name === 'lead')!.data;
+    expect(lead.inserts[0]).toMatchObject({
+      params: { 'Gain#3165055': 3 },
+      param_paths: { 'Gain#3165055': 'right.gain' },
+    });
+    const dir = join(root, 'songs/opener.field/tracks/lead/inserts');
+    const file = readdirSync(dir).find((f) => readFileSync(join(dir, f), 'utf8').includes('plugin:'))!;
+    expect(readFileSync(join(dir, file), 'utf8')).toContain('param_paths:\n  Gain#3165055: right.gain\n');
+  });
+
+  it('warns on a param_paths: key that params: does not hold (decision 14)', () => {
+    track(
+      [
+        'name: lead',
+        'inserts:',
+        '  - plugin: Field Fixture',
+        '    vst3: 1beeb215',
+        '    version: 1.0.0',
+        '    params:',
+        '      Gain: 3',
+        '    param_paths:',
+        '      Trim#110628959: trim',
+        'inputs: []',
+        '',
+      ].join('\n'),
+    );
+    expect(onDisk().diagnostics).toEqual([
+      expect.objectContaining({
+        severity: 'warning',
+        message: '"Field Fixture" binds "Trim#110628959" in param_paths:, but params: has no such key',
+      }),
+    ]);
+  });
+
   it('warns on version drift against the inventory without failing the gate (decision 9)', () => {
     track(
       'name: lead\ninserts:\n  - plugin: Field Fixture\n    vst3: 1beeb215\n    version: 0.9.0\ninputs: []\n',

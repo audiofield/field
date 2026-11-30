@@ -1235,6 +1235,12 @@ export function validateProject(project: LoadedProject): void {
           }
         }
 
+        for (const key of Object.keys(insert.param_paths ?? {})) {
+          if (insert.params?.[key] === undefined) {
+            push(trackFile.path, `"${insert.plugin}" binds "${key}" in param_paths:, but params: has no such key`, 'warning');
+          }
+        }
+
         if (validateInventory === null) validateInventory = readInventory(root);
         const installed =
           format !== undefined && validateInventory !== undefined

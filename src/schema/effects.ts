@@ -138,6 +138,13 @@ export const pluginInsertSchema = z
     // ("4:1") — check enforces the split where a scan exists, and the
     // render verifies by display round-trip (decision 3).
     params: z.record(z.string(), z.union([z.number(), z.string().min(1)])).optional(),
+    // The Field app binds some `params:` keys to the Audio Unit
+    // parameter's key path, the identity Apple asks hosts to bind by,
+    // since an address can change between versions of a plugin. JUCE
+    // hosts through the v2 API, which has no key paths, so the render
+    // resolves each key by its `#<id>` or name and this map rides along
+    // untouched (plugin-hosting.md decision 14).
+    param_paths: z.record(z.string(), z.string().min(1)).optional(),
   })
   .refine((entry) => entry.au === undefined || entry.vst3 === undefined, {
     message: 'a plugin is pinned as `au:` or `vst3:`, never both',
@@ -178,6 +185,7 @@ export const insertOrder: KeyOrder = {
     'tail',
     'state',
     'params',
+    'param_paths',
     'bands',
     'normalize',
     'gain_db',
