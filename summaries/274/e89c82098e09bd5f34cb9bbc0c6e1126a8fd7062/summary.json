@@ -1,0 +1,686 @@
+{
+ "version": 1,
+ "name": "Create and tour song packages",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 274,
+  "title": "Create a song as a song package, and move bloom's two songs to packages with their comments",
+  "head": "e89c82098e09bd5f34cb9bbc0c6e1126a8fd7062",
+  "headRef": "song-create",
+  "base": "3a1b4f0d385d0f21c4aa4761d8676588ba2d3653",
+  "baseRef": "reader-keys",
+  "basePr": 275
+ },
+ "overview": {
+  "summary": [
+   "Field stores a song as a directory of YAML records for its tracks, placements, effects, and time. A directory ending in <code>.field</code> is a song package: the Field app can open and share it as one item. This layer makes <code>field song create</code> produce that package and moves bloom, the example project, into the same layout.",
+   "New songs contain the output track named <code>master</code>, an empty audio shelf, the project sample rate, and one time record for 120 BPM in 4/4. Bloom keeps its existing music and annotations in separate package records. Existing tests retain their old layout through the renamed <code>scaffoldSong</code> helper until a later migration.",
+   "The review verified the fixes to both earlier findings: ordinary recipe comments survive builds, and the walkthroughs point to package files. One new edge case remains in the shared serializer: a comment on a list item can make a successful build write invalid YAML and drop part of the bar position when parsed permissively."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Package records",
+    "html": "<ul class=\"tight\"><li><b>Track:</b> a sound source or a group of other tracks; <code>master</code> is the song output.</li><li><b>Lane:</b> an <code>inputs/</code> record that places a child track, with its position and fader.</li><li><b>Part:</b> a placement of recorded audio or a generated render; a recipe-only part holds its request under <code>entry</code>.</li><li><b>Insert and cable:</b> an effect in a track chain, or a send paired with the receiving track.</li></ul>"
+   },
+   {
+    "id": "verification",
+    "title": "What the review checked",
+    "html": "<ul class=\"tight\"><li>Current head: 30 creation/conversion/writer tests, type checking, build, plan validation, and bloom validation passed.</li><li>Earlier findings: no-outcome, actual-build, and cached-build checks preserve recipe comments; revised import and mixing paths match their files.</li><li>New finding: a valid list with item comments becomes invalid YAML after a build; the base bounce function preserves its numeric values in valid YAML.</li><li>Retained migration evidence: 67 package files match conversion apart from creation timestamps; 12 WAVs match and 8 tracks have identical missing-take failures.</li></ul>"
+   },
+   {
+    "id": "review-history",
+    "title": "Two fixes and one remaining edge case",
+    "html": "Both earlier finding threads are verified fixed and remain resolved. This review reads the document-preservation fix and revised walkthroughs, follows the serializer into the bounce caller, and reports one new list-item-comment failure. The later reader-only rebase changes none of this layer’s lines; the focused checks were rerun at the carried head."
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "writer",
+   "title": "Preserve package documents during builds",
+   "kicker": "The shared serializer now accepts parsed documents as well as fresh values",
+   "intro": [
+    "A build records the render key and musical placement of a generated part so the Field app can play it. The bounce writer now edits that part’s parsed YAML document in place, retaining nodes whose values did not change and keeping comments when it updates owned fields.",
+    "The new <code>documentText</code> serializer serves both parsed documents and the fresh values used by new-song creation and conversion. A regression test checks file headings and inline comments across render insertion and a tempo change. The review found a separate case in which comments on individual list items are folded into invalid YAML."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "note": "Shares package defaults and extends compact YAML output to parsed documents.",
+     "checks": [
+      {
+       "kind": "flag",
+       "text": "A valid bar list with comments on its scalar items is joined onto one line, placing its closing bracket inside a comment. A successful build then leaves invalid YAML; strict parsing throws and a permissive parse drops beat 2 from [1, 2]. The exact-base bounce writes valid values for the same input.",
+       "line": 56
+      }
+     ]
+    },
+    {
+     "path": "src/package/write.test.ts",
+     "note": "Adds a regression for heading and inline comments across render insertion and a cached tempo update."
+    },
+    {
+     "path": "src/package/renders.ts",
+     "note": "Updates render and placement fields in the existing document, retaining ordinary comments and untouched nodes.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "A no-outcome bounce leaves all 67 example YAML files byte-identical. Actual and cached builds retain original headings and a newly added annotation."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "creation",
+   "title": "Create a package from the CLI",
+   "kicker": "The public song command switches layout; old fixtures get a separate name",
+   "intro": [
+    "<code>field song create</code> now writes <code>songs/&lt;name&gt;.field/</code>. It creates the output track, audio shelf, app version, and time record before writing <code>song.yaml</code>, whose presence marks the song as complete. The song rate comes from <code>field.yaml</code>, the project manifest.",
+    "<code>scaffoldSong</code> keeps the former one-file-per-track implementation for tests that still write that layout. The new tests exercise the package through loading, track creation, validation, and comparison with an empty-song conversion."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/create.test.ts",
+     "note": "Checks package creation through loading, track creation, validation, and converter equivalence."
+    },
+    {
+     "path": "src/commands/create.ts",
+     "note": "Creates app-readable song packages while retaining the old builder for fixtures.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "A temporary 44100 Hz project retains its rate, accepts a new track, passes check, and refuses existing songs in both layouts.",
+       "line": 34
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "creek",
+   "title": "Move creek into package records",
+   "kicker": "The arrangement, generator requests, and shared room keep their meaning",
+   "intro": [
+    "Creek is a twelve-bar arrangement built from a four-bar phrase, overlapping pad placements, a vocal, and a shared room. The old track files are split into track definitions, lanes that place child tracks, effect inserts, and parts that hold generator requests. Sends become an insert on the sender and a receive record on the room track.",
+    "Musical windows on lanes are stored in ticks, with 960 ticks per quarter note. A generator part is anchored to a bar and keeps its original request under <code>entry</code>. Explanatory comments move beside the corresponding records."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The earlier full review compared all migrated values with exact-base conversion, ignoring only created_at. The migrated records are unchanged; the new no-outcome bounce also leaves all 67 package YAML files byte-identical."
+    }
+   ],
+   "files": [
+    {
+     "path": "examples/bloom/songs/creek.field/app.yaml",
+     "note": "Declares the package version the app opens."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/audio/.gitkeep",
+     "note": "Keeps the empty audio shelf in Git.",
+     "collapsed": true
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/song.yaml",
+     "note": "Keeps the song identity, sample rate, and any authored loop or length."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/time/a.yaml",
+     "note": "Moves the existing flat tempo and meter into the app’s time record."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/bass/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/bed/inputs/pad.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/bed/inputs/phrase.2.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/bed/inputs/phrase.3.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/bed/inputs/phrase.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/bed/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/drums/inputs/kit-punch.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/drums/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/keys/inputs/still-water-keys.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/keys/inserts/keys-verb.yaml",
+     "note": "Keeps an effect or send and its position in the track’s chain."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/keys/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/kit-punch/inputs/kit-sc.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/kit-punch/inserts/eq.yaml",
+     "note": "Keeps an effect or send and its position in the track’s chain."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/kit-punch/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/kit-sc/parts/kit-sc.yaml",
+     "note": "Moves the generator request into a part anchored to its musical bar."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/kit-sc/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/lead-take/parts/lead-take.yaml",
+     "note": "Moves the generator request into a part anchored to its musical bar."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/lead-take/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/lead-vocal/inputs/lead-take.2.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/lead-vocal/inputs/lead-take.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/lead-vocal/inserts/eq.yaml",
+     "note": "Keeps an effect or send and its position in the track’s chain."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/lead-vocal/inserts/insert-2.yaml",
+     "note": "Keeps an effect or send and its position in the track’s chain."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/lead-vocal/inserts/vocal-verb.yaml",
+     "note": "Keeps an effect or send and its position in the track’s chain."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/lead-vocal/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/master/inputs/lead-vocal.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/master/inputs/pad.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/master/inputs/phrase.2.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/master/inputs/phrase.3.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/master/inputs/phrase.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/master/inputs/space.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/master/inserts/insert-1.yaml",
+     "note": "Keeps an effect or send and its position in the track’s chain."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/master/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/pad-sc/parts/pad-sc.yaml",
+     "note": "Moves the generator request into a part anchored to its musical bar."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/pad-sc/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/pad/inputs/pad-sc.2.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/pad/inputs/pad-sc.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/pad/inserts/insert-1.yaml",
+     "note": "Keeps an effect or send and its position in the track’s chain."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/pad/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/phrase/inputs/drums.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/phrase/inputs/keys.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/phrase/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/space/inserts/insert-1.yaml",
+     "note": "Keeps an effect or send and its position in the track’s chain."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/space/receives/cable-35f3c816bb2bf66f13c6182c626d8a651285bafaff4501e8103012fcee69b8a1.yaml",
+     "note": "Pairs a sender’s insert with the parent lane that feeds this receiving track."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/space/receives/cable-83fdc38335c89a2e8ac01fb1a1177725867b3686763c72cca86d639464fb2387.yaml",
+     "note": "Pairs a sender’s insert with the parent lane that feeds this receiving track."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/space/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/still-water-keys/parts/still-water-keys.yaml",
+     "note": "Moves the generator request into a part anchored to its musical bar."
+    },
+    {
+     "path": "examples/bloom/songs/creek.field/tracks/still-water-keys/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/creek/song.yaml",
+     "note": "Removes the old combined record after its content moves to the package files.",
+     "collapsed": true
+    },
+    {
+     "path": "examples/bloom/songs/creek/tracks/drums.yaml",
+     "note": "Removes the old combined record after its content moves to the package files.",
+     "collapsed": true
+    },
+    {
+     "path": "examples/bloom/songs/creek/tracks/keys.yaml",
+     "note": "Removes the old combined record after its content moves to the package files.",
+     "collapsed": true
+    },
+    {
+     "path": "examples/bloom/songs/creek/tracks/kit-punch.yaml",
+     "note": "Removes the old combined record after its content moves to the package files.",
+     "collapsed": true
+    },
+    {
+     "path": "examples/bloom/songs/creek/tracks/lead-vocal.yaml",
+     "note": "Removes the old combined record after its content moves to the package files.",
+     "collapsed": true
+    },
+    {
+     "path": "examples/bloom/songs/creek/tracks/master.yaml",
+     "note": "Removes the old combined record after its content moves to the package files.",
+     "collapsed": true
+    },
+    {
+     "path": "examples/bloom/songs/creek/tracks/pad-sc.yaml",
+     "note": "Removes the old combined record after its content moves to the package files.",
+     "collapsed": true
+    },
+    {
+     "path": "examples/bloom/songs/creek/tracks/pad.yaml",
+     "note": "Removes the old combined record after its content moves to the package files.",
+     "collapsed": true
+    }
+   ]
+  },
+  {
+   "id": "tall-grass",
+   "title": "Move tall-grass into package records",
+   "kicker": "A 7/8 percussion recipe and its room provide the fully buildable example",
+   "intro": [
+    "Tall-grass contains a seeded SuperCollider percussion program, a lane that places it slightly late, and a send to a fully wet drum room. Its package stores the 132 BPM, 7/8 clock separately from those track and effect records.",
+    "The whole-song build needs no model-generated takes, so it exercises render metadata and comment preservation directly. Its earlier WAV comparison remains unchanged; current actual and cached builds preserve the recipe’s annotations."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The earlier full review matched all six track WAV hashes to the old layout. This cycle reran the whole-song build at the new head to verify the still-open comment-loss finding."
+    }
+   ],
+   "files": [
+    {
+     "path": "examples/bloom/songs/tall-grass.field/app.yaml",
+     "note": "Declares the package version the app opens."
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass.field/audio/.gitkeep",
+     "note": "Keeps the empty audio shelf in Git.",
+     "collapsed": true
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass.field/song.yaml",
+     "note": "Keeps the song identity, sample rate, and any authored loop or length."
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass.field/time/a.yaml",
+     "note": "Moves the existing flat tempo and meter into the app’s time record."
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass.field/tracks/bass/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass.field/tracks/drums/inputs/seven-eight-loop.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass.field/tracks/drums/inserts/drum-verb.yaml",
+     "note": "Keeps an effect or send and its position in the track’s chain."
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass.field/tracks/drums/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass.field/tracks/guitar/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass.field/tracks/master/inputs/bass.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass.field/tracks/master/inputs/drums.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass.field/tracks/master/inputs/room.yaml",
+     "note": "Keeps a child-track placement, its window, and its fader in a separate lane."
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass.field/tracks/master/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass.field/tracks/room/inserts/insert-1.yaml",
+     "note": "Keeps an effect or send and its position in the track’s chain."
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass.field/tracks/room/receives/cable-bf432a91b76cb88f899428f8fda32e8ae5041c9c7a5689a4202d91b20f07a3aa.yaml",
+     "note": "Pairs a sender’s insert with the parent lane that feeds this receiving track."
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass.field/tracks/room/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass.field/tracks/seven-eight-loop/parts/seven-eight-loop.yaml",
+     "note": "Moves the generator request into a part anchored to its musical bar.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The whole-song build and a cached rebuild retain the original eight comment lines and a newly added annotation."
+      }
+     ]
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass.field/tracks/seven-eight-loop/track.yaml",
+     "note": "Keeps the track definition while its placements and inserts move to separate records."
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass/song.yaml",
+     "note": "Removes the old combined record after its content moves to the package files.",
+     "collapsed": true
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass/tracks/drums.yaml",
+     "note": "Removes the old combined record after its content moves to the package files.",
+     "collapsed": true
+    },
+    {
+     "path": "examples/bloom/songs/tall-grass/tracks/master.yaml",
+     "note": "Removes the old combined record after its content moves to the package files.",
+     "collapsed": true
+    }
+   ]
+  },
+  {
+   "id": "fixtures",
+   "title": "Keep existing fixtures on their current layout",
+   "kicker": "Existing tests call the unchanged scaffoldSong helper",
+   "intro": [
+    "These tests keep their compact one-file-per-track fixtures by calling <code>scaffoldSong</code>. The 50 files here retain exact helper-name substitutions; the package writer test has an additional comment-preservation regression and appears with the writer changes."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The mechanical fixture edits retain their earlier exact-substitution check. The package writer regression is reviewed and run with the writer files."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/audio/plugin-hosting.test.ts"
+    },
+    {
+     "path": "src/audiod/live-input.test.ts"
+    },
+    {
+     "path": "src/audiod/live-monitor.test.ts"
+    },
+    {
+     "path": "src/audiod/live-ring.test.ts"
+    },
+    {
+     "path": "src/audiod/live-session.test.ts"
+    },
+    {
+     "path": "src/audiod/midi-out.test.ts"
+    },
+    {
+     "path": "src/commands/arrangement.test.ts"
+    },
+    {
+     "path": "src/commands/choose.test.ts"
+    },
+    {
+     "path": "src/commands/click-daemon.test.ts"
+    },
+    {
+     "path": "src/commands/clone.test.ts"
+    },
+    {
+     "path": "src/commands/export.test.ts"
+    },
+    {
+     "path": "src/commands/generate.test.ts"
+    },
+    {
+     "path": "src/commands/insert.test.ts"
+    },
+    {
+     "path": "src/commands/land.test.ts"
+    },
+    {
+     "path": "src/commands/play-daemon.test.ts"
+    },
+    {
+     "path": "src/commands/plugins.test.ts"
+    },
+    {
+     "path": "src/commands/pull.test.ts"
+    },
+    {
+     "path": "src/commands/punch-daemon.test.ts"
+    },
+    {
+     "path": "src/commands/push.test.ts"
+    },
+    {
+     "path": "src/commands/record-daemon.test.ts"
+    },
+    {
+     "path": "src/commands/record-midi-daemon.test.ts"
+    },
+    {
+     "path": "src/commands/record-plan.test.ts"
+    },
+    {
+     "path": "src/commands/record-tracks-daemon.test.ts"
+    },
+    {
+     "path": "src/commands/sc.test.ts"
+    },
+    {
+     "path": "src/commands/ui-timeline.test.ts"
+    },
+    {
+     "path": "src/commands/ui.test.ts"
+    },
+    {
+     "path": "src/commands/watch.test.ts"
+    },
+    {
+     "path": "src/generators/effect-properties.test.ts"
+    },
+    {
+     "path": "src/generators/effects.test.ts"
+    },
+    {
+     "path": "src/generators/inserts.test.ts"
+    },
+    {
+     "path": "src/generators/stem.test.ts"
+    },
+    {
+     "path": "src/generators/voice-render.test.ts"
+    },
+    {
+     "path": "src/graph/build.test.ts"
+    },
+    {
+     "path": "src/graph/gain.test.ts"
+    },
+    {
+     "path": "src/graph/live.test.ts"
+    },
+    {
+     "path": "src/graph/pan-law.test.ts"
+    },
+    {
+     "path": "src/graph/parts.test.ts"
+    },
+    {
+     "path": "src/graph/rates.test.ts"
+    },
+    {
+     "path": "src/graph/remote-cache.test.ts"
+    },
+    {
+     "path": "src/keys/targets.test.ts"
+    },
+    {
+     "path": "src/model/cables.test.ts"
+    },
+    {
+     "path": "src/model/clip-duration.test.ts"
+    },
+    {
+     "path": "src/model/levels.test.ts"
+    },
+    {
+     "path": "src/model/live-notes.test.ts"
+    },
+    {
+     "path": "src/model/local-time.test.ts"
+    },
+    {
+     "path": "src/model/project.test.ts"
+    },
+    {
+     "path": "src/model/session-package.test.ts"
+    },
+    {
+     "path": "src/model/shared-assets.test.ts"
+    },
+    {
+     "path": "src/sc/voice/routing-voice.test.ts"
+    },
+    {
+     "path": "src/sc/voice/routing.test.ts"
+    }
+   ]
+  },
+  {
+   "id": "docs",
+   "title": "Describe the package default and the rollout",
+   "kicker": "The reference and tour explain the new layout while the old loader remains",
+   "intro": [
+    "The CLI, project reference, and bloom tour now name the package files that new songs use. Import pins audio beside its file, lanes hold mix settings, and recording produces audio, a comp, and a raised part. Retained examples for the old layout say so explicitly.",
+    "The keyboard guide states that MIDI recording still requires the old layout because the package writer refuses it. This is a recording limitation; the reader layer’s timing work remains separate."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "docs/cli.md",
+     "note": "Declares the new package default in the command reference.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "A fresh package import writes the ledger at the revised path. The generation, watch, record, and take-selection descriptions match their command implementations."
+      }
+     ]
+    },
+    {
+     "path": "docs/project-model.md",
+     "note": "Describes package creation and in-place build metadata updates that retain other keys and ordinary comments."
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Records package creation and bloom migration, with fixture migration and loader retirement still ahead."
+    },
+    {
+     "path": "docs/tracks.md",
+     "note": "Labels its combined track examples as the old layout and points to the package representation."
+    },
+    {
+     "path": "examples/bloom/README.md",
+     "note": "Updates the tour’s song, recipe, and lane examples to package paths."
+    },
+    {
+     "path": "docs/keys.md",
+     "note": "Labels the MIDI-recording walkthrough as requiring the old layout."
+    }
+   ]
+  }
+ ]
+}
