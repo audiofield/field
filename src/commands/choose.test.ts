@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Document } from 'yaml';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { check } from './check.js';
-import { createSong } from './create.js';
+import { scaffoldSong } from './create.js';
 import { init } from './init.js';
 import { chooseVariant, generateVariants } from './generate.js';
 import { explainLabel } from './build.js';
@@ -32,7 +32,7 @@ let root: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-choose-'));
   init({ dir: root, name: 'test-album' });
-  createSong(root, 'opener');
+  scaffoldSong(root, 'opener');
   writeGenerateLeaf('keys', ['fake wav one', 'fake wav two'], { chosen: 1 });
 });
 

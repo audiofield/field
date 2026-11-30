@@ -6,7 +6,7 @@ import { daemonBinary } from '../audiod/client.js';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels, explainLabel } from '../commands/build.js';
 import { check } from '../commands/check.js';
-import { createSong, createTrack } from '../commands/create.js';
+import { scaffoldSong, createTrack } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { formatReach } from '../model/levels.js';
@@ -28,7 +28,7 @@ let root: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-pan-law-'));
   init({ dir: root, name: 'pan' });
-  createSong(root, 'creek');
+  scaffoldSong(root, 'creek');
 });
 
 afterEach(() => {

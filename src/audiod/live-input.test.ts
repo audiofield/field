@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels } from '../commands/build.js';
-import { createSong, createTrack } from '../commands/create.js';
+import { scaffoldSong, createTrack } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { compileSession } from '../graph/live.js';
@@ -91,7 +91,7 @@ const SONG = (name: string, length: string) =>
 // reach once.
 async function scaffold(root: string): Promise<void> {
   init({ dir: root, name: 'live-input' });
-  createSong(root, 'opener');
+  scaffoldSong(root, 'opener');
   const src = join(tmpdir(), `live-input-tone-${process.pid}.wav`);
   writeWavFloat32(src, 48000, tone());
   await importAsset(root, 'opener', src, 'tone');
@@ -107,7 +107,7 @@ async function scaffold(root: string): Promise<void> {
   );
   writeFileSync(join(root, 'songs/opener/song.yaml'), SONG('opener', '[1]'));
 
-  createSong(root, 'monitor');
+  scaffoldSong(root, 'monitor');
   createTrack(root, 'monitor', 'voice');
   writeFileSync(join(root, 'songs/monitor/tracks/voice.yaml'), ['name: voice', ...VOICE_INSERTS, 'inputs: []', ''].join('\n'));
   writeFileSync(
@@ -138,7 +138,7 @@ async function splitScaffold(root: string): Promise<void> {
   const src = join(tmpdir(), `live-split-tone-${process.pid}.wav`);
   writeWavFloat32(src, 48000, tone());
   for (const song of ['split-offline', 'split-live']) {
-    createSong(root, song);
+    scaffoldSong(root, song);
     for (const name of ['voice', 'crush', 'wash']) createTrack(root, song, name);
     const voiceInputs =
       song === 'split-offline' ? ['inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0'] : ['inputs: []'];
@@ -312,7 +312,7 @@ describe('compiling a session with inputs (live-supercollider.md chunk 1)', () =
   // all under main; every stem built, so each would freeze.
   async function busScaffold(): Promise<void> {
     init({ dir: root, name: 'live-bus' });
-    createSong(root, 'creek');
+    scaffoldSong(root, 'creek');
     const src = join(tmpdir(), `live-bus-tone-${process.pid}.wav`);
     writeWavFloat32(src, 48000, tone());
     await importAsset(root, 'creek', src, 'tone');

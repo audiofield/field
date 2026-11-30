@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildLabels } from './build.js';
-import { createSong } from './create.js';
+import { scaffoldSong } from './create.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
 import { describeOffer, push, remoteGitConfig, runningCliHelper } from './push.js';
@@ -67,7 +67,7 @@ beforeEach(async () => {
   tmp = mkdtempSync(join(tmpdir(), 'field-push-'));
   source = join(tmp, 'source');
   init({ dir: source, name: 'chemicals' });
-  createSong(source, 'creek');
+  scaffoldSong(source, 'creek');
   const wav = join(tmp, 'pad.wav');
   writeWav(wav);
   await importAsset(source, 'creek', wav, 'pad');
@@ -77,7 +77,7 @@ beforeEach(async () => {
   );
   writeFileSync(join(source, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: pad-eq\n');
   // A recipe-only song beside it: nothing above its request can be keyed.
-  createSong(source, 'tall-grass');
+  scaffoldSong(source, 'tall-grass');
   writeFileSync(
     join(source, 'songs/tall-grass/tracks/topline.yaml'),
     'name: topline\ninputs:\n  - generative:\n      text: the water knows the way\n',

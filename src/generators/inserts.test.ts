@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels } from '../commands/build.js';
-import { createSong, createTrack } from '../commands/create.js';
+import { scaffoldSong, createTrack } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import type { GeneratorRunner } from '../graph/build.js';
@@ -41,7 +41,7 @@ const eqInsert = (gain: number) => [
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'field-inserts-'));
   init({ dir: root, name: 'test-album' });
-  createSong(root, 'creek');
+  scaffoldSong(root, 'creek');
   createTrack(root, 'creek', 'drums');
   const src = join(root, '..', `field-inserts-src-${Math.random()}.wav`);
   const tone = new Float32Array(48000);

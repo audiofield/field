@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { parseDocument } from 'yaml';
 import { bounceRenders } from './renders.js';
 import { yamlText } from './write.js';
 import { daemonBinary } from '../audiod/client.js';
@@ -10,7 +11,7 @@ import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels, explainLabel } from '../commands/build.js';
 import { check } from '../commands/check.js';
 import { convertSong } from '../commands/convert.js';
-import { createSong, createTrack } from '../commands/create.js';
+import { scaffoldSong, createTrack } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { loadProject } from '../model/project.js';
@@ -34,7 +35,7 @@ let root: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-convert-'));
   init({ dir: root, name: 'album' });
-  createSong(root, 'creek'); // 120 bpm 4/4 at 48 kHz: a bar is 96000 samples
+  scaffoldSong(root, 'creek'); // 120 bpm 4/4 at 48 kHz: a bar is 96000 samples
 });
 
 afterEach(() => {
@@ -193,12 +194,12 @@ describe('field song convert', () => {
     expect(existsSync(join(root, '.field/convert/creek'))).toBe(false);
 
     // One interrupted after the song moved aside leaves it there.
-    createSong(root, 'brook');
+    scaffoldSong(root, 'brook');
     renameSync(join(root, 'songs/brook'), join(root, '.field/convert/brook.original'));
     expect(() => convertSong(root, 'brook')).toThrow(
       'an earlier conversion left the song in .field/convert/brook.original — move it back to songs/brook or delete it',
     );
-    createSong(root, 'brook');
+    scaffoldSong(root, 'brook');
     expect(() => convertSong(root, 'brook')).toThrow(
       'an earlier conversion left the song in .field/convert/brook.original — move it back to songs/brook or delete it',
     );
@@ -388,6 +389,66 @@ describe('field song convert', () => {
     bounceRenders(loadProject(root), []);
     const part = readFileSync(join(pkg, 'tracks/tone/parts/custom.yaml'), 'utf8');
     expect(part.split('\n').slice(0, 4)).toEqual(['render: key-1', 'anchor: bar', 'bar: [2]', `at: ${4 * 705600000}`]);
+  });
+
+  it("writes a part's commented list as a list that parses back the same, with its comments", () => {
+    writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
+    createTrack(root, 'creek', 'tone');
+    trackFile('creek', 'tone', ['inputs:', '  - supercollider:', '      source: tone.scd', '      seed: 1', '      duration: 1', '    at: [1, 2]']);
+    trackFile('creek', 'master', ['inputs:', '  - track: tone']);
+    convertSong(root, 'creek');
+    const part = join(root, 'songs/creek.field/tracks/tone/parts/tone.yaml');
+    const written = readFileSync(part, 'utf8');
+    expect(written).toContain('bar: [1, 2]\n');
+    // A recipe that explains its bar a list item at a time, as bloom's do.
+    writeFileSync(part, `# the tone, a beat into the song\n${written.replace('bar: [1, 2]\n', 'bar:\n  - 1 # first bar\n  - 2 # second beat\n')}`);
+    const before = parseDocument(readFileSync(part, 'utf8')).toJS() as Record<string, unknown>;
+    const render = join(root, '..', `field-bounce-tone-${Date.now()}.wav`);
+    writeWavFloat32(render, 48000, [Float32Array.from({ length: 100 }, () => 0.25)]);
+    bounceRenders(loadProject(root), [{ label: '//songs/creek/gen:tone', cached: false, outputPath: render, key: 'key-1', sha256: 'unused' }]);
+    rmSync(render);
+    const text = readFileSync(part, 'utf8');
+    const after = parseDocument(text, { prettyErrors: false });
+    expect(after.errors).toEqual([]);
+    expect(after.toJS()).toEqual({ render: 'key-1', ...before });
+    expect(text).toContain('# first bar');
+    expect(text).toContain('# second beat');
+  });
+
+  it("keeps a generated part's comments when a build records its render and moves it with the tempo", async () => {
+    writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
+    createTrack(root, 'creek', 'tone');
+    trackFile('creek', 'tone', ['inputs:', '  - supercollider:', '      source: tone.scd', '      seed: 1', '      duration: 1', '    at: [2]']);
+    trackFile('creek', 'master', ['inputs:', '  - track: tone']);
+    convertSong(root, 'creek');
+    const pkg = join(root, 'songs/creek.field');
+    const part = join(pkg, 'tracks/tone/parts/tone.yaml');
+    const written = readFileSync(part, 'utf8');
+    expect(written).toContain('bar: [2]\n');
+    expect(written).toContain('seed: 1\n');
+    writeFileSync(
+      part,
+      `# The tone, a bar in.\n#\n# Any seed would do.\n${written.replace('bar: [2]\n', 'bar: [2] # its bar\n').replace('seed: 1\n', 'seed: 1 # the first\n')}`,
+    );
+    const render = join(root, '..', `field-bounce-tone-${Date.now()}.wav`);
+    writeWavFloat32(render, 48000, [Float32Array.from({ length: 100 }, () => 0.25)]);
+    bounceRenders(loadProject(root), [{ label: '//songs/creek/gen:tone', cached: false, outputPath: render, key: 'key-1', sha256: 'unused' }]);
+    rmSync(render);
+    // At 60, bar 2 starts 4 s in, and a build that reaches nothing still
+    // moves the part.
+    writeFileSync(join(pkg, 'time/a.yaml'), 'source: s1\nrange: [0]\nat: start\ntempo: 60\nmeter: { numerator: 4, denominator: 4 }\n');
+    bounceRenders(loadProject(root), []);
+    const text = readFileSync(part, 'utf8');
+    expect(text.split('\n').slice(0, 7)).toEqual([
+      '# The tone, a bar in.',
+      '#',
+      '# Any seed would do.',
+      'render: key-1',
+      'anchor: bar',
+      'bar: [2] # its bar',
+      `at: ${4 * 705600000}`,
+    ]);
+    expect(text).toContain('seed: 1 # the first\n');
   });
 
   it("bounces a chosen variant on field build, keyed by its hash", async () => {

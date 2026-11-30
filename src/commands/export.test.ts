@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { GeneratorRunner } from '../graph/build.js';
-import { createSong } from './create.js';
+import { scaffoldSong } from './create.js';
 import {
   exportBaseName,
   exportLabels,
@@ -84,7 +84,7 @@ beforeEach(async () => {
   // Never the real Desktop: every test passes an explicit --to.
   dest = mkdtempSync(join(tmpdir(), 'field-export-dest-'));
   init({ dir: root, name: 'test-album' });
-  createSong(root, 'creek');
+  scaffoldSong(root, 'creek');
   const src = join(root, '..', `field-export-src-${Math.random()}.wav`);
   writeWav(src);
   await importAsset(root, 'creek', src, 'pad');

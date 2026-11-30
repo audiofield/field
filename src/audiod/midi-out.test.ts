@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, type TestContext } from 'vitest';
 import { writeWavFloat32 } from '../audio/wav.js';
-import { createSong, createTrack } from '../commands/create.js';
+import { scaffoldSong, createTrack } from '../commands/create.js';
 import { init } from '../commands/init.js';
 import { compileSession } from '../graph/live.js';
 import { removeTempProject } from '../testing/temp.js';
@@ -60,7 +60,7 @@ async function waitFor(predicate: () => boolean | Promise<boolean>, ms: number, 
 // Twelve silent bars, the bed a schedule plays against.
 function scaffold(root: string): void {
   init({ dir: root, name: 'midi-out' });
-  createSong(root, 'bed');
+  scaffoldSong(root, 'bed');
   createTrack(root, 'bed', 'voice');
   writeFileSync(join(root, 'songs/bed/tracks/voice.yaml'), 'name: voice\ninputs: []\n');
   writeFileSync(join(root, 'songs/bed/tracks/master.yaml'), 'name: master\ninputs:\n  - track: voice\n');

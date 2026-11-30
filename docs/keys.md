@@ -557,10 +557,14 @@ instrument. The take keeps the notes, not the sound, and the build
 renders them through the instrument, so changing the instrument
 changes every take recorded for it.
 
+This needs a song in the one-file-per-track layout. A song package,
+which `field song create` makes, can't hold a MIDI take yet, and
+`field record` refuses to arm a package track that has an instrument.
+
 1. Give the track an instrument and a record entry:
 
    ```yaml
-   # songs/creek/tracks/keys.yaml
+   # songs/creek/tracks/keys.yaml, in the one-file-per-track layout
    name: keys
    instrument: pad
    inputs:

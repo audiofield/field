@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildLabels, queryDeps } from '../commands/build.js';
 import { check } from '../commands/check.js';
-import { createSong, createTrack } from '../commands/create.js';
+import { scaffoldSong, createTrack } from '../commands/create.js';
 import { init } from '../commands/init.js';
 import { loadProject } from '../model/project.js';
 import type { GeneratorRunner } from '../graph/build.js';
@@ -57,7 +57,7 @@ function sha256OfBytes(bytes: Buffer): string {
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-shared-'));
   init({ dir: root, name: 'test-album' });
-  createSong(root, 'creek');
+  scaffoldSong(root, 'creek');
   createTrack(root, 'creek', 'drums');
   const wav = wavBytes();
   writeFileSync(join(root, 'shared/samples/rain.wav'), wav);
@@ -135,7 +135,7 @@ describe('cross-scope clip references', () => {
   });
 
   it('no spelling reaches another song: only bare names and //shared/asset:', () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     writeFileSync(
       join(root, 'songs/creek/tracks/drums.yaml'),
       clipTrack('//songs/opener/asset:borrowed'),

@@ -1,0 +1,6 @@
+# the shared room (fed by keys and the vocal over cables) — level on
+# the placement like every level, so the room's size in the mix is a
+# mix decision, not a room parameter
+position: 6
+number: 6
+gain_db: -3

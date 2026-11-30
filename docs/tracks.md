@@ -12,10 +12,15 @@ see [build-graph.md](build-graph.md).
 
 ## A track file
 
-A track is one file, `songs/<song>/tracks/<name>.yaml`, with at most
-six keys besides its name: `instrument:`, `rate:`, `time:`, `inserts:`,
-`sends:`, and the one list every track has — `inputs:`. From
-[`examples/bloom`](../examples/bloom/README.md):
+This page writes a track as one file, `songs/<song>/tracks/<name>.yaml`,
+the layout `field song convert` reads. A song package, which
+`field song create` makes, keeps the same track as `tracks/<name>/track.yaml`
+with a file for each input, insert, and send
+([project-model.md](project-model.md)); its keys mean what they mean here.
+A track has at most six keys besides its name: `instrument:`, `rate:`,
+`time:`, `inserts:`, `sends:`, and the one list every track has —
+`inputs:`. As [`examples/bloom`](../examples/bloom/README.md)'s `keys` was
+written before bloom moved to packages:
 
 ```yaml
 # songs/creek/tracks/keys.yaml

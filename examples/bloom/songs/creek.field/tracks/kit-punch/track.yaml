@@ -1,0 +1,6 @@
+# the kit through Field's auto-normalizing EQ: punch below, air above,
+# level held by the response-based compensation. An effect sound until
+# chunk 6 (nested-tracks.md §1.12): now a track with one clip and one
+# insert — same contract, same render, different attachment.
+name: kit-punch
+type: group

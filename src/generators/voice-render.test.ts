@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readWav, readWavHeader } from '../audio/wav.js';
 import type { MidiTake } from '../audiod/protocol.js';
 import { buildLabels, explainLabel } from '../commands/build.js';
-import { createSong, createTrack } from '../commands/create.js';
+import { scaffoldSong, createTrack } from '../commands/create.js';
 import { init } from '../commands/init.js';
 import { appendLedgerRow, openLedger } from '../commands/import.js';
 import { landMidiTake } from '../commands/land.js';
@@ -29,7 +29,7 @@ const GEN = '//songs/creek/gen:keys';
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'field-voice-render-'));
   init({ dir: root, name: 'voices' });
-  createSong(root, 'creek');
+  scaffoldSong(root, 'creek');
   createTrack(root, 'creek', 'keys');
   writeFileSync(join(root, 'shared/instruments/pad.scd'), VOICE);
   writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'name: keys\ninstrument: pad\ninputs:\n  - record:\n');

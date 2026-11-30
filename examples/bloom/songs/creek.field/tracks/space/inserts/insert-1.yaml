@@ -1,0 +1,6 @@
+effect: freeverb
+position: 1
+mix: 1
+decay: 2.5
+predelay_ms: 20
+damping: 0.5

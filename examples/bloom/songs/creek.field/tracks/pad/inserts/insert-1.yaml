@@ -1,0 +1,7 @@
+# the wash is a track insert, so its tail rings past the last clip
+effect: freeverb
+position: 1
+mix: 0.25
+decay: 3
+predelay_ms: 0
+damping: 0.6

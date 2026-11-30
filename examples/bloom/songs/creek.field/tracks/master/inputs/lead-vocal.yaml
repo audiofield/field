@@ -1,0 +1,5 @@
+# the vocal enters on pass two and returns on pass three
+position: 5
+number: 5
+gain_db: 3
+pan: 0.2 # a touch right, opposite the pad

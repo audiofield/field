@@ -111,10 +111,11 @@ complaint is formatting, `field fmt` rewrites the files:
 
 ```console
 $ field fmt
-formatted songs/creek/tracks/keys.yaml
+formatted field.yaml
 ```
 
-`field fmt` refuses to format a project with validation errors — fix
+A song package's files are the Field app's, so `field fmt` formats
+field-cli's own files and leaves a package as it is. `field fmt` refuses to format a project with validation errors — fix
 those first, since canonically formatting an invalid file means nothing.
 
 ## Look around
@@ -228,8 +229,9 @@ watching for changes (ctrl-c stops)
 ↻ //songs/tall-grass/track:master bc412911da7a
 ```
 
-That session saw two edits to `songs/tall-grass/tracks/master.yaml`: a
-changed comment, then the room's `gain_db` moved from `-6` to `-4`.
+That session saw two edits to the room's lane in the output,
+`songs/tall-grass.field/tracks/master/inputs/room.yaml`: a changed
+comment, then its `gain_db` moved from `-6` to `-4`.
 
 A project that fails `check` mid-edit — a half-saved file, the common
 case — prints its diagnostics, keeps the last good outputs, and retries
@@ -374,17 +376,24 @@ the URL yourself, where that matters.
 `field record <track>` records a performance onto a track that asks for
 one. It arms an input on `field-audiod`, records against whatever the
 daemon is playing, and loads the track's song as the bed when nothing is
-loaded. Ctrl-c stops the take. The command then lands it: the WAV moves
-into the song's `audio/` directory, a row in `takes.yaml` beside it
-places the take on the track, and the new take is chosen.
+loaded. Ctrl-c stops the take. The command then lands it in the song's
+`audio/` directory and places it on the track.
 
-A track asks for a performance with a bare `record:` entry. `field
-track create tall-grass vocal` makes the track and places it in the
-song's `master`; add the entry, and `field check` warns that it has no
-takes until you record one:
+In a song package, which `field song create` makes, every track records,
+as the app's tracks do. `field track create tall-grass vocal` makes the
+track and places it in the song's `master`, and the track is ready. The
+take lands as audio of its own: its WAV and its record in
+`songs/tall-grass.field/audio/<take>/`, a comp in `comps/` that places
+the whole file, and a part in `tracks/vocal/parts/` raised over the
+track's other parts, so the newest take plays on top.
+
+A song in the one-file-per-track layout asks for a performance with a
+bare `record:` entry instead, and `field check` warns that it has no
+takes until you record one. There a row in `takes.yaml` beside the WAV
+places the take on the track, and the new take is chosen:
 
 ```yaml
-# songs/tall-grass/tracks/vocal.yaml
+# songs/<song>/tracks/vocal.yaml, in the one-file-per-track layout
 name: vocal
 inputs:
   - record:
@@ -454,7 +463,9 @@ describes the transaction, the click, and punch-out in depth, and
 [project-model.md](project-model.md#recorded-takes) describes the entry
 and `takes.yaml`.
 
-To play an earlier take instead, choose it by name:
+In a song package, the part raised last plays, and `field choose` can't
+choose among a package's takes yet. In the one-file-per-track layout, to
+play an earlier take instead, choose it by name:
 
 ```sh
 field choose tall-grass/vocal --take take-20261010-185553
@@ -522,10 +533,10 @@ Watch mode never asks the remote.
 | Command | Does |
 | --- | --- |
 | `field init` | initialize a project in the current directory |
-| `field song create <name>` | create a song with default tempo and meter |
+| `field song create <name>` | create a song package, `songs/<name>.field/`, with an output track and default tempo and meter |
 | `field song convert <name>` | rewrite a song as a song package, `songs/<name>.field/`, the layout the Field app opens |
 | `field track create <song> <name>` | create a track in a song |
-| `field import <file> --song <name>` | copy audio in and record it in `assets.yaml` |
+| `field import <file> --song <name>` | copy audio in and pin it beside its file, in `audio/<name>/audio.yaml` |
 
 `field init` takes `--name <slug>` and `--sample-rate <hz>`; without
 them it uses the directory name and the default rate. Its `.gitignore`
@@ -549,9 +560,11 @@ imported rain (audio/rain/rain.wav, 920458 bytes, 48000 Hz 24-bit 2ch, 152727 fr
 sha256 e299cf7c9e0f7481fbb721ecfdadaeb7f824c3451f3825e5a9c5698300ce92a6
 ```
 
-The path is relative to the song, so the file lands at
-`songs/creek/audio/rain/rain.wav` and its row in
-`songs/creek/assets.yaml`.
+The path is relative to the song, so in the package `field song create
+creek` made, the file lands at `songs/creek.field/audio/rain/rain.wav`
+and its pin in `songs/creek.field/audio/rain/audio.yaml`. A song in the
+one-file-per-track layout pins it in its ledger,
+`songs/creek/assets.yaml`, instead.
 
 ## Generate
 
@@ -570,7 +583,8 @@ is set up and current, changing nothing, and `--existing` re-syncs only
 the ones already set up, which is what `field upgrade` runs. `field
 generate <song>/<name>` fills a generative entry — a new name scaffolds
 a leaf track — and writes
-variants into `songs/<song>/audio/<name>/` with a recipe recording the
+variants into the song's `audio/<name>/`, `songs/<song>.field/audio/<name>/`
+in a package, with a recipe recording the
 model, the seed and the hash of every take. A missing `--seed` draws one
 and the output says what it drew, because a seed here is provenance
 rather than reproducibility: inference does not reproduce across GPU and
@@ -667,7 +681,7 @@ beats print the same bytes, and the first line is a comment naming the
 command.
 
 ```console
-$ field sc notes shared/instruments/creek-groove.scd --seed 4 --beats 16 > songs/creek/notes/groove.yaml
+$ field sc notes shared/instruments/creek-groove.scd --seed 4 --beats 16 > songs/creek.field/notes/groove.yaml
 ```
 
 `--beats` counts quarter notes. It sets the part's `length`, and a part
@@ -741,7 +755,7 @@ amended. Porting the rest is tracked there and in
 | `field clone <owner>/<project> [dir]` | clone a project and warm the build cache |
 | `field push [git args]` | `git push`, then offer the renders this machine holds |
 | `field pull [git args]` | `git pull`, then warm the build cache |
-| `field song create <name>` | create a song |
+| `field song create <name>` | create a song package |
 | `field song convert <name>` | rewrite a song as a song package |
 | `field track create <song> <name>` | create a track |
 | `field import <file> --song <name>` | import audio and record it |

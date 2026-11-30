@@ -367,9 +367,9 @@ describe.skipIf(!binary || !haveFixture)('hosted chains live (plugin-hosting.md 
     process.env['FIELD_PLUGIN_PATH'] = fixtureDir!;
     fixture ??= scanFixture();
     const { init } = await import('../commands/init.js');
-    const { createSong } = await import('../commands/create.js');
+    const { scaffoldSong } = await import('../commands/create.js');
     init({ dir: root, name: 'test-album' });
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     // A tempo change mid-content, so segment boundaries land inside
     // blocks on both render paths — the identity decision 13 is about.
     writeFileSync(

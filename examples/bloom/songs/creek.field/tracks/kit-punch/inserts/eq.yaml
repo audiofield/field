@@ -1,0 +1,31 @@
+effect: eq
+position: 1
+power: true
+bank: a
+banks:
+  a:
+    - type: lowshelf
+      frequency: 120
+      gain_db: 4
+    - type: highshelf
+      frequency: 9000
+      gain_db: 2
+    - type: bell
+      enabled: false
+      frequency: 220
+    - type: bell
+      enabled: false
+      frequency: 500
+    - type: bell
+      enabled: false
+      frequency: 1200
+    - type: bell
+      enabled: false
+      frequency: 3200
+    - type: highshelf
+      enabled: false
+      frequency: 8000
+    - type: lowpass
+      enabled: false
+      frequency: 18000
+      bandwidth: 1.9

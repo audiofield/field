@@ -1,0 +1,8 @@
+# the seeded kit render is two bars at 96, tiled across the phrase —
+# fade 0: the phrase is exactly two bars, so the joints land clean.
+# Four bars now rather than twelve: the repetition moved up to main,
+# which places the phrase three times.
+position: 1
+number: 1
+duration: 15360
+loop: { enabled: true, every: 7680, mode: truncate, fade: 0 }

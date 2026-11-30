@@ -8,7 +8,7 @@ import { sclangCommand } from '../generators/supercollider.js';
 import { notesFileOrder, notesFileSchema } from '../schema/notes.js';
 import { removeTempProject } from '../testing/temp.js';
 import { canonicalText } from '../yaml/emit.js';
-import { createSong, createTrack } from './create.js';
+import { scaffoldSong, createTrack } from './create.js';
 import { init } from './init.js';
 import { scNotes, scVoice } from './sc.js';
 
@@ -71,7 +71,7 @@ describe.skipIf(!binary || process.platform === 'win32')('field sc voice', () =>
     copyFileSync(join(shelf, 'juno.scd'), join(root, 'shared/instruments/juno.scd'));
     copyFileSync(join(shelf, 'juno.knobs.yaml'), join(root, 'shared/instruments/juno.knobs.yaml'));
     writeFileSync(join(root, 'shared/instruments/pad.scd'), '// a voice\n');
-    createSong(root, 'creek');
+    scaffoldSong(root, 'creek');
     createTrack(root, 'creek', 'keys');
     writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'name: keys\ninstrument: juno\ninputs:\n  - record:\n');
   });

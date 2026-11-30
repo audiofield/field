@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { init } from '../commands/init.js';
-import { createSong, createTrack } from '../commands/create.js';
+import { scaffoldSong, createTrack } from '../commands/create.js';
 import { check } from '../commands/check.js';
 import { fmt } from '../commands/fmt.js';
 import { importAsset } from '../commands/import.js';
@@ -50,7 +50,7 @@ describe('init', () => {
   it('writes .gitkeep so empty structure survives clone', () => {
     expect(existsSync(join(root, 'shared/instruments/.gitkeep'))).toBe(true);
     expect(existsSync(join(root, 'songs/.gitkeep'))).toBe(true);
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     expect(existsSync(join(root, 'songs/opener/tracks/.gitkeep'))).toBe(true);
     expect(existsSync(join(root, 'songs/opener/audio/.gitkeep'))).toBe(true);
   });
@@ -67,7 +67,7 @@ describe('init', () => {
 
 describe('song and track creation', () => {
   it('creates songs and tracks that pass check', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     createTrack(root, 'opener', 'lead-vocal');
     expect((await check(root)).ok).toBe(true);
 
@@ -77,14 +77,14 @@ describe('song and track creation', () => {
   });
 
   it("refuses a track named main, which the output's name was, before writing anything", () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     expect(() => createTrack(root, 'opener', 'main')).toThrow('"main" is reserved — the song\'s output is "master"');
     expect(existsSync(join(root, 'songs/opener/tracks/main.yaml'))).toBe(false);
   });
 
   it('rejects non-slug names', () => {
-    expect(() => createSong(root, 'My Song')).toThrow('slug');
-    createSong(root, 'opener');
+    expect(() => scaffoldSong(root, 'My Song')).toThrow('slug');
+    scaffoldSong(root, 'opener');
     expect(() => createTrack(root, 'opener', 'Lead_Vocal')).toThrow('slug');
   });
 
@@ -93,16 +93,16 @@ describe('song and track creation', () => {
   });
 
   it('recovers from a partially created song', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     // Simulate a crash mid-scaffold: the existence marker (song.yaml)
-    // is missing, so createSong must succeed again.
+    // is missing, so scaffoldSong must succeed again.
     rmSync(join(root, 'songs/opener/song.yaml'));
-    expect(() => createSong(root, 'opener')).not.toThrow();
+    expect(() => scaffoldSong(root, 'opener')).not.toThrow();
     expect((await check(root)).ok).toBe(true);
   });
 
   it('ignores editor dotfiles that end in .yaml', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     createTrack(root, 'opener', 'lead-vocal');
     // Emacs marks an unsaved buffer with a dangling symlink whose name
     // ends in .yaml. Loading it throws ENOENT rather than producing a
@@ -123,7 +123,7 @@ describe('song and track creation', () => {
 
 describe('import', () => {
   it('copies the file, records name + sha256 + size, and passes check', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const src = sourceFile('hello audio');
     const result = await importAsset(root, 'opener', src, 'first-take');
 
@@ -135,7 +135,7 @@ describe('import', () => {
   });
 
   it('pre-flights past an editor lock file in tracks/', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     // The name-collision pre-flight reads every tracks/*.yaml, and a
     // dangling `.#hum.yaml` made the sounds/-era equivalent throw ENOENT
     // before it could parse — crashing the command it exists to protect
@@ -147,7 +147,7 @@ describe('import', () => {
   });
 
   it('derives a slug name from the filename', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const src = sourceFile();
     const result = await importAsset(root, 'opener', src);
     expect(result.name).toMatch(/^field-test-src-/);
@@ -155,7 +155,7 @@ describe('import', () => {
   });
 
   it('rejects duplicate asset names', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const src = sourceFile();
     await importAsset(root, 'opener', src, 'take-one');
     await expect(importAsset(root, 'opener', src, 'take-one')).rejects.toThrow('already');
@@ -163,7 +163,7 @@ describe('import', () => {
   });
 
   it('recovers from a partial import (orphaned file, no declaration)', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const src = sourceFile('good bytes');
     await importAsset(root, 'opener', src, 'good-take');
     // Simulate a crash between copy and manifest write: file on disk,
@@ -175,7 +175,7 @@ describe('import', () => {
   });
 
   it('refuses to overwrite a file belonging to a declared asset', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const src = sourceFile('kick bytes');
     await importAsset(root, 'opener', src, 'kick');
     // Hand-rename the entry's name; its file still references the kick item.
@@ -194,7 +194,7 @@ describe('import', () => {
   });
 
   it('blocks the overwrite even when the declared file is spelled oddly', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const src = sourceFile('kick bytes');
     await importAsset(root, 'opener', src, 'kick');
     const assetsPath = join(root, 'songs/opener/assets.yaml');
@@ -216,7 +216,7 @@ describe('import', () => {
   });
 
   it('does not corrupt an assets.yaml that reads {}', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     writeFileSync(join(root, 'songs/opener/assets.yaml'), '{}\n');
     const src = sourceFile();
     await importAsset(root, 'opener', src, 'first');
@@ -225,7 +225,7 @@ describe('import', () => {
   });
 
   it('records forward-slash file paths', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const src = sourceFile();
     const result = await importAsset(root, 'opener', src, 'first');
     expect(result.file).toBe('audio/first/first.wav');
@@ -238,7 +238,7 @@ describe('import', () => {
     // written by importAsset and so wears the new shape — without this
     // one, a future rule deriving the expected path from the item name
     // would break existing projects while the whole suite stayed green.
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     mkdirSync(join(root, 'songs/opener/audio'), { recursive: true });
     writeFileSync(join(root, 'songs/opener/audio/legacy.wav'), 'legacy bytes');
     writeFileSync(
@@ -250,7 +250,7 @@ describe('import', () => {
   });
 
   it('preserves comments in assets.yaml across imports', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const src = sourceFile();
     await importAsset(root, 'opener', src, 'take-one');
     const assetsPath = join(root, 'songs/opener/assets.yaml');
@@ -268,7 +268,7 @@ describe('loadProject with an override', () => {
   it('validates one file as it would be, and leaves the file on disk alone', () => {
     // field ui asks this before every write: a move that puts `at:` on a
     // receiver's path is refused by the cable rules, which span files.
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     writeFileSync(
       join(root, 'songs/opener/tracks/keys.yaml'),
       ['name: keys', 'sends:', '  verb:', '    gain_db: -6', 'inputs: []', ''].join('\n'),
@@ -292,7 +292,7 @@ describe('loadProject with an override', () => {
 
 describe('check', () => {
   it('flags a track whose name does not match its filename', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     writeFileSync(
       join(root, 'songs/opener/tracks/lead-vocal.yaml'),
       'name: other-name\n',
@@ -302,7 +302,7 @@ describe('check', () => {
   });
 
   it('flags clips referencing undeclared assets', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     writeFileSync(
       join(root, 'songs/opener/tracks/vox.yaml'),
       [
@@ -320,7 +320,7 @@ describe('check', () => {
   });
 
   it('diagnoses loop sources exhausted by their read offset — check, not a graph crash', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     // A real one-second wav, so validate can learn its true frame count.
     const wavPath = join(root, '..', `field-test-loop-${Date.now()}.wav`);
     writeWavFloat32(wavPath, 48000, [new Float32Array(48000)]);
@@ -348,7 +348,7 @@ describe('check', () => {
   });
 
   it('diagnoses loop fades that outgrow their slots', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const wavPath = join(root, '..', `field-test-slot-${Date.now()}.wav`);
     // As long as one slot, so no seam has audio to crossfade into and
     // each dips out and back in instead.
@@ -374,7 +374,7 @@ describe('check', () => {
   });
 
   it('flags loops over renders without loop.every', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     writeFileSync(
       join(root, 'songs/opener/tracks/pad.yaml'),
       [
@@ -406,7 +406,7 @@ describe('check', () => {
   });
 
   it('flags tampered asset content', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const src = sourceFile('original bytes');
     await importAsset(root, 'opener', src, 'take-one');
     writeFileSync(join(root, 'songs/opener/audio/take-one/take-one.wav'), 'tampered bytes');
@@ -424,7 +424,7 @@ describe('check', () => {
     // the bytes, so the recording could be absent or swapped under a
     // recipe still claiming to describe it — which is exactly the
     // provenance guarantee §1.3 offers in place of a vendor's voice ID.
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const src = sourceFile('reference recording');
     await importAsset(root, 'opener', src, 'ref-voice');
     rmSync(src);
@@ -466,7 +466,7 @@ describe('check', () => {
       ['opener', 'first reference'],
       ['closer', 'second reference'],
     ] as const) {
-      createSong(root, song);
+      scaffoldSong(root, song);
       const src = sourceFile(contents);
       await importAsset(root, song, src, 'ref-voice');
       rmSync(src);
@@ -502,7 +502,7 @@ describe('check', () => {
   it('accepts a voice request with no reference — the default voice', async () => {
     // The other half of the same rule: absent is legal and must stay so,
     // or bloom's current configuration becomes a diagnostic.
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     writeFileSync(
       join(root, 'songs/opener/tracks/line.yaml'),
       [
@@ -518,7 +518,7 @@ describe('check', () => {
   });
 
   it('flags absolute and project-escaping asset file paths', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const entry = (file: string) =>
       [
         'assets:',
@@ -546,7 +546,7 @@ describe('check', () => {
   });
 
   it('diagnoses a directory asset path instead of crashing (EISDIR)', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     writeFileSync(
       join(root, 'songs/opener/assets.yaml'),
       ['assets:', '  - name: oops', '    file: audio', `    sha256: ${'a'.repeat(64)}`, '    bytes: 1', ''].join('\n'),
@@ -556,7 +556,7 @@ describe('check', () => {
   });
 
   it('flags a bytes field that disagrees with the file', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const src = sourceFile('twelve bytes');
     await importAsset(root, 'opener', src, 'sized');
     const assetsPath = join(root, 'songs/opener/assets.yaml');
@@ -567,7 +567,7 @@ describe('check', () => {
   });
 
   it('flags meter changes off the bar boundary', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     writeFileSync(
       join(root, 'songs/opener/song.yaml'),
       [
@@ -591,7 +591,7 @@ describe('check', () => {
   });
 
   it('flags schema violations with paths', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     writeFileSync(join(root, 'songs/opener/song.yaml'), 'name: opener\nbogus: true\n');
     const result = await check(root);
     expect(result.ok).toBe(false);
@@ -604,7 +604,7 @@ describe('musical time (musical-time.md)', () => {
   const BAR = 3840;
 
   function writeMusicalSong() {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     writeFileSync(
       join(root, 'songs/opener/song.yaml'),
       'name: opener\nlength: [12]\nloop: true\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: 0\n      numerator: 4\n      denominator: 4\n',
@@ -652,7 +652,7 @@ describe('musical time (musical-time.md)', () => {
     const other = mkdtempSync(join(tmpdir(), 'field-test-ticks-'));
     try {
       init({ dir: other, name: 'test-album' });
-      createSong(other, 'opener');
+      scaffoldSong(other, 'opener');
       writeFileSync(
         join(other, 'songs/opener/song.yaml'),
         `name: opener\nlength: ${BAR * 12}\nloop: true\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: 0\n      numerator: 4\n      denominator: 4\n`,
@@ -789,7 +789,7 @@ describe('musical time (musical-time.md)', () => {
 
 describe('anchors and aliases', () => {
   it('rejects anchors and aliases in project files (§3.6)', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     writeFileSync(
       join(root, 'songs/opener/tracks/vox.yaml'),
       'name: &n vox\n',
@@ -801,7 +801,7 @@ describe('anchors and aliases', () => {
 
 describe('fmt', () => {
   it('formats a track named "song" with track order, not song order', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     createTrack(root, 'opener', 'song');
     const path = join(root, 'songs/opener/tracks/song.yaml');
     writeFileSync(path, 'inputs: []\nname: song\n');
@@ -813,7 +813,7 @@ describe('fmt', () => {
   });
 
   it('canonicalizes shuffled keys and preserves comments', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const path = join(root, 'songs/opener/tracks/vox.yaml');
     writeFileSync(path, '# my favorite track\ninputs: []\nname: vox\n');
 
@@ -828,7 +828,7 @@ describe('fmt', () => {
   });
 
   it('refuses to format an invalid project', () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     writeFileSync(join(root, 'songs/opener/song.yaml'), 'name: 123\n');
     const result = fmt(root);
     expect(result.errors.length).toBeGreaterThan(0);
@@ -865,7 +865,7 @@ describe('placed tracks (nested-tracks.md §1.3)', () => {
     (await check(root)).diagnostics.map((d) => d.message).join('\n');
 
   beforeEach(async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const wavPath = join(root, '..', `field-test-nest-${Date.now()}-${Math.random()}.wav`);
     writeWavFloat32(wavPath, 48000, [Float32Array.from([1, 0.5, 0.25, 0])]);
     await importAsset(root, 'opener', wavPath, 'hit');
@@ -971,7 +971,7 @@ describe('input entries with ids (nested-tracks.md §18)', () => {
     (await check(root)).diagnostics.map((d) => d.message).join('\n');
 
   beforeEach(async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const wavPath = join(root, '..', `field-test-clip-${Date.now()}-${Math.random()}.wav`);
     writeWavFloat32(wavPath, 48000, [Float32Array.from([1, 0.5, 0.25, 0])]);
     await importAsset(root, 'opener', wavPath, 'hit');
@@ -1095,7 +1095,7 @@ describe('input entries with ids (nested-tracks.md §18)', () => {
 
 describe("a song's output (nested-tracks.md §7 chunk 2)", () => {
   beforeEach(async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const wavPath = join(root, '..', `field-out-${Date.now()}-${Math.random()}.wav`);
     writeWavFloat32(wavPath, 48000, [Float32Array.from([1, 0.5, 0.25, 0])]);
     await importAsset(root, 'opener', wavPath, 'hit');
@@ -1191,7 +1191,7 @@ describe('generative entries (nested-tracks.md §18 step 3)', () => {
     (await check(root)).diagnostics.map((d) => d.message).join('\n');
 
   beforeEach(() => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
   });
 
   it('a request with no takes is legal — the shape a project ships in', async () => {
@@ -1299,7 +1299,7 @@ describe('generative entries (nested-tracks.md §18 step 3)', () => {
 
 describe('one audio/ directory per name (nested-tracks.md §18 step 3)', () => {
   beforeEach(() => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
   });
 
   const genLeaf =
@@ -1337,7 +1337,7 @@ describe('committedFileResolver: one relation for validate and the graph', () =>
   // plans in build identically, which is the invariant the #58 asset
   // readings lost by existing twice.
   it('resolves ledger names and chosen takes; nothing that renders', async () => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     createTrack(root, 'opener', 'vox');
     const src = sourceFile();
     await importAsset(root, 'opener', src, 'hit');
@@ -1369,7 +1369,7 @@ describe('generative-entry takes carry the same pins a sound\'s do', () => {
   // voice_ref pin, fmt coverage — reach entry takes too. Each test here
   // fails if its pass reads song.sounds only.
   beforeEach(() => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
   });
 
   function writeLeafWithTakes(): void {
@@ -1428,7 +1428,7 @@ describe('orphaned takes directories (nested-tracks.md §18 decision 3)', () => 
   // leftover on both sides, which is the parity the decision 3
   // amendment claims.
   beforeEach(() => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
   });
 
   function writeOrphanTakes(dir: string, key: string): void {
@@ -1458,7 +1458,7 @@ describe('orphaned takes directories (nested-tracks.md §18 decision 3)', () => 
 
 describe('import reads the WAV header (multi-rate.md decision 5)', () => {
   beforeEach(() => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
   });
 
   function wavSource(rate: number, frames = 4): string {
@@ -1666,7 +1666,7 @@ describe('record entries (recording.md §3–§4)', () => {
     (await check(root)).diagnostics.map((d) => `${d.severity ?? 'error'}: ${d.message}`);
 
   beforeEach(() => {
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     createTrack(root, 'opener', 'vox');
   });
 

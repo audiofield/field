@@ -1,0 +1,8 @@
+source: s1
+range: [0]
+at: start
+# creek sits at 96 throughout — it's a loop, and a loop wants one tempo.
+# (A ramp to 120 lived in bars 9-12 from the song's days as the tempo-ramp
+# demo; it made the looping keys smear against the grid and is gone.)
+tempo: 96
+meter: { numerator: 4, denominator: 4 }

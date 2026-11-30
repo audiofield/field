@@ -1,0 +1,8 @@
+# the voice joins the same room as the keys (tracks/space/) —
+# post, so the room hears the buried, already-set line rather than
+# the raw consonants the chain above deliberately loses
+effect: send
+position: 3
+power: true
+gain_db: -10
+destination: space

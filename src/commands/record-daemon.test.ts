@@ -6,7 +6,7 @@ import { readWav, readWavHeader, writeWavFloat32 } from '../audio/wav.js';
 import { AudiodClient, daemonBinary } from '../audiod/client.js';
 import type { AudiodEvent } from '../audiod/protocol.js';
 import { loadProject } from '../model/project.js';
-import { createSong, createTrack } from './create.js';
+import { scaffoldSong, createTrack } from './create.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
 import { buildLabels } from './build.js';
@@ -101,7 +101,7 @@ describe.skipIf(!binary)('recording through the daemon', () => {
     process.env['FIELD_AUDIOD_NULL'] = '1';
     root = mkdtempSync(join(tmpdir(), 'field-record-'));
     init({ dir: root, name: 'takes' });
-    createSong(root, 'creek'); // 120 bpm 4/4: one beat = 24000 samples
+    scaffoldSong(root, 'creek'); // 120 bpm 4/4: one beat = 24000 samples
   });
 
   afterEach(async () => {
@@ -574,7 +574,7 @@ describe.skipIf(!binary)('recording through the daemon', () => {
 
   it('a song another terminal loads during a monitored take plays on after it', { timeout: 30_000 }, async () => {
     await importTone('tone', NULL_RATE * 6);
-    createSong(root, 'tall-grass');
+    scaffoldSong(root, 'tall-grass');
     createTrack(root, 'creek', 'lead-vocal');
     writeFileSync(
       join(root, 'songs/creek/tracks/master.yaml'),

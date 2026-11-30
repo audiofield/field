@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { writeWavFloat32 } from '../audio/wav.js';
 import { daemonBinary } from '../audiod/client.js';
 import { buildLabels } from '../commands/build.js';
-import { createSong, createTrack } from '../commands/create.js';
+import { scaffoldSong, createTrack } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { compileSession } from './live.js';
@@ -27,7 +27,7 @@ let root: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-live-gate-test-'));
   init({ dir: root, name: 'test-album' });
-  createSong(root, 'opener');
+  scaffoldSong(root, 'opener');
 });
 
 afterEach(() => {

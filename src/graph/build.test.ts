@@ -2,7 +2,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createSong } from '../commands/create.js';
+import { scaffoldSong } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { buildLabels, explainLabel, explanationJson, projectRelative, queryDeps } from '../commands/build.js';
@@ -59,7 +59,7 @@ const eqTrackYaml = (frequency: number) =>
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'field-build-'));
   init({ dir: root, name: 'test-album' });
-  createSong(root, 'creek');
+  scaffoldSong(root, 'creek');
   const src = join(root, '..', `field-build-src-${Math.random()}.wav`);
   writeWav(src);
   await importAsset(root, 'creek', src, 'pad');
@@ -293,7 +293,7 @@ describe('build', () => {
     // A pattern is a request for a set, so it answers with the set — in
     // a song whose requests are all takeless, which is a fresh clone of
     // an example project before anyone has generated anything.
-    createSong(root, 'tall-grass');
+    scaffoldSong(root, 'tall-grass');
     mkdirSync(join(root, 'songs/tall-grass/tracks'), { recursive: true });
     for (const [name, line] of [
       ['topline', 'the water knows the way'],
@@ -350,7 +350,7 @@ describe('build', () => {
     // equal keys and its order collapses to walk order; the label is
     // unique by construction, so sorting on it holds whichever way the
     // arguments arrive (minjudd on #119).
-    createSong(root, 'alpha');
+    scaffoldSong(root, 'alpha');
     mkdirSync(join(root, 'songs/alpha/tracks'), { recursive: true });
     writeFileSync(
       join(root, 'songs/alpha/tracks/bridge.yaml'),

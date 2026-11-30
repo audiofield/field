@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
-import { Document, isCollection, isPair, isScalar, parseDocument, Scalar, stringify, visit } from 'yaml';
+import { Document, isCollection, isNode, isPair, isScalar, parseDocument, Scalar, stringify, visit } from 'yaml';
 import { generatorName } from '../generators/stem.js';
 import { SONG_OUTPUT_NAME } from '../labels.js';
 import type { LoadedProject, LoadedSong } from '../model/project.js';
@@ -17,7 +17,7 @@ import { FLICKS_PER_SECOND, flicksOf } from './flicks.js';
 
 // The version a package Field writes says: the output in tracks/master/,
 // and 17 once a channel holds more than one EQ or the output holds one.
-const VERSION = 16;
+export const VERSION = 16;
 const EQ_INSERTS_VERSION = 17;
 
 export interface PackageFiles {
@@ -30,10 +30,20 @@ export interface PackageFiles {
 const FLOW = new Set(['meter', 'range', 'raised', 'loop', 'started', 'bar']);
 
 export function yamlText(value: Record<string, unknown>): string {
-  const doc = new Document(value);
+  return documentText(new Document(value));
+}
+
+// A document as the app writes its files, whether built from values or
+// parsed from a file and edited in place, which keeps its comments.
+export function documentText(doc: Document): string {
+  // A collection whose items carry comments stays as the file wrote it,
+  // since a comment on one line ends only at the line's end.
+  const hasComment = (node: unknown): boolean => isNode(node) && Boolean(node.comment || node.commentBefore);
+  const commented = (node: unknown): boolean =>
+    isCollection(node) && node.items.some((item) => (isPair(item) ? hasComment(item.key) || hasComment(item.value) : hasComment(item)));
   visit(doc, {
     Pair(_, pair) {
-      if (isPair(pair) && isScalar(pair.key) && FLOW.has(String(pair.key.value)) && pair.value !== null) {
+      if (isPair(pair) && isScalar(pair.key) && FLOW.has(String(pair.key.value)) && pair.value !== null && !commented(pair.value)) {
         (pair.value as { flow?: boolean }).flow = true;
       }
     },
@@ -46,10 +56,15 @@ export function yamlText(value: Record<string, unknown>): string {
   visit(doc, {
     Seq(_, seq, path) {
       const flow = seq.flow === true || path.some((node) => isCollection(node) && node.flow === true);
-      if (!flow || !seq.items.every(isScalar)) return undefined;
+      if (!flow || !seq.items.every(isScalar) || commented(seq)) return undefined;
       const token = `list-${randomUUID()}`;
       lists.set(token, `[${seq.items.map((item) => stringify(item, { lineWidth: 0 }).trimEnd()).join(', ')}]`);
-      return new Scalar(token);
+      // The list's comments stay where they were, on the token.
+      const scalar = new Scalar(token);
+      if (seq.comment) scalar.comment = seq.comment;
+      if (seq.commentBefore) scalar.commentBefore = seq.commentBefore;
+      if (seq.spaceBefore) scalar.spaceBefore = true;
+      return scalar;
     },
   });
   let text = doc.toString({ lineWidth: 0 });
@@ -465,7 +480,7 @@ export function generatedPlacement(entry: InputEntry, tempoMap: TempoMap, meterM
 // source positions are then the same, so every part sits where it plays.
 // A stretch that starts inside a bar names the next bar line as its
 // downbeat, so the app's bars fall where field-cli's do.
-function timeRecords(time: NonNullable<LoadedSong['time']>): [string, Record<string, unknown>][] {
+export function timeRecords(time: NonNullable<LoadedSong['time']>): [string, Record<string, unknown>][] {
   const tempoMap = new TempoMap(time.tempo, FLICKS_PER_SECOND);
   const meterMap = new MeterMap(time.meter);
   const flicks = (ticks: number) => Math.round(tempoMap.ticksToSamples(ticks));

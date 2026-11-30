@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createSong, createTrack } from '../commands/create.js';
+import { scaffoldSong, createTrack } from '../commands/create.js';
 import { init } from '../commands/init.js';
 import { resolveKeysTargets } from './targets.js';
 
@@ -21,7 +21,7 @@ function writeTrack(name: string, lines: string[]): void {
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-keys-targets-'));
   init({ dir: root, name: 'targets' });
-  createSong(root, 'creek');
+  scaffoldSong(root, 'creek');
   writeFileSync(join(root, 'shared/instruments/juno.scd'), VOICE);
   writeFileSync(join(root, 'shared/instruments/bass.scd'), VOICE);
   for (const name of ['keys', 'bass', 'keys-bus', 'band', 'keys-loop', 'pad-sc']) createTrack(root, 'creek', name);

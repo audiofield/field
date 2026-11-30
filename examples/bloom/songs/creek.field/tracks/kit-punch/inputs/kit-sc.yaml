@@ -1,0 +1,4 @@
+# the whole seeded kit render, from the top — no duration, so the clip
+# plays as long as kit-sc is, however long that render turns out to be
+position: 1
+number: 1

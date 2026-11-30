@@ -9,7 +9,7 @@ import { AudiodClient, daemonBinary } from '../audiod/client.js';
 import { midiTakeLineSchema, midiTakeSchema, takeSchema, type AnyTake, type AudiodEvent } from '../audiod/protocol.js';
 import { compileSession } from '../graph/live.js';
 import { check } from './check.js';
-import { createSong, createTrack } from './create.js';
+import { scaffoldSong, createTrack } from './create.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
 import { recordTake } from './record.js';
@@ -232,7 +232,7 @@ describe.skipIf(!binary)('several armed tracks through the daemon', () => {
     // A live session as the bed, as the punch-out tests use: a file bed's
     // reported position runs a few samples ahead of what it delivered.
     init({ dir: root, name: 'tracks' });
-    createSong(root, 'creek');
+    scaffoldSong(root, 'creek');
     const src = join(root, '..', `field-tracks-bed-${process.pid}.wav`);
     writeWavFloat32(src, 48000, [new Float32Array(48000 * 5)]);
     await importAsset(root, 'creek', src, 'bed');
@@ -299,7 +299,7 @@ describe.skipIf(!binary)('several armed tracks through the daemon', () => {
     process.env['FIELD_AUDIOD_NULL'] = '1';
     try {
       init({ dir: root, name: 'tracks' });
-      createSong(root, 'creek');
+      scaffoldSong(root, 'creek');
       const src = join(root, '..', `field-tracks-tone-${process.pid}.wav`);
       writeWavFloat32(src, 48000, [new Float32Array(48000 * 6).fill(0.1)]);
       await importAsset(root, 'creek', src, 'tone');

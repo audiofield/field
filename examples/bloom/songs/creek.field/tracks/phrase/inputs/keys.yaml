@@ -1,0 +1,4 @@
+position: 2
+number: 2
+gain_db: -4 # scratch level while auditioning variants
+pan: 0.2 # a touch right, opposite the pad

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PluginInfo } from '../audio/plugins.js';
-import { createSong } from './create.js';
+import { scaffoldSong } from './create.js';
 import { init } from './init.js';
 import { addInsert, chooserItems, positionLabels } from './insert.js';
 
@@ -37,7 +37,7 @@ describe('field insert add', () => {
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'field-insert-add-'));
     init({ dir: root, name: 'test-album' });
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     writeFileSync(lead(), 'name: lead\n');
   });
 
@@ -243,7 +243,7 @@ describe('field insert add', () => {
   });
 
   it('resolves bare track names project-wide and demands a qualifier on collision', async () => {
-    createSong(root, 'closer');
+    scaffoldSong(root, 'closer');
     writeFileSync(join(root, 'songs/closer/tracks/lead.yaml'), 'name: lead\n');
     writeInventory([entry('Verbatron', 'au', 'aufx/vrbt/test')]);
     await expect(addInsert(root, 'lead', { plugin: 'Verbatron' })).rejects.toThrow(

@@ -8,7 +8,7 @@ import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { AudiodClient, daemonBinary } from '../audiod/client.js';
 import { compileSession } from '../graph/live.js';
 import { loadProject } from '../model/project.js';
-import { createSong, createTrack } from './create.js';
+import { scaffoldSong, createTrack } from './create.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
 import { recordTake } from './record.js';
@@ -60,7 +60,7 @@ describe.skipIf(!binary)('the engine click', () => {
     process.env['FIELD_AUDIOD_NULL'] = '1';
     root = mkdtempSync(join(tmpdir(), 'field-click-'));
     init({ dir: root, name: 'metronome' });
-    createSong(root, 'creek'); // 120 bpm 4/4: a beat is 24000 samples
+    scaffoldSong(root, 'creek'); // 120 bpm 4/4: a beat is 24000 samples
     const src = join(root, '..', `field-click-tone-${Math.random()}.wav`);
     writeWavFloat32(src, NULL_RATE, [new Float32Array(NULL_RATE * 10)]); // 10 s of silence
     await importAsset(root, 'creek', src, 'bed');

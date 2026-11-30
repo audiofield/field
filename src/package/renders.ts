@@ -1,13 +1,13 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseDocument } from 'yaml';
+import { isMap, isNode, isScalar, parseDocument, type Document, type Pair, type YAMLMap } from 'yaml';
 import { generatorName } from '../generators/stem.js';
 import type { BuildOutcome } from '../graph/build.js';
 import { formatLabel } from '../labels.js';
 import type { LoadedProject } from '../model/project.js';
 import { MeterMap, TempoMap } from '../time/tempo.js';
 import { plainTime, yamlNames } from './read.js';
-import { generatedPlacement, yamlText } from './write.js';
+import { documentText, generatedPlacement } from './write.js';
 
 // After a build, each song package's generated parts record the key of
 // the render they place, and the package carries that render as
@@ -43,7 +43,9 @@ export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]):
       for (const partName of yamlNames(folder)) {
         const partPath = join(folder, `${partName}.yaml`);
         const text = readFileSync(partPath, 'utf8');
-        const part = (parseDocument(text).toJS() ?? {}) as Record<string, unknown>;
+        const doc = parseDocument(text);
+        if (!isMap(doc.contents)) continue;
+        const part = (doc.toJS() ?? {}) as Record<string, unknown>;
         const raw = part['entry'];
         if (part['comp'] !== undefined || raw === null || typeof raw !== 'object') {
           if (typeof part['render'] === 'string') named.add(part['render']);
@@ -65,15 +67,12 @@ export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]):
           }
         }
         // The render's key, and the place the app plays it, as the song's
-        // time now has the entry.
-        const { render: _render, anchor: _anchor, bar: _bar, at: _at, duration: _duration, ...rest } = part;
-        const next = yamlText({
-          ...(key !== undefined ? { render: key } : {}),
-          ...(entry !== undefined && plain
-            ? generatedPlacement(entry, tempoMap, meterMap, rate)
-            : Object.fromEntries(Object.entries({ anchor: _anchor, bar: _bar, at: _at, duration: _duration }).filter(([, v]) => v !== undefined))),
-          ...rest,
-        });
+        // time now has the entry, set in the file as it stands, so its
+        // other keys and its comments stay as they were.
+        const owned = entry !== undefined && plain ? PLACED : ['render'];
+        const want = { ...(key !== undefined ? { render: key } : {}), ...(entry !== undefined && plain ? generatedPlacement(entry, tempoMap, meterMap, rate) : {}) };
+        setOwned(doc, doc.contents, owned, want);
+        const next = documentText(doc);
         if (next !== text) writeFileSync(partPath, next);
       }
     }
@@ -83,4 +82,53 @@ export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]):
       if (file.endsWith('.wav') && !named.has(file.slice(0, -'.wav'.length))) rmSync(join(renders, file), { force: true });
     }
   }
+}
+
+// The keys a build keeps in a generated part, in the order a new one goes
+// in at the top of the file.
+const PLACED = ['render', 'anchor', 'bar', 'at', 'duration'];
+
+// Each of `owned` set to its value in `want` or, where `want` has none,
+// taken out, in the part's own map. A value that hasn't changed keeps its
+// node, a scalar takes its new value in place, and a key the file lacks
+// goes in after the owned keys before it, or first, under the comment
+// that heads the file. So a build writes only what changed.
+function setOwned(doc: Document, part: YAMLMap, owned: string[], want: Record<string, unknown>): void {
+  const index = (key: string) => part.items.findIndex((pair) => isScalar(pair.key) && pair.key.value === key);
+  // The comment above the file's first key heads the file, so it moves
+  // to whichever key is first.
+  const headTo = (pair: Pair, from: Pair | undefined) => {
+    if (from === undefined || !isScalar(from.key) || !isScalar(pair.key) || !from.key.commentBefore) return;
+    pair.key.commentBefore = from.key.commentBefore;
+    delete from.key.commentBefore;
+  };
+  owned.forEach((key, k) => {
+    const at = index(key);
+    const value = want[key];
+    if (value === undefined) {
+      if (at === -1) return;
+      if (at === 0 && part.items[1] !== undefined) headTo(part.items[1], part.items[0]);
+      part.items.splice(at, 1);
+      return;
+    }
+    if (at !== -1) {
+      const pair = part.items[at]!;
+      const node = pair.value;
+      if (JSON.stringify(isNode(node) ? node.toJSON() : node) === JSON.stringify(value)) return;
+      if (isScalar(node) && (value === null || typeof value !== 'object')) {
+        node.value = value;
+        return;
+      }
+      const next = doc.createNode(value);
+      if (isNode(node) && node.comment) next.comment = node.comment;
+      if (isNode(node) && node.commentBefore) next.commentBefore = node.commentBefore;
+      pair.value = next;
+      return;
+    }
+    const before = owned.slice(0, k).map(index).filter((i) => i !== -1);
+    const to = before.length > 0 ? Math.max(...before) + 1 : 0;
+    const pair = doc.createPair(key, value);
+    if (to === 0) headTo(pair, part.items[0]);
+    part.items.splice(to, 0, pair);
+  });
 }

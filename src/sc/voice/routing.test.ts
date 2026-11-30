@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AudiodClient, daemonBinary } from '../../audiod/client.js';
-import { createSong, createTrack } from '../../commands/create.js';
+import { scaffoldSong, createTrack } from '../../commands/create.js';
 import { init } from '../../commands/init.js';
 import { removeTempProject } from '../../testing/temp.js';
 import { compileSession } from '../../graph/live.js';
@@ -41,7 +41,7 @@ describe.skipIf(!binary || process.platform === 'win32')('routing armed tracks t
     init({ dir: root, name: 'routing' });
     writeFileSync(join(root, 'shared/instruments/pad.scd'), '// a voice\n');
     for (const song of ['creek', 'tall-grass', 'fast']) {
-      createSong(root, song);
+      scaffoldSong(root, song);
       createTrack(root, song, 'bass');
       writeFileSync(join(root, `songs/${song}/tracks/bass.yaml`), 'name: bass\ninstrument: pad\ninputs:\n  - record:\n');
       writeFileSync(join(root, `songs/${song}/tracks/master.yaml`), 'name: master\ninputs:\n  - track: bass\n');
