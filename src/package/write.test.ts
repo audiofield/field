@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { yamlText } from './write.js';
 import { daemonBinary } from '../audiod/client.js';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels } from '../commands/build.js';
@@ -155,6 +156,15 @@ describe('field song convert', () => {
     expect((await check(root)).ok).toBe(true);
   });
 
+  it('anchors a placement in bars to its bar, and one in samples to its time', async () => {
+    await legacySong();
+    convertSong(root, 'creek');
+    const keys = readFileSync(join(root, 'songs/creek.field/tracks/keys/parts/keys-1.yaml'), 'utf8');
+    expect(keys).toMatch(/^source: s1\ncomp: keys-1\nanchor: bar\nbar: \[2\]\nat: /);
+    const kick = readFileSync(join(root, 'songs/creek.field/tracks/kick/parts/kick-1.yaml'), 'utf8');
+    expect(kick).not.toContain('anchor');
+  });
+
   it("refuses what a package can't hold yet, naming it, and leaves the song as it was", async () => {
     await source('riff', 1000, () => 0.25);
     createTrack(root, 'creek', 'keys');
@@ -261,5 +271,29 @@ describe('field song convert', () => {
       }
       expect(worst).toBeLessThan(1e-6);
     });
+  });
+});
+
+describe('yamlText', () => {
+  it("pads a flow map and not a flow list, and leaves text that looks like either as it is", () => {
+    const text = yamlText({
+      title: 'Echo [ far ] { near }',
+      range: [0, 100],
+      raised: { at: '2026-11-04T14:31:00.000Z', device: 'field' },
+      loop: { range: [0, 48000] },
+      tags: ['[ a ]', 'b'],
+    });
+    expect(text).toBe(
+      [
+        'title: Echo [ far ] { near }',
+        'range: [0, 100]',
+        'raised: { at: 2026-11-04T14:31:00.000Z, device: field }',
+        'loop: { range: [0, 48000] }',
+        'tags:',
+        '  - "[ a ]"',
+        '  - b',
+        '',
+      ].join('\n'),
+    );
   });
 });

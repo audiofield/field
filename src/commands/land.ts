@@ -13,7 +13,7 @@ import { loadProject, recordTakesPath, songNamed, songOfPkg, type LoadedProject,
 import { inputEntrySchema, recordTakesOrder, recordTakesSchema, type InputEntry, type RecordedTake } from '../schema/index.js';
 import { formatNotesFile, notesFromMessages, type CapturedMessage, type TimedNotes } from '../schema/notes.js';
 import { entryTick } from '../time/notes.js';
-import { MeterMap, TempoMap } from '../time/tempo.js';
+import { MeterMap, musicalPosition, TempoMap } from '../time/tempo.js';
 import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
 import { appendLedgerRow, openLedger } from './import.js';
 import { songAtDir, songDirOfPath } from './transport.js';
@@ -164,16 +164,6 @@ export function readTransaction(root: string, id: string): AnyTake {
     throw new Error(`${id} is not complete — field record --recover ${id} finalizes it first`);
   }
   return take;
-}
-
-function musicalPosition(meter: MeterMap, ticks: number): number[] {
-  const parts = meter
-    .format(Math.max(0, ticks))
-    .split('.')
-    .map((p) => Number(p));
-  // [17, 1, 1] is bar 17, which the array form spells [17].
-  while (parts.length > 1 && parts[parts.length - 1] === 1) parts.pop();
-  return parts;
 }
 
 // What every take shares on its way into the project, whatever it holds:
