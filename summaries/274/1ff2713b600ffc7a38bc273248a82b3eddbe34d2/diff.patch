@@ -1,0 +1,3349 @@
+diff --git a/docs/cli.md b/docs/cli.md
+index 6815f895..3e2ec34d 100644
+--- a/docs/cli.md
++++ b/docs/cli.md
+@@ -522,7 +522,7 @@ Watch mode never asks the remote.
+ | Command | Does |
+ | --- | --- |
+ | `field init` | initialize a project in the current directory |
+-| `field song create <name>` | create a song with default tempo and meter |
++| `field song create <name>` | create a song package, `songs/<name>.field/`, with an output track and default tempo and meter |
+ | `field song convert <name>` | rewrite a song as a song package, `songs/<name>.field/`, the layout the Field app opens |
+ | `field track create <song> <name>` | create a track in a song |
+ | `field import <file> --song <name>` | copy audio in and record it in `assets.yaml` |
+@@ -741,7 +741,7 @@ amended. Porting the rest is tracked there and in
+ | `field clone <owner>/<project> [dir]` | clone a project and warm the build cache |
+ | `field push [git args]` | `git push`, then offer the renders this machine holds |
+ | `field pull [git args]` | `git pull`, then warm the build cache |
+-| `field song create <name>` | create a song |
++| `field song create <name>` | create a song package |
+ | `field song convert <name>` | rewrite a song as a song package |
+ | `field track create <song> <name>` | create a track |
+ | `field import <file> --song <name>` | import audio and record it |
+diff --git a/docs/project-model.md b/docs/project-model.md
+index 8f199c5a..b53986a2 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -103,7 +103,9 @@ to a Mac and copy it into a project's `songs/` as it is. Field reads
+ `name: creek`, and its labels and selectors spell the slug alone, as in
+ `field play creek/track:master`. A project can't hold `songs/creek/` and
+ `songs/creek.field/` at once, because both would be the song `creek`.
+-Commands that write into a song, such as `field track create` and
++`field song create` makes a new song as a package, and
++`field song convert` moves a song in the one-file-per-track layout above
++into one. Commands that write into a song, such as `field track create` and
+ `field import`, write into whichever of the two directories holds it.
+ While both exist, `field check` reports the pair, and those commands
+ refuse to write into either one until you keep one.
+diff --git a/docs/projects/song-packages/readme.md b/docs/projects/song-packages/readme.md
+index ecd30005..08e30dc1 100644
+--- a/docs/projects/song-packages/readme.md
++++ b/docs/projects/song-packages/readme.md
+@@ -14,7 +14,11 @@ Sends read and write as cables (§9.9), and generated parts carry their
+ entries and bounce their renders to `renders/` (§9.7). Songs of several
+ segments read and write through the full time order (§9.10), and
+ loops crossfade in both programs and convert (§9.11), and `field ui`
+-edits a package's mix. Clip edits in `field ui`, MIDI takes, and
++edits a package's mix. The reader reads field-cli's own keys for a
++track's own time, a pan inside a track, a tempo ramp, and a MIDI take
++(§9.13). `field song create` makes a package, and bloom has moved (§9.4
++step 2). Tests writing their songs as packages, then retiring the old
++layout with `field song convert` (§9.12), clip edits in `field ui`, and
+ time-stretched segments are next. Every session on the author's devices, ten
+ at versions 16 and 17, passes `field check` and builds, and three tracks
+ match the app's frame counts exactly (§8).
+@@ -334,13 +338,19 @@ These need a decision before the layer that writes each one:
+ 1. **The writer.** The song Field loads, written as package files: the
+    inverse of the reader, tested by reading back what it writes.
+ 2. **`field song create` and `field track create`** write packages, and
+-   bloom moves.
++   bloom moves. Built: `field song create` writes a package holding what
++   a conversion of an empty song writes, and bloom's two songs converted
++   with every comment carried to the file it describes; each of their
++   tracks that builds without a generator renders the same bytes as
++   before.
+ 3. **Every other command** that writes a song writes the package, one or
+    two to a layer, starting with `field import`, `field insert`, and
+    `field record`.
+ 4. **Field's own material** of §9.2, a kind to a layer, once §9.3 is
+    settled for it.
+-5. **The old layout's loader goes.**
++5. **The old layout's loader goes**, with `field song convert` and every
++   command's path for the old layout (§9.12). The tests write their songs
++   as packages first, a few files to a layer.
+ 
+ ### 9.5 The Field app passes through an effect it doesn't play (DECIDED, 2026-11-29, Justin)
+ 
+diff --git a/docs/tracks.md b/docs/tracks.md
+index b06cb342..a035f61d 100644
+--- a/docs/tracks.md
++++ b/docs/tracks.md
+@@ -12,10 +12,15 @@ see [build-graph.md](build-graph.md).
+ 
+ ## A track file
+ 
+-A track is one file, `songs/<song>/tracks/<name>.yaml`, with at most
+-six keys besides its name: `instrument:`, `rate:`, `time:`, `inserts:`,
+-`sends:`, and the one list every track has — `inputs:`. From
+-[`examples/bloom`](../examples/bloom/README.md):
++This page writes a track as one file, `songs/<song>/tracks/<name>.yaml`,
++the layout `field song convert` reads. A song package, which
++`field song create` makes, keeps the same track as `tracks/<name>/track.yaml`
++with a file for each input, insert, and send
++([project-model.md](project-model.md)); its keys mean what they mean here.
++A track has at most six keys besides its name: `instrument:`, `rate:`,
++`time:`, `inserts:`, `sends:`, and the one list every track has —
++`inputs:`. As [`examples/bloom`](../examples/bloom/README.md)'s `keys` was
++written before bloom moved to packages:
+ 
+ ```yaml
+ # songs/creek/tracks/keys.yaml
+diff --git a/examples/bloom/README.md b/examples/bloom/README.md
+index 0bbc1314..d83522bf 100644
+--- a/examples/bloom/README.md
++++ b/examples/bloom/README.md
+@@ -21,14 +21,14 @@ that is the point of the example rather than a limitation of it.
+ ## What's here
+ 
+ - `field.yaml` — the project manifest (a project holds many songs; think album)
+-- `songs/creek/` — a declared 12-bar loop at a flat 96, an arrangement,
++- `songs/creek.field/` — a declared 12-bar loop at a flat 96, an arrangement,
+   and a band that exists almost entirely as recipes: a pad and a kit as
+   seeded SuperCollider programs, a lead vocal generated from text by a
+   local model (placements reference **tracks**, not files), the vocal
+   clipped into the arrangement, a shared reverb (`space`) fed by cables
+   from two depths of the tree, and a `master` track that sums it all with
+   a fader on every placement
+-- `songs/tall-grass/` — 7/8 at 132 BPM, a SuperCollider percussion loop
++- `songs/tall-grass.field/` — 7/8 at 132 BPM, a SuperCollider percussion loop
+   placed with `slip` to drag the groove late against the grid, and a
+   drum room fed by a send — the smallest possible cable: one sender,
+   one fully wet return, placed in `master` like any other track
+@@ -39,8 +39,8 @@ that is the point of the example rather than a limitation of it.
+ 
+ A **ledger** binds every committed audio file to a readable name and its
+ SHA-256, and `field check` verifies content against the recorded hashes —
+-`shared/assets.yaml` for the shared scope, `songs/<song>/assets.yaml` for a
+-song's own. bloom carries neither, because it commits no audio; import
++`shared/assets.yaml` for the shared scope, each `audio/<name>/audio.yaml` inside a
++song's package for its own. bloom carries neither, because it commits no audio; import
+ anything and one appears.
+ 
+ The distinction the format turns on is which sounds a machine can reproduce.
+@@ -116,7 +116,7 @@ field generate creek/lead-take --seed 4823 --variants 3
+ field build creek
+ ```
+ 
+-Each writes `songs/creek/audio/<name>/variants.yaml` and chooses the first
++Each writes `songs/creek.field/audio/<name>/variants.yaml` and chooses the first
+ take, so the name resolves immediately. The file carrying the request is not
+ touched — run `git status` afterwards and it is clean. Note what is *not*
+ passed: no `--prompt`, no `--text`. The file already says what to generate,
+@@ -135,7 +135,7 @@ one-line diff — nothing is copied and nothing is re-imported. Those takes are
+ generation does not reproduce across GPU and framework versions, so your
+ creek is not this creek, and the repository never claims otherwise.
+ 
+-The takes and the WAVs both land under `songs/creek/audio/` and are
++The takes and the WAVs both land under `songs/creek.field/audio/` and are
+ git-ignored by one rule, because the pins and the bytes they pin are the same
+ commit decision — a project that *does* commit its audio commits both, and
+ gets provenance `field check` can verify. If you want your takes back
+@@ -288,18 +288,20 @@ changing *level* — boosting stops being a free loudness win. Set
+ 
+ `shared/instruments/pad.scd` is the D-minor pad as **code**:
+ twelve detuned sine voices whose detunes and pans are drawn from a seeded
+-random stream. The track pins the seed — `songs/creek/tracks/pad-sc.yaml`
+-in full:
++random stream. The track's one part pins the seed —
++`songs/creek.field/tracks/pad-sc/parts/pad-sc.yaml` in full:
+ 
+ ```yaml
+ # the pad as a recipe: code + seed instead of committed bytes
+-name: pad-sc
+-inputs:
+-  - supercollider:
+-      source: pad.scd
+-      seed: 90210
+-      duration: 10
+-      channels: 2
++anchor: bar
++bar: [1]
++at: 0
++entry:
++  supercollider:
++    source: pad.scd
++    seed: 90210
++    duration: 10
++    channels: 2
+ ```
+ 
+ `field build //songs/creek/track:pad-sc` renders it through SuperCollider's
+@@ -322,15 +324,16 @@ field play //songs/creek/track:pad-sc
+ ```
+ 
+ And since an entry can place a *track* instead of committed audio, the pad
+-reaches the arrangement without an imported file existing anywhere — from
+-`songs/creek/tracks/pad.yaml`:
++reaches the arrangement without an imported file existing anywhere — the
++first lane of `songs/creek.field/tracks/pad/`, `inputs/pad-sc.yaml`, whose
++name says which track it places, with its window in ticks:
+ 
+ ```yaml
+-- id: intro-pad-k3m7q
+-  track: pad-sc
+-  at: [1]
+-  duration: [4]
+-  fade_out: 30000 # one beat, crossfading into the verse pad below
++# four bars of pad under the intro (the render is exactly 4 bars at 96)
++position: 1
++number: 1
++duration: 15360
++fade_out: 30000 # one beat, crossfading into the verse pad below
+ ```
+ 
+ Edit the program and rebuild the song: the render, the stem, and the sum
+diff --git a/examples/bloom/songs/creek.field/app.yaml b/examples/bloom/songs/creek.field/app.yaml
+new file mode 100644
+index 00000000..29f92068
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/app.yaml
+@@ -0,0 +1 @@
++version: 16
+diff --git a/examples/bloom/songs/creek/audio/.gitkeep b/examples/bloom/songs/creek.field/audio/.gitkeep
+similarity index 100%
+rename from examples/bloom/songs/creek/audio/.gitkeep
+rename to examples/bloom/songs/creek.field/audio/.gitkeep
+diff --git a/examples/bloom/songs/creek.field/song.yaml b/examples/bloom/songs/creek.field/song.yaml
+new file mode 100644
+index 00000000..3cb26678
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/song.yaml
+@@ -0,0 +1,7 @@
++name: creek
++id: D5ED0B83-89BB-539E-B842-1909797473C4
++created_at: 2026-11-30T04:52:20Z
++version: 16
++rate: 48000
++length: 46080 # twelve bars: three passes of the keys phrase
++loop: true # the render is one seamless pass of the infinite loop
+diff --git a/examples/bloom/songs/creek.field/time/a.yaml b/examples/bloom/songs/creek.field/time/a.yaml
+new file mode 100644
+index 00000000..8e7cf2b6
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/time/a.yaml
+@@ -0,0 +1,8 @@
++source: s1
++range: [0]
++at: start
++# creek sits at 96 throughout — it's a loop, and a loop wants one tempo.
++# (A ramp to 120 lived in bars 9-12 from the song's days as the tempo-ramp
++# demo; it made the looping keys smear against the grid and is gone.)
++tempo: 96
++meter: { numerator: 4, denominator: 4 }
+diff --git a/examples/bloom/songs/tall-grass/tracks/bass.yaml b/examples/bloom/songs/creek.field/tracks/bass/track.yaml
+similarity index 50%
+rename from examples/bloom/songs/tall-grass/tracks/bass.yaml
+rename to examples/bloom/songs/creek.field/tracks/bass/track.yaml
+index 88a8553a..041f1679 100644
+--- a/examples/bloom/songs/tall-grass/tracks/bass.yaml
++++ b/examples/bloom/songs/creek.field/tracks/bass/track.yaml
+@@ -1,2 +1 @@
+ name: bass
+-inputs: []
+diff --git a/examples/bloom/songs/creek.field/tracks/bed/inputs/pad.yaml b/examples/bloom/songs/creek.field/tracks/bed/inputs/pad.yaml
+new file mode 100644
+index 00000000..98e79af4
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/bed/inputs/pad.yaml
+@@ -0,0 +1,4 @@
++position: 4
++number: 4
++gain_db: -6 # the bed sits under both the vocal and the beat
++pan: -0.2 # a touch left, opposite the vocal
+diff --git a/examples/bloom/songs/creek.field/tracks/bed/inputs/phrase.2.yaml b/examples/bloom/songs/creek.field/tracks/bed/inputs/phrase.2.yaml
+new file mode 100644
+index 00000000..796f6a27
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/bed/inputs/phrase.2.yaml
+@@ -0,0 +1,4 @@
++track: phrase
++position: 2
++number: 2
++at: 15360
+diff --git a/examples/bloom/songs/creek.field/tracks/bed/inputs/phrase.3.yaml b/examples/bloom/songs/creek.field/tracks/bed/inputs/phrase.3.yaml
+new file mode 100644
+index 00000000..451bc738
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/bed/inputs/phrase.3.yaml
+@@ -0,0 +1,4 @@
++track: phrase
++position: 3
++number: 3
++at: 30720
+diff --git a/examples/bloom/songs/creek.field/tracks/bed/inputs/phrase.yaml b/examples/bloom/songs/creek.field/tracks/bed/inputs/phrase.yaml
+new file mode 100644
+index 00000000..3030c612
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/bed/inputs/phrase.yaml
+@@ -0,0 +1,2 @@
++position: 1
++number: 1
+diff --git a/examples/bloom/songs/creek/tracks/bed.yaml b/examples/bloom/songs/creek.field/tracks/bed/track.yaml
+similarity index 58%
+rename from examples/bloom/songs/creek/tracks/bed.yaml
+rename to examples/bloom/songs/creek.field/tracks/bed/track.yaml
+index 03141cb2..bdb2b899 100644
+--- a/examples/bloom/songs/creek/tracks/bed.yaml
++++ b/examples/bloom/songs/creek.field/tracks/bed/track.yaml
+@@ -4,13 +4,4 @@
+ # this file re-listed every instrument and drifted from main whenever one
+ # of them moved.
+ name: bed
+-inputs:
+-  - track: phrase
+-    at: [1]
+-  - track: phrase
+-    at: [5]
+-  - track: phrase
+-    at: [9]
+-  - track: pad
+-    gain_db: -6 # the bed sits under both the vocal and the beat
+-    pan: -0.2 # a touch left, opposite the vocal
++type: group
+diff --git a/examples/bloom/songs/creek.field/tracks/drums/inputs/kit-punch.yaml b/examples/bloom/songs/creek.field/tracks/drums/inputs/kit-punch.yaml
+new file mode 100644
+index 00000000..cf9a5e39
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/drums/inputs/kit-punch.yaml
+@@ -0,0 +1,8 @@
++# the seeded kit render is two bars at 96, tiled across the phrase —
++# fade 0: the phrase is exactly two bars, so the joints land clean.
++# Four bars now rather than twelve: the repetition moved up to main,
++# which places the phrase three times.
++position: 1
++number: 1
++duration: 15360
++loop: { enabled: true, every: 7680, mode: truncate, fade: 0 }
+diff --git a/examples/bloom/songs/creek.field/tracks/drums/track.yaml b/examples/bloom/songs/creek.field/tracks/drums/track.yaml
+new file mode 100644
+index 00000000..59521ecf
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/drums/track.yaml
+@@ -0,0 +1,2 @@
++name: drums
++type: group
+diff --git a/examples/bloom/songs/creek.field/tracks/keys/inputs/still-water-keys.yaml b/examples/bloom/songs/creek.field/tracks/keys/inputs/still-water-keys.yaml
+new file mode 100644
+index 00000000..b54d1fac
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/keys/inputs/still-water-keys.yaml
+@@ -0,0 +1,6 @@
++# the generated four bars, exactly one pass — no loop, because the
++# phrase is the loop now. Bars 1-12 with `every: [4]` said the same
++# thing three times; main placing this phrase three times says it once.
++position: 1
++number: 1
++duration: 15360
+diff --git a/examples/bloom/songs/creek.field/tracks/keys/inserts/keys-verb.yaml b/examples/bloom/songs/creek.field/tracks/keys/inserts/keys-verb.yaml
+new file mode 100644
+index 00000000..727e72c4
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/keys/inserts/keys-verb.yaml
+@@ -0,0 +1,8 @@
++# into the shared room (tracks/space/), post the (empty) insert
++# chain: every pass of the phrase arrives, so the room answers all
++# three without knowing where they are
++effect: send
++position: 1
++power: true
++gain_db: -14
++destination: space
+diff --git a/examples/bloom/songs/creek.field/tracks/keys/track.yaml b/examples/bloom/songs/creek.field/tracks/keys/track.yaml
+new file mode 100644
+index 00000000..7b0d4b78
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/keys/track.yaml
+@@ -0,0 +1,2 @@
++name: keys
++type: group
+diff --git a/examples/bloom/songs/creek.field/tracks/kit-punch/inputs/kit-sc.yaml b/examples/bloom/songs/creek.field/tracks/kit-punch/inputs/kit-sc.yaml
+new file mode 100644
+index 00000000..391a002e
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/kit-punch/inputs/kit-sc.yaml
+@@ -0,0 +1,4 @@
++# the whole seeded kit render, from the top — no duration, so the clip
++# plays as long as kit-sc is, however long that render turns out to be
++position: 1
++number: 1
+diff --git a/examples/bloom/songs/creek.field/tracks/kit-punch/inserts/eq.yaml b/examples/bloom/songs/creek.field/tracks/kit-punch/inserts/eq.yaml
+new file mode 100644
+index 00000000..29ca1aed
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/kit-punch/inserts/eq.yaml
+@@ -0,0 +1,31 @@
++effect: eq
++position: 1
++power: true
++bank: a
++banks:
++  a:
++    - type: lowshelf
++      frequency: 120
++      gain_db: 4
++    - type: highshelf
++      frequency: 9000
++      gain_db: 2
++    - type: bell
++      enabled: false
++      frequency: 220
++    - type: bell
++      enabled: false
++      frequency: 500
++    - type: bell
++      enabled: false
++      frequency: 1200
++    - type: bell
++      enabled: false
++      frequency: 3200
++    - type: highshelf
++      enabled: false
++      frequency: 8000
++    - type: lowpass
++      enabled: false
++      frequency: 18000
++      bandwidth: 1.9
+diff --git a/examples/bloom/songs/creek.field/tracks/kit-punch/track.yaml b/examples/bloom/songs/creek.field/tracks/kit-punch/track.yaml
+new file mode 100644
+index 00000000..b26978b0
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/kit-punch/track.yaml
+@@ -0,0 +1,6 @@
++# the kit through Field's auto-normalizing EQ: punch below, air above,
++# level held by the response-based compensation. An effect sound until
++# chunk 6 (nested-tracks.md §1.12): now a track with one clip and one
++# insert — same contract, same render, different attachment.
++name: kit-punch
++type: group
+diff --git a/examples/bloom/songs/creek/tracks/kit-sc.yaml b/examples/bloom/songs/creek.field/tracks/kit-sc/parts/kit-sc.yaml
+similarity index 62%
+rename from examples/bloom/songs/creek/tracks/kit-sc.yaml
+rename to examples/bloom/songs/creek.field/tracks/kit-sc/parts/kit-sc.yaml
+index 0210a617..6140b172 100644
+--- a/examples/bloom/songs/creek/tracks/kit-sc.yaml
++++ b/examples/bloom/songs/creek.field/tracks/kit-sc/parts/kit-sc.yaml
+@@ -1,10 +1,12 @@
+ # the verse beat, same trade: two bars of seeded kit at 96 bpm. A sound
+ # until §18's generator entries — now a leaf track whose one input is
+ # the render itself, and the render's action key did not move.
+-name: kit-sc
+-inputs:
+-  - supercollider:
+-      source: creek-kit.scd
+-      seed: 4096
+-      duration: 5
+-      channels: 2
++anchor: bar
++bar: [1]
++at: 0
++entry:
++  supercollider:
++    source: creek-kit.scd
++    seed: 4096
++    duration: 5
++    channels: 2
+diff --git a/examples/bloom/songs/creek.field/tracks/kit-sc/track.yaml b/examples/bloom/songs/creek.field/tracks/kit-sc/track.yaml
+new file mode 100644
+index 00000000..17441f8c
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/kit-sc/track.yaml
+@@ -0,0 +1 @@
++name: kit-sc
+diff --git a/examples/bloom/songs/creek/tracks/lead-take.yaml b/examples/bloom/songs/creek.field/tracks/lead-take/parts/lead-take.yaml
+similarity index 67%
+rename from examples/bloom/songs/creek/tracks/lead-take.yaml
+rename to examples/bloom/songs/creek.field/tracks/lead-take/parts/lead-take.yaml
+index 06584063..b2ff905d 100644
+--- a/examples/bloom/songs/creek/tracks/lead-take.yaml
++++ b/examples/bloom/songs/creek.field/tracks/lead-take/parts/lead-take.yaml
+@@ -10,11 +10,13 @@
+ # this track and not a file. Neither command touches this file — what
+ # you generated and what you kept are yours, and this is the part that
+ # is shared.
+-name: lead-take
+-inputs:
+-  - generative:
+-      text: I walked the fence line in the tall grass, down to the creek
+-      # how the line is delivered: calm and unhurried, both well under
+-      # the model's defaults (voice-generation.md §8)
+-      exaggeration: 0.3
+-      conviction: 0.3
++anchor: bar
++bar: [1]
++at: 0
++entry:
++  generative:
++    text: I walked the fence line in the tall grass, down to the creek
++    # how the line is delivered: calm and unhurried, both well under
++    # the model's defaults (voice-generation.md §8)
++    exaggeration: 0.3
++    conviction: 0.3
+diff --git a/examples/bloom/songs/creek.field/tracks/lead-take/track.yaml b/examples/bloom/songs/creek.field/tracks/lead-take/track.yaml
+new file mode 100644
+index 00000000..5a8b9f2e
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/lead-take/track.yaml
+@@ -0,0 +1 @@
++name: lead-take
+diff --git a/examples/bloom/songs/creek.field/tracks/lead-vocal/inputs/lead-take.2.yaml b/examples/bloom/songs/creek.field/tracks/lead-vocal/inputs/lead-take.2.yaml
+new file mode 100644
+index 00000000..ef5d877e
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/lead-vocal/inputs/lead-take.2.yaml
+@@ -0,0 +1,8 @@
++# the same line again over the stripped-back third pass — just vocals
++# and keys from bar 9
++track: lead-take
++position: 2
++number: 2
++at: 30720
++duration: 7680
++fade_in: 4800
+diff --git a/examples/bloom/songs/creek.field/tracks/lead-vocal/inputs/lead-take.yaml b/examples/bloom/songs/creek.field/tracks/lead-vocal/inputs/lead-take.yaml
+new file mode 100644
+index 00000000..785d14f1
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/lead-vocal/inputs/lead-take.yaml
+@@ -0,0 +1,18 @@
++# The generated line, placed from its own leaf track — the one place
++# the request is written (tracks/lead-take/). Chatterbox emits
++# 24 kHz mono, which is no project's rate; the leaf's own edge
++# converts it to the song's 48 kHz automatically (multi-rate.md
++# decisions 4 and 6). Choosing a different take still moves both
++# placements at once, because they place the track, not a variant.
++#
++# No fade_out on either clip. The window is eight beats (5.00 s) and the
++# take is 3.12 s, so a tail fade would shape most of two seconds of
++# silence rather than the line's ending. The take needs no guard
++# anyway: it ends at effectively zero (last 0.1 s peaks at 0.0074,
++# final sample 0.000002), which a generated line does and a recorded
++# one would not — so re-add one if a real vocal ever replaces this.
++position: 1
++number: 1
++at: 15360 # where the verse starts
++duration: 7680 # eight beats — room for any take, not just this one
++fade_in: 4800 # 0.1 s, softens the entrance
+diff --git a/examples/bloom/songs/creek.field/tracks/lead-vocal/inserts/eq.yaml b/examples/bloom/songs/creek.field/tracks/lead-vocal/inserts/eq.yaml
+new file mode 100644
+index 00000000..5d213cef
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/lead-vocal/inserts/eq.yaml
+@@ -0,0 +1,46 @@
++# a two-effect chain, in series: bury the generated line, then set it
++# in a room. The low-pass loses level by cutting highs, and the EQ's
++# auto-normalize gives it back — tone changes, level doesn't.
++#
++# 700 Hz, raised from the 400 that f483957 chose for the `say` scratch:
++# the generated voice sat too far under at that corner. What the move
++# buys is low-mids, not words. Measured against the dry sound as the
++# share of each band's energy that survives the chain: 400-700 keeps
++# 67%, 700-2k keeps 15%, and 2-8 kHz keeps 0.41% — 244 times down, so
++# the consonants are still gone. Intelligibility would mean 2-3 kHz and
++# a different idea of what this part is.
++#
++# One basis for all three, which the first version of this comment did
++# not have: it quoted two retention ratios and then the band's share of
++# the stem spectrum (0.004%), which is a different quantity and reads
++# as though a hundred times less energy survived than does.
++effect: eq
++position: 1
++power: true
++bank: a
++banks:
++  a:
++    - type: lowpass
++      frequency: 700
++    - type: lowshelf
++      enabled: false
++      frequency: 90
++    - type: bell
++      enabled: false
++      frequency: 220
++    - type: bell
++      enabled: false
++      frequency: 500
++    - type: bell
++      enabled: false
++      frequency: 1200
++    - type: bell
++      enabled: false
++      frequency: 3200
++    - type: highshelf
++      enabled: false
++      frequency: 8000
++    - type: lowpass
++      enabled: false
++      frequency: 18000
++      bandwidth: 1.9
+diff --git a/examples/bloom/songs/creek.field/tracks/lead-vocal/inserts/insert-2.yaml b/examples/bloom/songs/creek.field/tracks/lead-vocal/inserts/insert-2.yaml
+new file mode 100644
+index 00000000..474f575e
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/lead-vocal/inserts/insert-2.yaml
+@@ -0,0 +1,7 @@
++effect: freeverb
++position: 2
++mix: 0.3
++decay: 1.8
++predelay_ms: 40 # dry ahead of the wash; at 700 Hz that is body, not
++# consonants — there are none left to place
++damping: 0.7
+diff --git a/examples/bloom/songs/creek.field/tracks/lead-vocal/inserts/vocal-verb.yaml b/examples/bloom/songs/creek.field/tracks/lead-vocal/inserts/vocal-verb.yaml
+new file mode 100644
+index 00000000..f0e631ba
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/lead-vocal/inserts/vocal-verb.yaml
+@@ -0,0 +1,8 @@
++# the voice joins the same room as the keys (tracks/space/) —
++# post, so the room hears the buried, already-set line rather than
++# the raw consonants the chain above deliberately loses
++effect: send
++position: 3
++power: true
++gain_db: -10
++destination: space
+diff --git a/examples/bloom/songs/creek.field/tracks/lead-vocal/track.yaml b/examples/bloom/songs/creek.field/tracks/lead-vocal/track.yaml
+new file mode 100644
+index 00000000..c38d08ff
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/lead-vocal/track.yaml
+@@ -0,0 +1,2 @@
++name: lead-vocal
++type: group
+diff --git a/examples/bloom/songs/creek.field/tracks/master/inputs/lead-vocal.yaml b/examples/bloom/songs/creek.field/tracks/master/inputs/lead-vocal.yaml
+new file mode 100644
+index 00000000..db6e8bc6
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/master/inputs/lead-vocal.yaml
+@@ -0,0 +1,5 @@
++# the vocal enters on pass two and returns on pass three
++position: 5
++number: 5
++gain_db: 3
++pan: 0.2 # a touch right, opposite the pad
+diff --git a/examples/bloom/songs/creek.field/tracks/master/inputs/pad.yaml b/examples/bloom/songs/creek.field/tracks/master/inputs/pad.yaml
+new file mode 100644
+index 00000000..5ac51852
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/master/inputs/pad.yaml
+@@ -0,0 +1,6 @@
++# the pad carries the first two passes and crosses the seam between
++# them, so it cannot live inside a phrase
++position: 4
++number: 4
++gain_db: -6 # the bed sits under both the vocal and the beat
++pan: -0.2 # a touch left, opposite the vocal
+diff --git a/examples/bloom/songs/creek.field/tracks/master/inputs/phrase.2.yaml b/examples/bloom/songs/creek.field/tracks/master/inputs/phrase.2.yaml
+new file mode 100644
+index 00000000..796f6a27
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/master/inputs/phrase.2.yaml
+@@ -0,0 +1,4 @@
++track: phrase
++position: 2
++number: 2
++at: 15360
+diff --git a/examples/bloom/songs/creek.field/tracks/master/inputs/phrase.3.yaml b/examples/bloom/songs/creek.field/tracks/master/inputs/phrase.3.yaml
+new file mode 100644
+index 00000000..451bc738
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/master/inputs/phrase.3.yaml
+@@ -0,0 +1,4 @@
++track: phrase
++position: 3
++number: 3
++at: 30720
+diff --git a/examples/bloom/songs/creek.field/tracks/master/inputs/phrase.yaml b/examples/bloom/songs/creek.field/tracks/master/inputs/phrase.yaml
+new file mode 100644
+index 00000000..46a9f7d1
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/master/inputs/phrase.yaml
+@@ -0,0 +1,3 @@
++# three passes of the phrase, which is what creek is
++position: 1
++number: 1
+diff --git a/examples/bloom/songs/creek.field/tracks/master/inputs/space.yaml b/examples/bloom/songs/creek.field/tracks/master/inputs/space.yaml
+new file mode 100644
+index 00000000..9ea5b1ac
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/master/inputs/space.yaml
+@@ -0,0 +1,6 @@
++# the shared room (fed by keys and the vocal over cables) — level on
++# the placement like every level, so the room's size in the mix is a
++# mix decision, not a room parameter
++position: 6
++number: 6
++gain_db: -3
+diff --git a/examples/bloom/songs/creek.field/tracks/master/inserts/insert-1.yaml b/examples/bloom/songs/creek.field/tracks/master/inserts/insert-1.yaml
+new file mode 100644
+index 00000000..1c17bf09
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/master/inserts/insert-1.yaml
+@@ -0,0 +1,6 @@
++# the limiter guards the ceiling; the hand-tuned -1 dB gain retires
++effect: limit
++position: 1
++ceiling_db: -1
++lookahead_ms: 5
++release_ms: 100
+diff --git a/examples/bloom/songs/creek.field/tracks/master/track.yaml b/examples/bloom/songs/creek.field/tracks/master/track.yaml
+new file mode 100644
+index 00000000..c1d30617
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/master/track.yaml
+@@ -0,0 +1 @@
++name: master
+diff --git a/examples/bloom/songs/creek.field/tracks/pad-sc/parts/pad-sc.yaml b/examples/bloom/songs/creek.field/tracks/pad-sc/parts/pad-sc.yaml
+new file mode 100644
+index 00000000..a3a2d869
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/pad-sc/parts/pad-sc.yaml
+@@ -0,0 +1,10 @@
++# the pad as a recipe: code + seed instead of committed bytes
++anchor: bar
++bar: [1]
++at: 0
++entry:
++  supercollider:
++    source: pad.scd
++    seed: 90210
++    duration: 10
++    channels: 2
+diff --git a/examples/bloom/songs/creek.field/tracks/pad-sc/track.yaml b/examples/bloom/songs/creek.field/tracks/pad-sc/track.yaml
+new file mode 100644
+index 00000000..6438ac68
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/pad-sc/track.yaml
+@@ -0,0 +1 @@
++name: pad-sc
+diff --git a/examples/bloom/songs/creek.field/tracks/pad/inputs/pad-sc.2.yaml b/examples/bloom/songs/creek.field/tracks/pad/inputs/pad-sc.2.yaml
+new file mode 100644
+index 00000000..74f72469
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/pad/inputs/pad-sc.2.yaml
+@@ -0,0 +1,9 @@
++# the same render again under the verse, entering a beat early: two
++# overlapping faded clips ARE the crossfade — it is not a schema feature
++track: pad-sc
++position: 2
++number: 2
++at: 14400 # one beat before bar 5
++duration: 15360
++fade_in: 30000 # one beat at 96 bpm
++fade_out: 30000
+diff --git a/examples/bloom/songs/creek.field/tracks/pad/inputs/pad-sc.yaml b/examples/bloom/songs/creek.field/tracks/pad/inputs/pad-sc.yaml
+new file mode 100644
+index 00000000..9bf20706
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/pad/inputs/pad-sc.yaml
+@@ -0,0 +1,5 @@
++# four bars of pad under the intro (the render is exactly 4 bars at 96)
++position: 1
++number: 1
++duration: 15360
++fade_out: 30000 # one beat, crossfading into the verse pad below
+diff --git a/examples/bloom/songs/creek.field/tracks/pad/inserts/insert-1.yaml b/examples/bloom/songs/creek.field/tracks/pad/inserts/insert-1.yaml
+new file mode 100644
+index 00000000..8ec40a8d
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/pad/inserts/insert-1.yaml
+@@ -0,0 +1,7 @@
++# the wash is a track insert, so its tail rings past the last clip
++effect: freeverb
++position: 1
++mix: 0.25
++decay: 3
++predelay_ms: 0
++damping: 0.6
+diff --git a/examples/bloom/songs/creek.field/tracks/pad/track.yaml b/examples/bloom/songs/creek.field/tracks/pad/track.yaml
+new file mode 100644
+index 00000000..56d9ac48
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/pad/track.yaml
+@@ -0,0 +1,2 @@
++name: pad
++type: group
+diff --git a/examples/bloom/songs/creek.field/tracks/phrase/inputs/drums.yaml b/examples/bloom/songs/creek.field/tracks/phrase/inputs/drums.yaml
+new file mode 100644
+index 00000000..3030c612
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/phrase/inputs/drums.yaml
+@@ -0,0 +1,2 @@
++position: 1
++number: 1
+diff --git a/examples/bloom/songs/creek.field/tracks/phrase/inputs/keys.yaml b/examples/bloom/songs/creek.field/tracks/phrase/inputs/keys.yaml
+new file mode 100644
+index 00000000..3496bacf
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/phrase/inputs/keys.yaml
+@@ -0,0 +1,4 @@
++position: 2
++number: 2
++gain_db: -4 # scratch level while auditioning variants
++pan: 0.2 # a touch right, opposite the pad
+diff --git a/examples/bloom/songs/creek/tracks/phrase.yaml b/examples/bloom/songs/creek.field/tracks/phrase/track.yaml
+similarity index 79%
+rename from examples/bloom/songs/creek/tracks/phrase.yaml
+rename to examples/bloom/songs/creek.field/tracks/phrase/track.yaml
+index c7730b7a..50a50a76 100644
+--- a/examples/bloom/songs/creek/tracks/phrase.yaml
++++ b/examples/bloom/songs/creek.field/tracks/phrase/track.yaml
+@@ -8,8 +8,4 @@
+ # vocal only sings over passes two and three, so both stay at the root
+ # where they can span or skip passes. A phrase is what repeats exactly.
+ name: phrase
+-inputs:
+-  - track: drums
+-  - track: keys
+-    gain_db: -4 # scratch level while auditioning variants
+-    pan: 0.2 # a touch right, opposite the pad
++type: group
+diff --git a/examples/bloom/songs/creek.field/tracks/space/inserts/insert-1.yaml b/examples/bloom/songs/creek.field/tracks/space/inserts/insert-1.yaml
+new file mode 100644
+index 00000000..28e728a7
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/space/inserts/insert-1.yaml
+@@ -0,0 +1,6 @@
++effect: freeverb
++position: 1
++mix: 1
++decay: 2.5
++predelay_ms: 20
++damping: 0.5
+diff --git a/examples/bloom/songs/creek.field/tracks/space/receives/cable-35f3c816bb2bf66f13c6182c626d8a651285bafaff4501e8103012fcee69b8a1.yaml b/examples/bloom/songs/creek.field/tracks/space/receives/cable-35f3c816bb2bf66f13c6182c626d8a651285bafaff4501e8103012fcee69b8a1.yaml
+new file mode 100644
+index 00000000..25f7f946
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/space/receives/cable-35f3c816bb2bf66f13c6182c626d8a651285bafaff4501e8103012fcee69b8a1.yaml
+@@ -0,0 +1,3 @@
++source: lead-vocal
++parent: master
++insert: vocal-verb
+diff --git a/examples/bloom/songs/creek.field/tracks/space/receives/cable-83fdc38335c89a2e8ac01fb1a1177725867b3686763c72cca86d639464fb2387.yaml b/examples/bloom/songs/creek.field/tracks/space/receives/cable-83fdc38335c89a2e8ac01fb1a1177725867b3686763c72cca86d639464fb2387.yaml
+new file mode 100644
+index 00000000..1eb845f1
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/space/receives/cable-83fdc38335c89a2e8ac01fb1a1177725867b3686763c72cca86d639464fb2387.yaml
+@@ -0,0 +1,3 @@
++source: keys
++parent: phrase
++insert: keys-verb
+diff --git a/examples/bloom/songs/creek/tracks/space.yaml b/examples/bloom/songs/creek.field/tracks/space/track.yaml
+similarity index 82%
+rename from examples/bloom/songs/creek/tracks/space.yaml
+rename to examples/bloom/songs/creek.field/tracks/space/track.yaml
+index 04aa55ec..43e7c8e6 100644
+--- a/examples/bloom/songs/creek/tracks/space.yaml
++++ b/examples/bloom/songs/creek.field/tracks/space/track.yaml
+@@ -10,11 +10,3 @@
+ # check refuses exactly that (nested-tracks.md §19). An instrumental
+ # room for bed would be its own return.
+ name: space
+-inserts:
+-  - effect: freeverb
+-    mix: 1.0
+-    decay: 2.5
+-    predelay_ms: 20
+-inputs:
+-  - receive: keys-verb
+-  - receive: vocal-verb
+diff --git a/examples/bloom/songs/creek/tracks/still-water-keys.yaml b/examples/bloom/songs/creek.field/tracks/still-water-keys/parts/still-water-keys.yaml
+similarity index 76%
+rename from examples/bloom/songs/creek/tracks/still-water-keys.yaml
+rename to examples/bloom/songs/creek.field/tracks/still-water-keys/parts/still-water-keys.yaml
+index cdf58af6..875ab64b 100644
+--- a/examples/bloom/songs/creek/tracks/still-water-keys.yaml
++++ b/examples/bloom/songs/creek.field/tracks/still-water-keys/parts/still-water-keys.yaml
+@@ -9,10 +9,12 @@
+ # are refused. The takes land in audio/still-water-keys/variants.yaml,
+ # which is git-ignored — generating leaves this file untouched, byte for
+ # byte, which is the design constraint the audio/ split serves.
+-name: still-water-keys
+-inputs:
+-  - generative:
+-      prompt: dreamy electric piano chords, sparse and warm, minor key, ambient, gentle
+-      bpm: 96
+-      duration_seconds: 10
+-      bars: 4
++anchor: bar
++bar: [1]
++at: 0
++entry:
++  generative:
++    prompt: dreamy electric piano chords, sparse and warm, minor key, ambient, gentle
++    bpm: 96
++    duration_seconds: 10
++    bars: 4
+diff --git a/examples/bloom/songs/creek.field/tracks/still-water-keys/track.yaml b/examples/bloom/songs/creek.field/tracks/still-water-keys/track.yaml
+new file mode 100644
+index 00000000..89c8674c
+--- /dev/null
++++ b/examples/bloom/songs/creek.field/tracks/still-water-keys/track.yaml
+@@ -0,0 +1 @@
++name: still-water-keys
+diff --git a/examples/bloom/songs/creek/song.yaml b/examples/bloom/songs/creek/song.yaml
+deleted file mode 100644
+index 39db1cd8..00000000
+--- a/examples/bloom/songs/creek/song.yaml
++++ /dev/null
+@@ -1,14 +0,0 @@
+-name: creek
+-# creek sits at 96 throughout — it's a loop, and a loop wants one tempo.
+-# (A ramp to 120 lived in bars 9-12 from the song's days as the tempo-ramp
+-# demo; it made the looping keys smear against the grid and is gone.)
+-time:
+-  tempo:
+-    - at: 0
+-      bpm: 96
+-  meter:
+-    - at: 0
+-      numerator: 4
+-      denominator: 4
+-length: [12] # twelve bars: three passes of the keys phrase
+-loop: true # the render is one seamless pass of the infinite loop
+diff --git a/examples/bloom/songs/creek/tracks/drums.yaml b/examples/bloom/songs/creek/tracks/drums.yaml
+deleted file mode 100644
+index a15eaf0c..00000000
+--- a/examples/bloom/songs/creek/tracks/drums.yaml
++++ /dev/null
+@@ -1,13 +0,0 @@
+-name: drums
+-inputs:
+-  # the seeded kit render is two bars at 96, tiled across the phrase —
+-  # fade 0: the phrase is exactly two bars, so the joints land clean.
+-  # Four bars now rather than twelve: the repetition moved up to main,
+-  # which places the phrase three times.
+-  - id: kit-1-r2d8f
+-    track: kit-punch
+-    at: [1]
+-    duration: [4]
+-    loop:
+-      every: [2]
+-      fade: 0
+diff --git a/examples/bloom/songs/creek/tracks/keys.yaml b/examples/bloom/songs/creek/tracks/keys.yaml
+deleted file mode 100644
+index 52ee2dd8..00000000
+--- a/examples/bloom/songs/creek/tracks/keys.yaml
++++ /dev/null
+@@ -1,15 +0,0 @@
+-name: keys
+-sends:
+-  # into the shared room (tracks/space.yaml), post the (empty) insert
+-  # chain: every pass of the phrase arrives, so the room answers all
+-  # three without knowing where they are
+-  keys-verb:
+-    gain_db: -14
+-inputs:
+-  # the generated four bars, exactly one pass — no loop, because the
+-  # phrase is the loop now. Bars 1-12 with `every: [4]` said the same
+-  # thing three times; main placing this phrase three times says it once.
+-  - id: keys-loop-p4t2n
+-    track: still-water-keys
+-    at: [1]
+-    duration: [4]
+diff --git a/examples/bloom/songs/creek/tracks/kit-punch.yaml b/examples/bloom/songs/creek/tracks/kit-punch.yaml
+deleted file mode 100644
+index 1f896ab0..00000000
+--- a/examples/bloom/songs/creek/tracks/kit-punch.yaml
++++ /dev/null
+@@ -1,19 +0,0 @@
+-# the kit through Field's auto-normalizing EQ: punch below, air above,
+-# level held by the response-based compensation. An effect sound until
+-# chunk 6 (nested-tracks.md §1.12): now a track with one clip and one
+-# insert — same contract, same render, different attachment.
+-name: kit-punch
+-inserts:
+-  - effect: eq
+-    bands:
+-      - type: lowshelf
+-        frequency: 120
+-        gain_db: 4
+-      - type: highshelf
+-        frequency: 9000
+-        gain_db: 2
+-inputs:
+-  # the whole seeded kit render, from the top — no duration, so the clip
+-  # plays as long as kit-sc is, however long that render turns out to be
+-  - id: kit-sc-m4v7q
+-    track: kit-sc
+diff --git a/examples/bloom/songs/creek/tracks/lead-vocal.yaml b/examples/bloom/songs/creek/tracks/lead-vocal.yaml
+deleted file mode 100644
+index 57593244..00000000
+--- a/examples/bloom/songs/creek/tracks/lead-vocal.yaml
++++ /dev/null
+@@ -1,60 +0,0 @@
+-name: lead-vocal
+-inserts:
+-  # a two-effect chain, in series: bury the generated line, then set it
+-  # in a room. The low-pass loses level by cutting highs, and the EQ's
+-  # auto-normalize gives it back — tone changes, level doesn't.
+-  #
+-  # 700 Hz, raised from the 400 that f483957 chose for the `say` scratch:
+-  # the generated voice sat too far under at that corner. What the move
+-  # buys is low-mids, not words. Measured against the dry sound as the
+-  # share of each band's energy that survives the chain: 400-700 keeps
+-  # 67%, 700-2k keeps 15%, and 2-8 kHz keeps 0.41% — 244 times down, so
+-  # the consonants are still gone. Intelligibility would mean 2-3 kHz and
+-  # a different idea of what this part is.
+-  #
+-  # One basis for all three, which the first version of this comment did
+-  # not have: it quoted two retention ratios and then the band's share of
+-  # the stem spectrum (0.004%), which is a different quantity and reads
+-  # as though a hundred times less energy survived than does.
+-  - effect: eq
+-    bands:
+-      - type: lowpass
+-        frequency: 700
+-  - effect: freeverb
+-    mix: 0.3
+-    decay: 1.8
+-    predelay_ms: 40 # dry ahead of the wash; at 700 Hz that is body, not
+-    # consonants — there are none left to place
+-    damping: 0.7
+-sends:
+-  # the voice joins the same room as the keys (tracks/space.yaml) —
+-  # post, so the room hears the buried, already-set line rather than
+-  # the raw consonants the chain above deliberately loses
+-  vocal-verb:
+-    gain_db: -10
+-inputs:
+-  # The generated line, placed from its own leaf track — the one place
+-  # the request is written (tracks/lead-take.yaml). Chatterbox emits
+-  # 24 kHz mono, which is no project's rate; the leaf's own edge
+-  # converts it to the song's 48 kHz automatically (multi-rate.md
+-  # decisions 4 and 6). Choosing a different take still moves both
+-  # placements at once, because they place the track, not a variant.
+-  #
+-  # No fade_out on either clip. The window is eight beats (5.00 s) and the
+-  # take is 3.12 s, so a tail fade would shape most of two seconds of
+-  # silence rather than the line's ending. The take needs no guard
+-  # anyway: it ends at effectively zero (last 0.1 s peaks at 0.0074,
+-  # final sample 0.000002), which a generated line does and a recorded
+-  # one would not — so re-add one if a real vocal ever replaces this.
+-  - id: verse-vocal-w8n2d
+-    track: lead-take
+-    at: [5] # where the verse starts
+-    duration: [0, 8] # eight beats — room for any take, not just this one
+-    fade_in: 4800 # 0.1 s, softens the entrance
+-  # the same line again over the stripped-back third pass — just vocals
+-  # and keys from bar 9
+-  - id: build-vocal-x9k4t
+-    track: lead-take
+-    at: [9]
+-    duration: [0, 8]
+-    fade_in: 4800
+diff --git a/examples/bloom/songs/creek/tracks/master.yaml b/examples/bloom/songs/creek/tracks/master.yaml
+deleted file mode 100644
+index c2458e17..00000000
+--- a/examples/bloom/songs/creek/tracks/master.yaml
++++ /dev/null
+@@ -1,27 +0,0 @@
+-name: master
+-inserts:
+-  # the limiter guards the ceiling; the hand-tuned -1 dB gain retires
+-  - effect: limit
+-    ceiling_db: -1
+-inputs:
+-  # three passes of the phrase, which is what creek is
+-  - track: phrase
+-    at: [1]
+-  - track: phrase
+-    at: [5]
+-  - track: phrase
+-    at: [9]
+-  # the pad carries the first two passes and crosses the seam between
+-  # them, so it cannot live inside a phrase
+-  - track: pad
+-    gain_db: -6 # the bed sits under both the vocal and the beat
+-    pan: -0.2 # a touch left, opposite the vocal
+-  # the vocal enters on pass two and returns on pass three
+-  - track: lead-vocal
+-    gain_db: 3
+-    pan: 0.2 # a touch right, opposite the pad
+-  # the shared room (fed by keys and the vocal over cables) — level on
+-  # the placement like every level, so the room's size in the mix is a
+-  # mix decision, not a room parameter
+-  - track: space
+-    gain_db: -3
+diff --git a/examples/bloom/songs/creek/tracks/pad-sc.yaml b/examples/bloom/songs/creek/tracks/pad-sc.yaml
+deleted file mode 100644
+index b7850c97..00000000
+--- a/examples/bloom/songs/creek/tracks/pad-sc.yaml
++++ /dev/null
+@@ -1,8 +0,0 @@
+-# the pad as a recipe: code + seed instead of committed bytes
+-name: pad-sc
+-inputs:
+-  - supercollider:
+-      source: pad.scd
+-      seed: 90210
+-      duration: 10
+-      channels: 2
+diff --git a/examples/bloom/songs/creek/tracks/pad.yaml b/examples/bloom/songs/creek/tracks/pad.yaml
+deleted file mode 100644
+index aa4d59b1..00000000
+--- a/examples/bloom/songs/creek/tracks/pad.yaml
++++ /dev/null
+@@ -1,22 +0,0 @@
+-name: pad
+-inserts:
+-  # the wash is a track insert, so its tail rings past the last clip
+-  - effect: freeverb
+-    mix: 0.25
+-    decay: 3
+-    damping: 0.6
+-inputs:
+-  # four bars of pad under the intro (the render is exactly 4 bars at 96)
+-  - id: intro-pad-k3m7q
+-    track: pad-sc
+-    at: [1]
+-    duration: [4]
+-    fade_out: 30000 # one beat, crossfading into the verse pad below
+-  # the same render again under the verse, entering a beat early: two
+-  # overlapping faded clips ARE the crossfade — it is not a schema feature
+-  - id: verse-pad-j5r8w
+-    track: pad-sc
+-    at: [4, 4] # one beat before bar 5
+-    duration: [4]
+-    fade_in: 30000 # one beat at 96 bpm
+-    fade_out: 30000
+diff --git a/examples/bloom/songs/tall-grass.field/app.yaml b/examples/bloom/songs/tall-grass.field/app.yaml
+new file mode 100644
+index 00000000..29f92068
+--- /dev/null
++++ b/examples/bloom/songs/tall-grass.field/app.yaml
+@@ -0,0 +1 @@
++version: 16
+diff --git a/examples/bloom/songs/tall-grass/audio/.gitkeep b/examples/bloom/songs/tall-grass.field/audio/.gitkeep
+similarity index 100%
+rename from examples/bloom/songs/tall-grass/audio/.gitkeep
+rename to examples/bloom/songs/tall-grass.field/audio/.gitkeep
+diff --git a/examples/bloom/songs/tall-grass.field/song.yaml b/examples/bloom/songs/tall-grass.field/song.yaml
+new file mode 100644
+index 00000000..28e1939d
+--- /dev/null
++++ b/examples/bloom/songs/tall-grass.field/song.yaml
+@@ -0,0 +1,5 @@
++name: tall-grass
++id: 72F0E3FE-F5A0-58B1-B286-3A530557D7DB
++created_at: 2026-11-30T04:52:20Z
++version: 16
++rate: 48000
+diff --git a/examples/bloom/songs/tall-grass.field/time/a.yaml b/examples/bloom/songs/tall-grass.field/time/a.yaml
+new file mode 100644
+index 00000000..970007c2
+--- /dev/null
++++ b/examples/bloom/songs/tall-grass.field/time/a.yaml
+@@ -0,0 +1,6 @@
++source: s1
++range: [0]
++at: start
++tempo: 132
++# tall-grass is in 7/8 throughout — one bar is 3360 ticks (7 x 480).
++meter: { numerator: 7, denominator: 8 }
+diff --git a/examples/bloom/songs/creek/tracks/bass.yaml b/examples/bloom/songs/tall-grass.field/tracks/bass/track.yaml
+similarity index 50%
+rename from examples/bloom/songs/creek/tracks/bass.yaml
+rename to examples/bloom/songs/tall-grass.field/tracks/bass/track.yaml
+index 88a8553a..041f1679 100644
+--- a/examples/bloom/songs/creek/tracks/bass.yaml
++++ b/examples/bloom/songs/tall-grass.field/tracks/bass/track.yaml
+@@ -1,2 +1 @@
+ name: bass
+-inputs: []
+diff --git a/examples/bloom/songs/tall-grass.field/tracks/drums/inputs/seven-eight-loop.yaml b/examples/bloom/songs/tall-grass.field/tracks/drums/inputs/seven-eight-loop.yaml
+new file mode 100644
+index 00000000..1e83f044
+--- /dev/null
++++ b/examples/bloom/songs/tall-grass.field/tracks/drums/inputs/seven-eight-loop.yaml
+@@ -0,0 +1,4 @@
++position: 1
++number: 1
++duration: 6720 # two bars of 7/8
++slip: 5455 # dragged half an eighth late against the grid (samples)
+diff --git a/examples/bloom/songs/tall-grass.field/tracks/drums/inserts/drum-verb.yaml b/examples/bloom/songs/tall-grass.field/tracks/drums/inserts/drum-verb.yaml
+new file mode 100644
+index 00000000..4eeac1e5
+--- /dev/null
++++ b/examples/bloom/songs/tall-grass.field/tracks/drums/inserts/drum-verb.yaml
+@@ -0,0 +1,7 @@
++# into the drum room (tracks/room/); the dry groove still arrives
++# through main — this cable carries only what the room answers
++effect: send
++position: 1
++power: true
++gain_db: -10
++destination: room
+diff --git a/examples/bloom/songs/tall-grass.field/tracks/drums/track.yaml b/examples/bloom/songs/tall-grass.field/tracks/drums/track.yaml
+new file mode 100644
+index 00000000..59521ecf
+--- /dev/null
++++ b/examples/bloom/songs/tall-grass.field/tracks/drums/track.yaml
+@@ -0,0 +1,2 @@
++name: drums
++type: group
+diff --git a/examples/bloom/songs/tall-grass/tracks/guitar.yaml b/examples/bloom/songs/tall-grass.field/tracks/guitar/track.yaml
+similarity index 54%
+rename from examples/bloom/songs/tall-grass/tracks/guitar.yaml
+rename to examples/bloom/songs/tall-grass.field/tracks/guitar/track.yaml
+index 9e365569..9a22fb78 100644
+--- a/examples/bloom/songs/tall-grass/tracks/guitar.yaml
++++ b/examples/bloom/songs/tall-grass.field/tracks/guitar/track.yaml
+@@ -1,2 +1 @@
+ name: guitar
+-inputs: []
+diff --git a/examples/bloom/songs/tall-grass.field/tracks/master/inputs/bass.yaml b/examples/bloom/songs/tall-grass.field/tracks/master/inputs/bass.yaml
+new file mode 100644
+index 00000000..3030c612
+--- /dev/null
++++ b/examples/bloom/songs/tall-grass.field/tracks/master/inputs/bass.yaml
+@@ -0,0 +1,2 @@
++position: 1
++number: 1
+diff --git a/examples/bloom/songs/tall-grass.field/tracks/master/inputs/drums.yaml b/examples/bloom/songs/tall-grass.field/tracks/master/inputs/drums.yaml
+new file mode 100644
+index 00000000..91d2fedf
+--- /dev/null
++++ b/examples/bloom/songs/tall-grass.field/tracks/master/inputs/drums.yaml
+@@ -0,0 +1,2 @@
++position: 2
++number: 2
+diff --git a/examples/bloom/songs/tall-grass.field/tracks/master/inputs/room.yaml b/examples/bloom/songs/tall-grass.field/tracks/master/inputs/room.yaml
+new file mode 100644
+index 00000000..c14e0f88
+--- /dev/null
++++ b/examples/bloom/songs/tall-grass.field/tracks/master/inputs/room.yaml
+@@ -0,0 +1,5 @@
++# the room rides under the dry kit — its size in the mix is this
++# fader, not a reverb parameter
++position: 3
++number: 3
++gain_db: -6
+diff --git a/examples/bloom/songs/tall-grass.field/tracks/master/track.yaml b/examples/bloom/songs/tall-grass.field/tracks/master/track.yaml
+new file mode 100644
+index 00000000..c1d30617
+--- /dev/null
++++ b/examples/bloom/songs/tall-grass.field/tracks/master/track.yaml
+@@ -0,0 +1 @@
++name: master
+diff --git a/examples/bloom/songs/tall-grass.field/tracks/room/inserts/insert-1.yaml b/examples/bloom/songs/tall-grass.field/tracks/room/inserts/insert-1.yaml
+new file mode 100644
+index 00000000..66b1ba79
+--- /dev/null
++++ b/examples/bloom/songs/tall-grass.field/tracks/room/inserts/insert-1.yaml
+@@ -0,0 +1,6 @@
++effect: freeverb
++position: 1
++mix: 1
++decay: 1.2
++predelay_ms: 10
++damping: 0.7
+diff --git a/examples/bloom/songs/tall-grass.field/tracks/room/receives/cable-bf432a91b76cb88f899428f8fda32e8ae5041c9c7a5689a4202d91b20f07a3aa.yaml b/examples/bloom/songs/tall-grass.field/tracks/room/receives/cable-bf432a91b76cb88f899428f8fda32e8ae5041c9c7a5689a4202d91b20f07a3aa.yaml
+new file mode 100644
+index 00000000..5a6a00aa
+--- /dev/null
++++ b/examples/bloom/songs/tall-grass.field/tracks/room/receives/cable-bf432a91b76cb88f899428f8fda32e8ae5041c9c7a5689a4202d91b20f07a3aa.yaml
+@@ -0,0 +1,3 @@
++source: drums
++parent: master
++insert: drum-verb
+diff --git a/examples/bloom/songs/tall-grass/tracks/room.yaml b/examples/bloom/songs/tall-grass.field/tracks/room/track.yaml
+similarity index 57%
+rename from examples/bloom/songs/tall-grass/tracks/room.yaml
+rename to examples/bloom/songs/tall-grass.field/tracks/room/track.yaml
+index 1b255581..bd634c60 100644
+--- a/examples/bloom/songs/tall-grass/tracks/room.yaml
++++ b/examples/bloom/songs/tall-grass.field/tracks/room/track.yaml
+@@ -1,14 +1,6 @@
+ # the drum room — fully wet, fed by one cable from drums (tap is moot:
+-# drums carries no inserts), so the room answers the groove exactly as
++# the send is drums' only insert), so the room answers the groove exactly as
+ # placed, slip and all. Short and dark on purpose: at 132 in 7/8 a bar
+ # lasts about 1.6 s, so anything past a second of decay smears the meter
+ # instead of putting the kit in a space.
+ name: room
+-inserts:
+-  - effect: freeverb
+-    mix: 1.0
+-    decay: 1.2
+-    predelay_ms: 10
+-    damping: 0.7
+-inputs:
+-  - receive: drum-verb
+diff --git a/examples/bloom/songs/tall-grass/tracks/seven-eight-loop.yaml b/examples/bloom/songs/tall-grass.field/tracks/seven-eight-loop/parts/seven-eight-loop.yaml
+similarity index 64%
+rename from examples/bloom/songs/tall-grass/tracks/seven-eight-loop.yaml
+rename to examples/bloom/songs/tall-grass.field/tracks/seven-eight-loop/parts/seven-eight-loop.yaml
+index dc727476..6639bb43 100644
+--- a/examples/bloom/songs/tall-grass/tracks/seven-eight-loop.yaml
++++ b/examples/bloom/songs/tall-grass.field/tracks/seven-eight-loop/parts/seven-eight-loop.yaml
+@@ -5,11 +5,13 @@
+ # track whose one entry is the program, since sounds folded into tracks
+ # (nested-tracks.md §18).
+ #
+-# 3.182s is two bars of 7/8 at 132, which is what drums.yaml asks for.
+-name: seven-eight-loop
+-inputs:
+-  - supercollider:
+-      source: seven-eight-loop.scd
+-      seed: 7801
+-      duration: 3.182
+-      channels: 2
++# 3.182s is two bars of 7/8 at 132, which is what tracks/drums/ asks for.
++anchor: bar
++bar: [1]
++at: 0
++entry:
++  supercollider:
++    source: seven-eight-loop.scd
++    seed: 7801
++    duration: 3.182
++    channels: 2
+diff --git a/examples/bloom/songs/tall-grass.field/tracks/seven-eight-loop/track.yaml b/examples/bloom/songs/tall-grass.field/tracks/seven-eight-loop/track.yaml
+new file mode 100644
+index 00000000..9fdac0a5
+--- /dev/null
++++ b/examples/bloom/songs/tall-grass.field/tracks/seven-eight-loop/track.yaml
+@@ -0,0 +1 @@
++name: seven-eight-loop
+diff --git a/examples/bloom/songs/tall-grass/song.yaml b/examples/bloom/songs/tall-grass/song.yaml
+deleted file mode 100644
+index 928b4f10..00000000
+--- a/examples/bloom/songs/tall-grass/song.yaml
++++ /dev/null
+@@ -1,10 +0,0 @@
+-name: tall-grass
+-# tall-grass is in 7/8 throughout — one bar is 3360 ticks (7 x 480).
+-time:
+-  tempo:
+-    - at: 0
+-      bpm: 132
+-  meter:
+-    - at: 0
+-      numerator: 7
+-      denominator: 8
+diff --git a/examples/bloom/songs/tall-grass/tracks/drums.yaml b/examples/bloom/songs/tall-grass/tracks/drums.yaml
+deleted file mode 100644
+index 811fffe1..00000000
+--- a/examples/bloom/songs/tall-grass/tracks/drums.yaml
++++ /dev/null
+@@ -1,12 +0,0 @@
+-name: drums
+-sends:
+-  # into the drum room (tracks/room.yaml); the dry groove still arrives
+-  # through main — this cable carries only what the room answers
+-  drum-verb:
+-    gain_db: -10
+-inputs:
+-  - id: groove-p2v4t
+-    track: seven-eight-loop
+-    at: [1]
+-    duration: [2] # two bars of 7/8
+-    slip: 5455 # dragged half an eighth late against the grid (samples)
+diff --git a/examples/bloom/songs/tall-grass/tracks/master.yaml b/examples/bloom/songs/tall-grass/tracks/master.yaml
+deleted file mode 100644
+index e6693dc6..00000000
+--- a/examples/bloom/songs/tall-grass/tracks/master.yaml
++++ /dev/null
+@@ -1,8 +0,0 @@
+-name: master
+-inputs:
+-  - track: bass
+-  - track: drums
+-  # the room rides under the dry kit — its size in the mix is this
+-  # fader, not a reverb parameter
+-  - track: room
+-    gain_db: -6
+diff --git a/src/audio/plugin-hosting.test.ts b/src/audio/plugin-hosting.test.ts
+index 69fdc61b..5e1867f4 100644
+--- a/src/audio/plugin-hosting.test.ts
++++ b/src/audio/plugin-hosting.test.ts
+@@ -367,9 +367,9 @@ describe.skipIf(!binary || !haveFixture)('hosted chains live (plugin-hosting.md
+     process.env['FIELD_PLUGIN_PATH'] = fixtureDir!;
+     fixture ??= scanFixture();
+     const { init } = await import('../commands/init.js');
+-    const { createSong } = await import('../commands/create.js');
++    const { scaffoldSong } = await import('../commands/create.js');
+     init({ dir: root, name: 'test-album' });
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     // A tempo change mid-content, so segment boundaries land inside
+     // blocks on both render paths — the identity decision 13 is about.
+     writeFileSync(
+diff --git a/src/audiod/live-input.test.ts b/src/audiod/live-input.test.ts
+index 31a3112e..8b52f92e 100644
+--- a/src/audiod/live-input.test.ts
++++ b/src/audiod/live-input.test.ts
+@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { readWav, writeWavFloat32 } from '../audio/wav.js';
+ import { buildLabels } from '../commands/build.js';
+-import { createSong, createTrack } from '../commands/create.js';
++import { scaffoldSong, createTrack } from '../commands/create.js';
+ import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
+ import { compileSession } from '../graph/live.js';
+@@ -91,7 +91,7 @@ const SONG = (name: string, length: string) =>
+ // reach once.
+ async function scaffold(root: string): Promise<void> {
+   init({ dir: root, name: 'live-input' });
+-  createSong(root, 'opener');
++  scaffoldSong(root, 'opener');
+   const src = join(tmpdir(), `live-input-tone-${process.pid}.wav`);
+   writeWavFloat32(src, 48000, tone());
+   await importAsset(root, 'opener', src, 'tone');
+@@ -107,7 +107,7 @@ async function scaffold(root: string): Promise<void> {
+   );
+   writeFileSync(join(root, 'songs/opener/song.yaml'), SONG('opener', '[1]'));
+ 
+-  createSong(root, 'monitor');
++  scaffoldSong(root, 'monitor');
+   createTrack(root, 'monitor', 'voice');
+   writeFileSync(join(root, 'songs/monitor/tracks/voice.yaml'), ['name: voice', ...VOICE_INSERTS, 'inputs: []', ''].join('\n'));
+   writeFileSync(
+@@ -138,7 +138,7 @@ async function splitScaffold(root: string): Promise<void> {
+   const src = join(tmpdir(), `live-split-tone-${process.pid}.wav`);
+   writeWavFloat32(src, 48000, tone());
+   for (const song of ['split-offline', 'split-live']) {
+-    createSong(root, song);
++    scaffoldSong(root, song);
+     for (const name of ['voice', 'crush', 'wash']) createTrack(root, song, name);
+     const voiceInputs =
+       song === 'split-offline' ? ['inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0'] : ['inputs: []'];
+@@ -312,7 +312,7 @@ describe('compiling a session with inputs (live-supercollider.md chunk 1)', () =
+   // all under main; every stem built, so each would freeze.
+   async function busScaffold(): Promise<void> {
+     init({ dir: root, name: 'live-bus' });
+-    createSong(root, 'creek');
++    scaffoldSong(root, 'creek');
+     const src = join(tmpdir(), `live-bus-tone-${process.pid}.wav`);
+     writeWavFloat32(src, 48000, tone());
+     await importAsset(root, 'creek', src, 'tone');
+diff --git a/src/audiod/live-monitor.test.ts b/src/audiod/live-monitor.test.ts
+index b7d3d4ea..a6c7d12b 100644
+--- a/src/audiod/live-monitor.test.ts
++++ b/src/audiod/live-monitor.test.ts
+@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { promisify } from 'node:util';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+-import { createSong, createTrack } from '../commands/create.js';
++import { scaffoldSong, createTrack } from '../commands/create.js';
+ import { init } from '../commands/init.js';
+ import { compileSession } from '../graph/live.js';
+ import { removeTempProject } from '../testing/temp.js';
+@@ -31,7 +31,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+ // window goes on.
+ function scaffold(root: string): void {
+   init({ dir: root, name: 'live-monitor' });
+-  createSong(root, 'monitor');
++  scaffoldSong(root, 'monitor');
+   createTrack(root, 'monitor', 'voice');
+   writeFileSync(join(root, 'songs/monitor/tracks/voice.yaml'), 'name: voice\ninputs: []\n');
+   writeFileSync(join(root, 'songs/monitor/tracks/master.yaml'), 'name: master\ninputs:\n  - track: voice\n');
+diff --git a/src/audiod/live-ring.test.ts b/src/audiod/live-ring.test.ts
+index 39a03208..f31b1b77 100644
+--- a/src/audiod/live-ring.test.ts
++++ b/src/audiod/live-ring.test.ts
+@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
+ import { fileURLToPath } from 'node:url';
+ import { promisify } from 'node:util';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+-import { createSong, createTrack } from '../commands/create.js';
++import { scaffoldSong, createTrack } from '../commands/create.js';
+ import { init } from '../commands/init.js';
+ import { compileSession } from '../graph/live.js';
+ import { writeWavFloat32 } from '../audio/wav.js';
+@@ -46,7 +46,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+ // shape an input window goes on.
+ function scaffold(root: string): void {
+   init({ dir: root, name: 'live-ring' });
+-  createSong(root, 'monitor');
++  scaffoldSong(root, 'monitor');
+   createTrack(root, 'monitor', 'voice');
+   writeFileSync(join(root, 'songs/monitor/tracks/voice.yaml'), 'name: voice\ninputs: []\n');
+   writeFileSync(join(root, 'songs/monitor/tracks/master.yaml'), 'name: master\ninputs:\n  - track: voice\n');
+diff --git a/src/audiod/live-session.test.ts b/src/audiod/live-session.test.ts
+index 0615ee85..4a69c88b 100644
+--- a/src/audiod/live-session.test.ts
++++ b/src/audiod/live-session.test.ts
+@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { writeWavFloat32 } from '../audio/wav.js';
+ import { buildLabels } from '../commands/build.js';
+-import { createSong, createTrack } from '../commands/create.js';
++import { scaffoldSong, createTrack } from '../commands/create.js';
+ import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
+ import { compileSession, convertedLength, diffSessions } from '../graph/live.js';
+@@ -37,7 +37,7 @@ const execFileAsync = promisify(execFile);
+ // main chain of all three effects within the live limiter's horizon.
+ async function scaffold(root: string): Promise<void> {
+   init({ dir: root, name: 'live-golden' });
+-  createSong(root, 'opener');
++  scaffoldSong(root, 'opener');
+ 
+   const tone = join(tmpdir(), `live-tone-${process.pid}.wav`);
+   const frames = 24000;
+@@ -336,7 +336,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+     // sample n as sample n — the alignment cursor's review asked
+     // after, pinned here by the bytes.
+     init({ dir: root, name: 'plate-golden' });
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const tone = join(tmpdir(), `plate-tone-${process.pid}.wav`);
+     const frames = 24000;
+     const mono = new Float32Array(frames);
+@@ -391,7 +391,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+     // on their own detuned LFOs, all phase-locked to the unwrapped
+     // clock, so blocked and whole-buffer renders agree byte for byte.
+     init({ dir: root, name: 'hall-golden' });
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const tone = join(tmpdir(), `hall-tone-${process.pid}.wav`);
+     const frames = 24000;
+     const mono = new Float32Array(frames);
+@@ -442,7 +442,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+ 
+   it('a cross-rate child runs live and renders byte-identically (cross-rate-live.md)', async () => {
+     init({ dir: root, name: 'xrate' });
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const tone = join(tmpdir(), `xrate-tone-${process.pid}.wav`);
+     const frames = 22050;
+     const left = new Float32Array(frames);
+@@ -507,7 +507,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+ 
+   it('a device that cannot switch converts delivery instead of refusing', async () => {
+     init({ dir: root, name: 'fortyfour', sampleRate: 44100 });
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const tone = join(tmpdir(), `ff-tone-${process.pid}.wav`);
+     const frames = 22050; // half a second: the natural end arrives fast
+     const mono = new Float32Array(frames);
+@@ -559,7 +559,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+     // pair must keep it — dropping it skips 10–20 ms on every
+     // live-watch edit.
+     init({ dir: root, name: 'fortyfour', sampleRate: 44100 });
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const tone = join(tmpdir(), `ff-swap-${process.pid}.wav`);
+     const frames = 88200; // two seconds: room to pause mid-stream
+     const mono = new Float32Array(frames);
+diff --git a/src/audiod/midi-out.test.ts b/src/audiod/midi-out.test.ts
+index 83b36c01..91b65620 100644
+--- a/src/audiod/midi-out.test.ts
++++ b/src/audiod/midi-out.test.ts
+@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
+ import { promisify } from 'node:util';
+ import { afterEach, beforeEach, describe, expect, it, type TestContext } from 'vitest';
+ import { writeWavFloat32 } from '../audio/wav.js';
+-import { createSong, createTrack } from '../commands/create.js';
++import { scaffoldSong, createTrack } from '../commands/create.js';
+ import { init } from '../commands/init.js';
+ import { compileSession } from '../graph/live.js';
+ import { removeTempProject } from '../testing/temp.js';
+@@ -60,7 +60,7 @@ async function waitFor(predicate: () => boolean | Promise<boolean>, ms: number,
+ // Twelve silent bars, the bed a schedule plays against.
+ function scaffold(root: string): void {
+   init({ dir: root, name: 'midi-out' });
+-  createSong(root, 'bed');
++  scaffoldSong(root, 'bed');
+   createTrack(root, 'bed', 'voice');
+   writeFileSync(join(root, 'songs/bed/tracks/voice.yaml'), 'name: voice\ninputs: []\n');
+   writeFileSync(join(root, 'songs/bed/tracks/master.yaml'), 'name: master\ninputs:\n  - track: voice\n');
+diff --git a/src/commands/arrangement.test.ts b/src/commands/arrangement.test.ts
+index 619ac6af..791a67d1 100644
+--- a/src/commands/arrangement.test.ts
++++ b/src/commands/arrangement.test.ts
+@@ -4,7 +4,7 @@ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { arrangement, arrangementJson } from './arrangement.js';
+ import { check } from './check.js';
+-import { createSong } from './create.js';
++import { scaffoldSong } from './create.js';
+ import { init } from './init.js';
+ 
+ // `arrangement.yaml` stored the structure and nothing read it, which is how
+@@ -17,7 +17,7 @@ let root: string;
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-arrangement-'));
+   init({ dir: root, name: 'test-album' });
+-  createSong(root, 'creek');
++  scaffoldSong(root, 'creek');
+ });
+ 
+ afterEach(() => {
+diff --git a/src/commands/choose.test.ts b/src/commands/choose.test.ts
+index 04833c74..63f6a58b 100644
+--- a/src/commands/choose.test.ts
++++ b/src/commands/choose.test.ts
+@@ -4,7 +4,7 @@ import { join } from 'node:path';
+ import { Document } from 'yaml';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { check } from './check.js';
+-import { createSong } from './create.js';
++import { scaffoldSong } from './create.js';
+ import { init } from './init.js';
+ import { chooseVariant, generateVariants } from './generate.js';
+ import { explainLabel } from './build.js';
+@@ -32,7 +32,7 @@ let root: string;
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-choose-'));
+   init({ dir: root, name: 'test-album' });
+-  createSong(root, 'opener');
++  scaffoldSong(root, 'opener');
+   writeGenerateLeaf('keys', ['fake wav one', 'fake wav two'], { chosen: 1 });
+ });
+ 
+diff --git a/src/commands/click-daemon.test.ts b/src/commands/click-daemon.test.ts
+index 953e8a04..bcc470ab 100644
+--- a/src/commands/click-daemon.test.ts
++++ b/src/commands/click-daemon.test.ts
+@@ -8,7 +8,7 @@ import { readWav, writeWavFloat32 } from '../audio/wav.js';
+ import { AudiodClient, daemonBinary } from '../audiod/client.js';
+ import { compileSession } from '../graph/live.js';
+ import { loadProject } from '../model/project.js';
+-import { createSong, createTrack } from './create.js';
++import { scaffoldSong, createTrack } from './create.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+ import { recordTake } from './record.js';
+@@ -60,7 +60,7 @@ describe.skipIf(!binary)('the engine click', () => {
+     process.env['FIELD_AUDIOD_NULL'] = '1';
+     root = mkdtempSync(join(tmpdir(), 'field-click-'));
+     init({ dir: root, name: 'metronome' });
+-    createSong(root, 'creek'); // 120 bpm 4/4: a beat is 24000 samples
++    scaffoldSong(root, 'creek'); // 120 bpm 4/4: a beat is 24000 samples
+     const src = join(root, '..', `field-click-tone-${Math.random()}.wav`);
+     writeWavFloat32(src, NULL_RATE, [new Float32Array(NULL_RATE * 10)]); // 10 s of silence
+     await importAsset(root, 'creek', src, 'bed');
+diff --git a/src/commands/clone.test.ts b/src/commands/clone.test.ts
+index b7dfd8b2..91d44126 100644
+--- a/src/commands/clone.test.ts
++++ b/src/commands/clone.test.ts
+@@ -15,7 +15,7 @@ import { pathToFileURL } from 'node:url';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { buildLabels } from './build.js';
+ import { clone, describeWarm, gitConfigForRemote } from './clone.js';
+-import { createSong } from './create.js';
++import { scaffoldSong } from './create.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+ import { git, gitLfsAvailable, tryGit } from '../git.js';
+@@ -78,7 +78,7 @@ beforeEach(async () => {
+   work = join(tmp, 'work');
+   mkdirSync(work);
+   init({ dir: source, name: 'chemicals' });
+-  createSong(source, 'creek');
++  scaffoldSong(source, 'creek');
+   const wav = join(tmp, 'pad.wav');
+   writeWav(wav);
+   await importAsset(source, 'creek', wav, 'pad');
+@@ -89,7 +89,7 @@ beforeEach(async () => {
+   writeFileSync(join(source, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: pad-eq\n');
+   // A recipe-only song beside it (bloom-in-tree.md §7): its takes are
+   // not committed, so nothing above the request can be keyed.
+-  createSong(source, 'tall-grass');
++  scaffoldSong(source, 'tall-grass');
+   writeFileSync(
+     join(source, 'songs/tall-grass/tracks/topline.yaml'),
+     'name: topline\ninputs:\n  - generative:\n      text: the water knows the way\n',
+diff --git a/src/commands/create.test.ts b/src/commands/create.test.ts
+new file mode 100644
+index 00000000..2e889bfe
+--- /dev/null
++++ b/src/commands/create.test.ts
+@@ -0,0 +1,57 @@
++import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { check } from './check.js';
++import { convertSong } from './convert.js';
++import { createSong, createTrack, scaffoldSong } from './create.js';
++import { init } from './init.js';
++import { loadProject } from '../model/project.js';
++
++let root: string;
++
++beforeEach(() => {
++  root = mkdtempSync(join(tmpdir(), 'field-create-'));
++  init({ dir: root, name: 'album' });
++});
++
++afterEach(() => {
++  rmSync(root, { recursive: true, force: true });
++});
++
++describe('field song create', () => {
++  it('makes a song package, with an output track and the default time, that a new track joins', async () => {
++    expect(createSong(root, 'creek')).toBe(join(root, 'songs/creek.field'));
++    expect(existsSync(join(root, 'songs/creek'))).toBe(false);
++    expect(readFileSync(join(root, 'songs/creek.field/tracks/master/track.yaml'), 'utf8')).toBeDefined();
++
++    createTrack(root, 'creek', 'keys');
++    const song = loadProject(root).songs[0]!;
++    expect(song.package).toBeDefined();
++    expect(song.time).toEqual({ tempo: [{ at: 0, bpm: 120 }], meter: [{ at: 0, numerator: 4, denominator: 4 }] });
++    expect(song.tracks.find((t) => t.data.name === 'master')!.data.inputs.map((e) => e.track)).toEqual(['keys']);
++    expect((await check(root)).diagnostics).toEqual([]);
++  });
++
++  it('writes the files a conversion of an empty song writes', () => {
++    createSong(root, 'creek');
++    scaffoldSong(root, 'brook');
++    convertSong(root, 'brook');
++    const files = (name: string) => {
++      const dir = join(root, 'songs', `${name}.field`);
++      return Object.fromEntries(
++        (readdirSync(dir, { recursive: true }) as string[])
++          .filter((f) => !statSync(join(dir, f)).isDirectory())
++          .sort()
++          .map((f) => [f, readFileSync(join(dir, f), 'utf8').replace(/^(id|created_at): .*$/gm, '$1: ~').replace(name, 'song')]),
++      );
++    };
++    expect(files('creek')).toEqual(files('brook'));
++  });
++
++  it('refuses a song that exists in either layout', () => {
++    createSong(root, 'creek');
++    expect(() => createSong(root, 'creek')).toThrow('song "creek" already exists');
++    expect(() => createSong(root, 'Creek')).toThrow('must be a lowercase-slug');
++  });
++});
+diff --git a/src/commands/create.ts b/src/commands/create.ts
+index ae6b20b6..6c174b5b 100644
+--- a/src/commands/create.ts
++++ b/src/commands/create.ts
+@@ -3,13 +3,52 @@ import { join } from 'node:path';
+ import { parseDocument, isSeq } from 'yaml';
+ import { isSlug } from '../ids.js';
+ import { RESERVED_LABEL_NAME, RETIRED_OUTPUT_NAME, SONG_OUTPUT_NAME } from '../labels.js';
+-import { songOrder, songSchema, trackOrder, trackSchema } from '../schema/index.js';
++import { projectSchema, songOrder, songSchema, trackOrder, trackSchema } from '../schema/index.js';
++import { PROJECT_MANIFEST } from '../constants.js';
+ import { canonicalizeDocument, stringifyCanonical, stringifyDocument } from '../yaml/emit.js';
+-import { songDirOf } from '../model/project.js';
++import { SESSION_EXTENSION, songDirOf } from '../model/project.js';
+ import { addPackageTrack } from '../package/edit.js';
+ import { packageVersion } from '../package/read.js';
++import { stableSongId, timeRecords, VERSION, yamlText } from '../package/write.js';
+ 
++// `field song create <name>`: a new song, as a song package the Field app
++// opens (song-packages.md §9.1), holding what `field song convert` would
++// write for an empty song: the output track and the default time.
+ export function createSong(root: string, name: string): string {
++  if (!isSlug(name)) throw new Error(`song name "${name}" must be a lowercase-slug`);
++  if (existsSync(join(songDirOf(root, name), 'song.yaml'))) throw new Error(`song "${name}" already exists`);
++  const dir = join(root, 'songs', `${name}${SESSION_EXTENSION}`);
++  const time = { tempo: [{ at: 0, bpm: 120 }], meter: [{ at: 0, numerator: 4, denominator: 4 as const }] };
++  mkdirSync(join(dir, 'tracks', SONG_OUTPUT_NAME), { recursive: true });
++  mkdirSync(join(dir, 'audio'), { recursive: true });
++  mkdirSync(join(dir, 'time'), { recursive: true });
++  writeFileSync(join(dir, 'audio', '.gitkeep'), '');
++  writeFileSync(join(dir, 'tracks', SONG_OUTPUT_NAME, 'track.yaml'), yamlText({ name: SONG_OUTPUT_NAME }));
++  for (const [path, record] of timeRecords(time)) writeFileSync(join(dir, path), yamlText(record));
++  writeFileSync(join(dir, 'app.yaml'), yamlText({ version: VERSION }));
++  // song.yaml is what marks the song as existing, so it's written last.
++  writeFileSync(
++    join(dir, 'song.yaml'),
++    yamlText({
++      name,
++      id: stableSongId(name),
++      created_at: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
++      version: VERSION,
++      rate: projectRate(root),
++    }),
++  );
++  return dir;
++}
++
++// The project's rate, which a new song takes, from field.yaml.
++function projectRate(root: string): number {
++  const parsed = projectSchema.safeParse(parseDocument(readFileSync(join(root, PROJECT_MANIFEST), 'utf8')).toJS());
++  return parsed.success ? (parsed.data.sample_rate ?? 48000) : 48000;
++}
++
++// A new song in one file per track, songs/<name>/, the layout
++// `field song convert` reads: an output track and the default time.
++export function scaffoldSong(root: string, name: string): string {
+   if (!isSlug(name)) throw new Error(`song name "${name}" must be a lowercase-slug`);
+   const dir = join(root, 'songs', name);
+   if (existsSync(join(dir, 'song.yaml')) || existsSync(join(songDirOf(root, name), 'song.yaml'))) {
+diff --git a/src/commands/export.test.ts b/src/commands/export.test.ts
+index dee82333..34ca0c6e 100644
+--- a/src/commands/export.test.ts
++++ b/src/commands/export.test.ts
+@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import type { GeneratorRunner } from '../graph/build.js';
+-import { createSong } from './create.js';
++import { scaffoldSong } from './create.js';
+ import {
+   exportBaseName,
+   exportLabels,
+@@ -84,7 +84,7 @@ beforeEach(async () => {
+   // Never the real Desktop: every test passes an explicit --to.
+   dest = mkdtempSync(join(tmpdir(), 'field-export-dest-'));
+   init({ dir: root, name: 'test-album' });
+-  createSong(root, 'creek');
++  scaffoldSong(root, 'creek');
+   const src = join(root, '..', `field-export-src-${Math.random()}.wav`);
+   writeWav(src);
+   await importAsset(root, 'creek', src, 'pad');
+diff --git a/src/commands/generate.test.ts b/src/commands/generate.test.ts
+index b90aec72..ae21e4a5 100644
+--- a/src/commands/generate.test.ts
++++ b/src/commands/generate.test.ts
+@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { check } from './check.js';
+ import { convertSong } from './convert.js';
+-import { createSong } from './create.js';
++import { scaffoldSong } from './create.js';
+ import { chooseVariant, generateVariants } from './generate.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+@@ -57,7 +57,7 @@ const itSpawnsAWorker = it.skipIf(process.platform === 'win32');
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-generate-'));
+   init({ dir: root, name: 'test-album' });
+-  createSong(root, 'creek');
++  scaffoldSong(root, 'creek');
+   process.env['FIELD_VOICED_PYTHON'] = stubWorker;
+   process.env['FIELD_ACED_PYTHON'] = stubWorker;
+ });
+@@ -207,7 +207,7 @@ describe('field generate: resolving the voice a line is generated in', () => {
+     // second, a resolver that ignored the scope and took the first match
+     // would still land on creek and this would pass while proving
+     // nothing.
+-    createSong(root, 'bank');
++    scaffoldSong(root, 'bank');
+     await importReference('ref-voice', 'bank');
+     await expect(
+       generateVariants(root, 'line', { ...voice, voiceRef: 'ref-voice' }),
+diff --git a/src/commands/insert.test.ts b/src/commands/insert.test.ts
+index 34b99297..e94a082f 100644
+--- a/src/commands/insert.test.ts
++++ b/src/commands/insert.test.ts
+@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import type { PluginInfo } from '../audio/plugins.js';
+-import { createSong } from './create.js';
++import { scaffoldSong } from './create.js';
+ import { init } from './init.js';
+ import { addInsert, chooserItems, positionLabels } from './insert.js';
+ 
+@@ -37,7 +37,7 @@ describe('field insert add', () => {
+   beforeEach(() => {
+     root = mkdtempSync(join(tmpdir(), 'field-insert-add-'));
+     init({ dir: root, name: 'test-album' });
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     writeFileSync(lead(), 'name: lead\n');
+   });
+ 
+@@ -243,7 +243,7 @@ describe('field insert add', () => {
+   });
+ 
+   it('resolves bare track names project-wide and demands a qualifier on collision', async () => {
+-    createSong(root, 'closer');
++    scaffoldSong(root, 'closer');
+     writeFileSync(join(root, 'songs/closer/tracks/lead.yaml'), 'name: lead\n');
+     writeInventory([entry('Verbatron', 'au', 'aufx/vrbt/test')]);
+     await expect(addInsert(root, 'lead', { plugin: 'Verbatron' })).rejects.toThrow(
+diff --git a/src/commands/land.test.ts b/src/commands/land.test.ts
+index 5ae69103..e387b934 100644
+--- a/src/commands/land.test.ts
++++ b/src/commands/land.test.ts
+@@ -7,7 +7,7 @@ import type { MidiTake, Take } from '../audiod/protocol.js';
+ import { loadProject } from '../model/project.js';
+ import { buildLabels } from './build.js';
+ import { check } from './check.js';
+-import { createSong, createTrack } from './create.js';
++import { scaffoldSong, createTrack } from './create.js';
+ import { init } from './init.js';
+ import { chooseTake, landAnyTake, landTake, readTransaction, recordNodeFor, trackOrigin } from './land.js';
+ 
+@@ -22,7 +22,7 @@ let root: string;
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-land-'));
+   init({ dir: root, name: 'landing' });
+-  createSong(root, 'creek'); // 120 bpm 4/4 at 48 kHz: a beat is 24000 samples, a bar 96000
++  scaffoldSong(root, 'creek'); // 120 bpm 4/4 at 48 kHz: a beat is 24000 samples, a bar 96000
+ });
+ 
+ afterEach(() => {
+diff --git a/src/commands/play-daemon.test.ts b/src/commands/play-daemon.test.ts
+index 14eaf2c9..303ca041 100644
+--- a/src/commands/play-daemon.test.ts
++++ b/src/commands/play-daemon.test.ts
+@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { writeWavFloat32 } from '../audio/wav.js';
+ import { AudiodClient, daemonBinary } from '../audiod/client.js';
+ import { loadProject, type LoadedProject } from '../model/project.js';
+-import { createSong } from './create.js';
++import { scaffoldSong } from './create.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+ import { playThroughDaemon, resolvePlayables } from './play.js';
+@@ -38,7 +38,7 @@ describe.skipIf(!binary)('field play through the daemon', () => {
+     process.env['FIELD_AUDIOD_NULL'] = '1';
+     root = mkdtempSync(join(tmpdir(), 'field-playd-'));
+     init({ dir: root, name: 'test-album' });
+-    createSong(root, 'creek'); // 120 bpm 4/4: one beat = 24000 samples
++    scaffoldSong(root, 'creek'); // 120 bpm 4/4: one beat = 24000 samples
+     await importTone('blip', 12000); // 0.25 s
+     project = loadProject(root);
+   });
+diff --git a/src/commands/plugins.test.ts b/src/commands/plugins.test.ts
+index 8a256a7b..2c567bd5 100644
+--- a/src/commands/plugins.test.ts
++++ b/src/commands/plugins.test.ts
+@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
+ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+-import { createSong } from './create.js';
++import { scaffoldSong } from './create.js';
+ import { init } from './init.js';
+ import { pinProject, pinBeforeCheck } from './plugins.js';
+ import { sha256Text } from '../hash.js';
+@@ -40,7 +40,7 @@ const inventory: PluginInventory = {
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-plugins-test-'));
+   init({ dir: root, name: 'test-album' });
+-  createSong(root, 'opener');
++  scaffoldSong(root, 'opener');
+ });
+ 
+ afterEach(() => {
+diff --git a/src/commands/pull.test.ts b/src/commands/pull.test.ts
+index 007774bc..cc1ab4f1 100644
+--- a/src/commands/pull.test.ts
++++ b/src/commands/pull.test.ts
+@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { buildLabels } from './build.js';
+ import { LFS_FILTER_CONFIG } from './clone.js';
+-import { createSong } from './create.js';
++import { scaffoldSong } from './create.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+ import { pull } from './pull.js';
+@@ -65,7 +65,7 @@ beforeEach(async () => {
+   tmp = mkdtempSync(join(tmpdir(), 'field-pull-'));
+   source = join(tmp, 'source');
+   init({ dir: source, name: 'chemicals' });
+-  createSong(source, 'creek');
++  scaffoldSong(source, 'creek');
+   const wav = join(tmp, 'pad.wav');
+   writeWav(wav);
+   await importAsset(source, 'creek', wav, 'pad');
+diff --git a/src/commands/punch-daemon.test.ts b/src/commands/punch-daemon.test.ts
+index d1d8c059..4d9120b8 100644
+--- a/src/commands/punch-daemon.test.ts
++++ b/src/commands/punch-daemon.test.ts
+@@ -7,7 +7,7 @@ import { AudiodClient, daemonBinary } from '../audiod/client.js';
+ import type { AnyTake, AudiodEvent } from '../audiod/protocol.js';
+ import { compileSession } from '../graph/live.js';
+ import { loadProject } from '../model/project.js';
+-import { createSong, createTrack } from './create.js';
++import { scaffoldSong, createTrack } from './create.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+ import { playLiveSession } from './play.js';
+@@ -90,7 +90,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
+     process.env['FIELD_AUDIOD_NULL'] = '1';
+     root = mkdtempSync(join(tmpdir(), 'field-punch-'));
+     init({ dir: root, name: 'punch' });
+-    createSong(root, 'creek'); // 120 bpm 4/4: a beat is 24000 samples, a bar 96000
++    scaffoldSong(root, 'creek'); // 120 bpm 4/4: a beat is 24000 samples, a bar 96000
+     const src = join(root, '..', `field-punch-bed-${Math.random()}.wav`);
+     writeWavFloat32(src, NULL_RATE, [new Float32Array(NULL_RATE * 12).fill(0.1)]); // 12 s
+     await importAsset(root, 'creek', src, 'bed');
+@@ -395,7 +395,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
+   it('a session swap mid-loop carries the take region, and one it does not fit is refused', { timeout: 20_000 }, async () => {
+     // A second song whose bed, three quarters of a second, ends before
+     // the region does.
+-    createSong(root, 'rill');
++    scaffoldSong(root, 'rill');
+     const src = join(root, '..', `field-punch-short-${Math.random()}.wav`);
+     writeWavFloat32(src, NULL_RATE, [new Float32Array(36000).fill(0.1)]);
+     await importAsset(root, 'rill', src, 'bed');
+diff --git a/src/commands/push.test.ts b/src/commands/push.test.ts
+index f347ade8..611c15b4 100644
+--- a/src/commands/push.test.ts
++++ b/src/commands/push.test.ts
+@@ -4,7 +4,7 @@ import { join } from 'node:path';
+ import { pathToFileURL } from 'node:url';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { buildLabels } from './build.js';
+-import { createSong } from './create.js';
++import { scaffoldSong } from './create.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+ import { describeOffer, push, remoteGitConfig, runningCliHelper } from './push.js';
+@@ -67,7 +67,7 @@ beforeEach(async () => {
+   tmp = mkdtempSync(join(tmpdir(), 'field-push-'));
+   source = join(tmp, 'source');
+   init({ dir: source, name: 'chemicals' });
+-  createSong(source, 'creek');
++  scaffoldSong(source, 'creek');
+   const wav = join(tmp, 'pad.wav');
+   writeWav(wav);
+   await importAsset(source, 'creek', wav, 'pad');
+@@ -77,7 +77,7 @@ beforeEach(async () => {
+   );
+   writeFileSync(join(source, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: pad-eq\n');
+   // A recipe-only song beside it: nothing above its request can be keyed.
+-  createSong(source, 'tall-grass');
++  scaffoldSong(source, 'tall-grass');
+   writeFileSync(
+     join(source, 'songs/tall-grass/tracks/topline.yaml'),
+     'name: topline\ninputs:\n  - generative:\n      text: the water knows the way\n',
+diff --git a/src/commands/record-daemon.test.ts b/src/commands/record-daemon.test.ts
+index 4f0cf919..10d4d599 100644
+--- a/src/commands/record-daemon.test.ts
++++ b/src/commands/record-daemon.test.ts
+@@ -6,7 +6,7 @@ import { readWav, readWavHeader, writeWavFloat32 } from '../audio/wav.js';
+ import { AudiodClient, daemonBinary } from '../audiod/client.js';
+ import type { AudiodEvent } from '../audiod/protocol.js';
+ import { loadProject } from '../model/project.js';
+-import { createSong, createTrack } from './create.js';
++import { scaffoldSong, createTrack } from './create.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+ import { buildLabels } from './build.js';
+@@ -101,7 +101,7 @@ describe.skipIf(!binary)('recording through the daemon', () => {
+     process.env['FIELD_AUDIOD_NULL'] = '1';
+     root = mkdtempSync(join(tmpdir(), 'field-record-'));
+     init({ dir: root, name: 'takes' });
+-    createSong(root, 'creek'); // 120 bpm 4/4: one beat = 24000 samples
++    scaffoldSong(root, 'creek'); // 120 bpm 4/4: one beat = 24000 samples
+   });
+ 
+   afterEach(async () => {
+@@ -574,7 +574,7 @@ describe.skipIf(!binary)('recording through the daemon', () => {
+ 
+   it('a song another terminal loads during a monitored take plays on after it', { timeout: 30_000 }, async () => {
+     await importTone('tone', NULL_RATE * 6);
+-    createSong(root, 'tall-grass');
++    scaffoldSong(root, 'tall-grass');
+     createTrack(root, 'creek', 'lead-vocal');
+     writeFileSync(
+       join(root, 'songs/creek/tracks/master.yaml'),
+diff --git a/src/commands/record-midi-daemon.test.ts b/src/commands/record-midi-daemon.test.ts
+index 3bc72288..3f9f599b 100644
+--- a/src/commands/record-midi-daemon.test.ts
++++ b/src/commands/record-midi-daemon.test.ts
+@@ -11,7 +11,7 @@ import { midiTakeLineSchema, midiTakeSchema, type AudiodEvent, type ChasedContro
+ import { publishControllers } from '../keys/published.js';
+ import { loadProject } from '../model/project.js';
+ import { check } from './check.js';
+-import { createSong, createTrack } from './create.js';
++import { scaffoldSong, createTrack } from './create.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+ import { recordTake } from './record.js';
+@@ -624,7 +624,7 @@ describe.skipIf(!binary)('MIDI takes through the daemon', () => {
+       process.env['FIELD_AUDIOD_NULL'] = '1';
+       try {
+         init({ dir: root, name: 'keys' });
+-        createSong(root, 'creek'); // 120 bpm 4/4: one beat = 24000 samples
++        scaffoldSong(root, 'creek'); // 120 bpm 4/4: one beat = 24000 samples
+         const tone = join(root, '..', `field-record-midi-tone-${process.pid}.wav`);
+         writeWavFloat32(tone, NULL_RATE, [new Float32Array(NULL_RATE * 6).fill(0.1)]);
+         await importAsset(root, 'creek', tone, 'tone');
+diff --git a/src/commands/record-plan.test.ts b/src/commands/record-plan.test.ts
+index 5dfdc44d..29e36bf0 100644
+--- a/src/commands/record-plan.test.ts
++++ b/src/commands/record-plan.test.ts
+@@ -4,7 +4,7 @@ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { controllersToChase, PUBLISHED_PATH, publishControllers, unpublishControllers } from '../keys/published.js';
+ import { loadProject } from '../model/project.js';
+-import { createSong, createTrack } from './create.js';
++import { scaffoldSong, createTrack } from './create.js';
+ import { init } from './init.js';
+ import { planArm } from './record.js';
+ 
+@@ -21,8 +21,8 @@ function writeTrack(song: string, name: string, lines: string[]): void {
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-record-plan-'));
+   init({ dir: root, name: 'plan' });
+-  createSong(root, 'creek');
+-  createSong(root, 'tall-grass');
++  scaffoldSong(root, 'creek');
++  scaffoldSong(root, 'tall-grass');
+   writeFileSync(join(root, 'shared/instruments/juno.scd'), '// FIELD_MODE\n');
+   for (const name of ['vox', 'vox2', 'keys']) createTrack(root, 'creek', name);
+   createTrack(root, 'tall-grass', 'gtr');
+diff --git a/src/commands/record-tracks-daemon.test.ts b/src/commands/record-tracks-daemon.test.ts
+index 1aee4b45..5ba111f7 100644
+--- a/src/commands/record-tracks-daemon.test.ts
++++ b/src/commands/record-tracks-daemon.test.ts
+@@ -9,7 +9,7 @@ import { AudiodClient, daemonBinary } from '../audiod/client.js';
+ import { midiTakeLineSchema, midiTakeSchema, takeSchema, type AnyTake, type AudiodEvent } from '../audiod/protocol.js';
+ import { compileSession } from '../graph/live.js';
+ import { check } from './check.js';
+-import { createSong, createTrack } from './create.js';
++import { scaffoldSong, createTrack } from './create.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+ import { recordTake } from './record.js';
+@@ -232,7 +232,7 @@ describe.skipIf(!binary)('several armed tracks through the daemon', () => {
+     // A live session as the bed, as the punch-out tests use: a file bed's
+     // reported position runs a few samples ahead of what it delivered.
+     init({ dir: root, name: 'tracks' });
+-    createSong(root, 'creek');
++    scaffoldSong(root, 'creek');
+     const src = join(root, '..', `field-tracks-bed-${process.pid}.wav`);
+     writeWavFloat32(src, 48000, [new Float32Array(48000 * 5)]);
+     await importAsset(root, 'creek', src, 'bed');
+@@ -299,7 +299,7 @@ describe.skipIf(!binary)('several armed tracks through the daemon', () => {
+     process.env['FIELD_AUDIOD_NULL'] = '1';
+     try {
+       init({ dir: root, name: 'tracks' });
+-      createSong(root, 'creek');
++      scaffoldSong(root, 'creek');
+       const src = join(root, '..', `field-tracks-tone-${process.pid}.wav`);
+       writeWavFloat32(src, 48000, [new Float32Array(48000 * 6).fill(0.1)]);
+       await importAsset(root, 'creek', src, 'tone');
+diff --git a/src/commands/sc.test.ts b/src/commands/sc.test.ts
+index d50c4f2d..1843702f 100644
+--- a/src/commands/sc.test.ts
++++ b/src/commands/sc.test.ts
+@@ -8,7 +8,7 @@ import { sclangCommand } from '../generators/supercollider.js';
+ import { notesFileOrder, notesFileSchema } from '../schema/notes.js';
+ import { removeTempProject } from '../testing/temp.js';
+ import { canonicalText } from '../yaml/emit.js';
+-import { createSong, createTrack } from './create.js';
++import { scaffoldSong, createTrack } from './create.js';
+ import { init } from './init.js';
+ import { scNotes, scVoice } from './sc.js';
+ 
+@@ -71,7 +71,7 @@ describe.skipIf(!binary || process.platform === 'win32')('field sc voice', () =>
+     copyFileSync(join(shelf, 'juno.scd'), join(root, 'shared/instruments/juno.scd'));
+     copyFileSync(join(shelf, 'juno.knobs.yaml'), join(root, 'shared/instruments/juno.knobs.yaml'));
+     writeFileSync(join(root, 'shared/instruments/pad.scd'), '// a voice\n');
+-    createSong(root, 'creek');
++    scaffoldSong(root, 'creek');
+     createTrack(root, 'creek', 'keys');
+     writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'name: keys\ninstrument: juno\ninputs:\n  - record:\n');
+   });
+diff --git a/src/commands/ui-timeline.test.ts b/src/commands/ui-timeline.test.ts
+index 786a1fd7..a1406b8a 100644
+--- a/src/commands/ui-timeline.test.ts
++++ b/src/commands/ui-timeline.test.ts
+@@ -4,7 +4,7 @@ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { writeWavFloat32 } from '../audio/wav.js';
+ import { loadProject } from '../model/project.js';
+-import { createSong, createTrack } from './create.js';
++import { scaffoldSong, createTrack } from './create.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+ import { projectTimeline } from './ui-timeline.js';
+@@ -20,7 +20,7 @@ describe('timeline lanes', () => {
+   beforeEach(async () => {
+     root = mkdtempSync(join(tmpdir(), 'field-ui-timeline-'));
+     init({ dir: root, name: 'album' });
+-    createSong(root, 'creek');
++    scaffoldSong(root, 'creek');
+     for (const name of ['riff', 'pad']) {
+       const src = join(root, `${name}.wav`);
+       writeWavFloat32(src, 48000, [new Float32Array(4800)]);
+diff --git a/src/commands/ui.test.ts b/src/commands/ui.test.ts
+index 0fdeadff..25a273d4 100644
+--- a/src/commands/ui.test.ts
++++ b/src/commands/ui.test.ts
+@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { describe, expect, it } from 'vitest';
+ import { AudiodClient } from '../audiod/client.js';
+-import { createSong } from './create.js';
++import { scaffoldSong } from './create.js';
+ import { init } from './init.js';
+ import { runUi, staticFile } from './ui.js';
+ 
+@@ -37,7 +37,7 @@ describe('starting field ui', () => {
+     const port = typeof address === 'object' && address !== null ? address.port : 0;
+     try {
+       init({ dir: root, name: 'album' });
+-      createSong(root, 'creek');
++      scaffoldSong(root, 'creek');
+       await expect(runUi(root, 'creek', { port, open: false })).rejects.toThrow(
+         `port ${port} is already in use`,
+       );
+diff --git a/src/commands/watch.test.ts b/src/commands/watch.test.ts
+index 0def4277..e262abbb 100644
+--- a/src/commands/watch.test.ts
++++ b/src/commands/watch.test.ts
+@@ -6,7 +6,7 @@ import type { BuildOutcome, GeneratorRunner } from '../graph/build.js';
+ import { sha256Text } from '../hash.js';
+ import { TAKES_FILENAME } from '../schema/index.js';
+ import { convertSong } from './convert.js';
+-import { createSong } from './create.js';
++import { scaffoldSong } from './create.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+ import { watchBuild, type WatchOptions } from './watch.js';
+@@ -115,7 +115,7 @@ async function until<T>(get: () => T | undefined, ms = 8000): Promise<T> {
+ beforeEach(async () => {
+   root = mkdtempSync(join(tmpdir(), 'field-watch-'));
+   init({ dir: root, name: 'test-album' });
+-  createSong(root, 'creek');
++  scaffoldSong(root, 'creek');
+   const src = join(root, '..', `field-watch-src-${Math.random()}.wav`);
+   writeWav(src);
+   await importAsset(root, 'creek', src, 'pad');
+@@ -381,7 +381,7 @@ describe('watchBuild', { timeout: 20_000 }, () => {
+     // that had simply died would also report no rebuild.
+     const { events, abort, done } = startWatch(['//songs/creek/track:pad-eq']);
+     await until(() => events.find((e) => e.kind === 'outcomes'));
+-    // Settle first: the fixture's own writes (init, createSong, import)
++    // Settle first: the fixture's own writes (init, scaffoldSong, import)
+     // can still be in FSEvents' pipeline when the baseline lands, and a
+     // straggler rebuild would otherwise be blamed on the probe below.
+     await quiet(events);
+diff --git a/src/generators/effect-properties.test.ts b/src/generators/effect-properties.test.ts
+index 01f174ad..fcce091d 100644
+--- a/src/generators/effect-properties.test.ts
++++ b/src/generators/effect-properties.test.ts
+@@ -4,7 +4,7 @@ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+ import { readWav, writeWavFloat32 } from '../audio/wav.js';
+ import { buildLabels } from '../commands/build.js';
+-import { createSong } from '../commands/create.js';
++import { scaffoldSong } from '../commands/create.js';
+ import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
+ 
+@@ -49,7 +49,7 @@ let root: string;
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-effect-props-'));
+   init({ dir: root, name: 'test-album' });
+-  createSong(root, 'creek');
++  scaffoldSong(root, 'creek');
+ });
+ 
+ afterEach(() => {
+diff --git a/src/generators/effects.test.ts b/src/generators/effects.test.ts
+index 01158945..85bb36e8 100644
+--- a/src/generators/effects.test.ts
++++ b/src/generators/effects.test.ts
+@@ -4,7 +4,7 @@ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { readWav, writeWavFloat32 } from '../audio/wav.js';
+ import { buildLabels, queryDeps } from '../commands/build.js';
+-import { createSong } from '../commands/create.js';
++import { scaffoldSong } from '../commands/create.js';
+ import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
+ import { loadProject } from '../model/project.js';
+@@ -43,7 +43,7 @@ const eqWrapper = (input: string, gain: number, extra: string[] = []) => [
+ beforeEach(async () => {
+   root = mkdtempSync(join(tmpdir(), 'field-effects-'));
+   init({ dir: root, name: 'test-album' });
+-  createSong(root, 'creek');
++  scaffoldSong(root, 'creek');
+   const src = join(root, '..', `field-effects-src-${Math.random()}.wav`);
+   // One second of 1 kHz sine at 0.1 — sits right on the test EQ's bell.
+   const tone = new Float32Array(48000);
+diff --git a/src/generators/inserts.test.ts b/src/generators/inserts.test.ts
+index 305a21dc..a634628f 100644
+--- a/src/generators/inserts.test.ts
++++ b/src/generators/inserts.test.ts
+@@ -4,7 +4,7 @@ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { readWav, writeWavFloat32 } from '../audio/wav.js';
+ import { buildLabels } from '../commands/build.js';
+-import { createSong, createTrack } from '../commands/create.js';
++import { scaffoldSong, createTrack } from '../commands/create.js';
+ import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
+ import type { GeneratorRunner } from '../graph/build.js';
+@@ -41,7 +41,7 @@ const eqInsert = (gain: number) => [
+ beforeEach(async () => {
+   root = mkdtempSync(join(tmpdir(), 'field-inserts-'));
+   init({ dir: root, name: 'test-album' });
+-  createSong(root, 'creek');
++  scaffoldSong(root, 'creek');
+   createTrack(root, 'creek', 'drums');
+   const src = join(root, '..', `field-inserts-src-${Math.random()}.wav`);
+   const tone = new Float32Array(48000);
+diff --git a/src/generators/stem.test.ts b/src/generators/stem.test.ts
+index 60a90f97..41b79aeb 100644
+--- a/src/generators/stem.test.ts
++++ b/src/generators/stem.test.ts
+@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { readWav, writeWavFloat32 } from '../audio/wav.js';
+ import { buildLabels, queryDeps } from '../commands/build.js';
+ import { sha256Text } from '../hash.js';
+-import { createSong, createTrack } from '../commands/create.js';
++import { scaffoldSong, createTrack } from '../commands/create.js';
+ import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
+ import type { GeneratorRunner } from '../graph/build.js';
+@@ -609,7 +609,7 @@ describe('track stems in the build graph', () => {
+   beforeEach(async () => {
+     root = mkdtempSync(join(tmpdir(), 'field-trackgraph-'));
+     init({ dir: root, name: 'test-album' });
+-    createSong(root, 'creek');
++    scaffoldSong(root, 'creek');
+     createTrack(root, 'creek', 'drums');
+     const src = join(root, '..', `field-track-src-${Math.random()}.wav`);
+     writeWavFloat32(src, 48000, [Float32Array.from([1, 0.5, 0.25, 0])]);
+@@ -789,7 +789,7 @@ describe('clips over rule outputs', () => {
+   beforeEach(async () => {
+     root = mkdtempSync(join(tmpdir(), 'field-clipsrc-'));
+     init({ dir: root, name: 'test-album' });
+-    createSong(root, 'creek');
++    scaffoldSong(root, 'creek');
+     createTrack(root, 'creek', 'drums');
+     const src = join(root, '..', `field-clipsrc-${Math.random()}.wav`);
+     writeWavFloat32(src, 48000, [Float32Array.from([1, 0.5, 0.25, 0])]);
+@@ -912,7 +912,7 @@ describe('generator entries (nested-tracks.md §18 step 2)', () => {
+   beforeEach(() => {
+     root = mkdtempSync(join(tmpdir(), 'field-gen-'));
+     init({ dir: root, name: 'test-album' });
+-    createSong(root, 'creek');
++    scaffoldSong(root, 'creek');
+     mkdirSync(join(root, 'shared/instruments'), { recursive: true });
+     writeFileSync(join(root, 'shared/instruments/creek-kit.scd'), 'Out.ar(0, Silent.ar(2));\n');
+   });
+@@ -1142,7 +1142,7 @@ describe('a nested track renders (nested-tracks.md §7 chunk 1)', () => {
+   beforeEach(async () => {
+     root = mkdtempSync(join(tmpdir(), 'field-nest-'));
+     init({ dir: root, name: 'test-album' });
+-    createSong(root, 'creek');
++    scaffoldSong(root, 'creek');
+     const src = join(root, '..', `field-nest-${Math.random()}.wav`);
+     writeWavFloat32(src, 48000, [Float32Array.from(KICK)]);
+     await importAsset(root, 'creek', src, 'kick');
+@@ -1399,8 +1399,8 @@ describe('a track as the song output (nested-tracks.md §7 chunk 2)', () => {
+   beforeEach(async () => {
+     root = mkdtempSync(join(tmpdir(), 'field-songout-'));
+     init({ dir: root, name: 'test-album' });
+-    createSong(root, 'creek');
+-    // createSong scaffolds mixes/main.yaml, and a song may not have two
++    scaffoldSong(root, 'creek');
++    // scaffoldSong scaffolds mixes/main.yaml, and a song may not have two
+     // outputs (model/project.ts). These songs' output is the track.
+     rmSync(join(root, 'songs/creek/mixes'), { recursive: true, force: true });
+     const src = join(root, '..', `field-songout-${Math.random()}.wav`);
+diff --git a/src/generators/voice-render.test.ts b/src/generators/voice-render.test.ts
+index 6fc8fd34..159583e4 100644
+--- a/src/generators/voice-render.test.ts
++++ b/src/generators/voice-render.test.ts
+@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { readWav, readWavHeader } from '../audio/wav.js';
+ import type { MidiTake } from '../audiod/protocol.js';
+ import { buildLabels, explainLabel } from '../commands/build.js';
+-import { createSong, createTrack } from '../commands/create.js';
++import { scaffoldSong, createTrack } from '../commands/create.js';
+ import { init } from '../commands/init.js';
+ import { appendLedgerRow, openLedger } from '../commands/import.js';
+ import { landMidiTake } from '../commands/land.js';
+@@ -29,7 +29,7 @@ const GEN = '//songs/creek/gen:keys';
+ beforeEach(async () => {
+   root = mkdtempSync(join(tmpdir(), 'field-voice-render-'));
+   init({ dir: root, name: 'voices' });
+-  createSong(root, 'creek');
++  scaffoldSong(root, 'creek');
+   createTrack(root, 'creek', 'keys');
+   writeFileSync(join(root, 'shared/instruments/pad.scd'), VOICE);
+   writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'name: keys\ninstrument: pad\ninputs:\n  - record:\n');
+diff --git a/src/graph/build.test.ts b/src/graph/build.test.ts
+index ac3adf4e..6c2e69bd 100644
+--- a/src/graph/build.test.ts
++++ b/src/graph/build.test.ts
+@@ -2,7 +2,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
+ import { tmpdir } from 'node:os';
+ import { join, sep } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+-import { createSong } from '../commands/create.js';
++import { scaffoldSong } from '../commands/create.js';
+ import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
+ import { buildLabels, explainLabel, explanationJson, projectRelative, queryDeps } from '../commands/build.js';
+@@ -59,7 +59,7 @@ const eqTrackYaml = (frequency: number) =>
+ beforeEach(async () => {
+   root = mkdtempSync(join(tmpdir(), 'field-build-'));
+   init({ dir: root, name: 'test-album' });
+-  createSong(root, 'creek');
++  scaffoldSong(root, 'creek');
+   const src = join(root, '..', `field-build-src-${Math.random()}.wav`);
+   writeWav(src);
+   await importAsset(root, 'creek', src, 'pad');
+@@ -293,7 +293,7 @@ describe('build', () => {
+     // A pattern is a request for a set, so it answers with the set — in
+     // a song whose requests are all takeless, which is a fresh clone of
+     // an example project before anyone has generated anything.
+-    createSong(root, 'tall-grass');
++    scaffoldSong(root, 'tall-grass');
+     mkdirSync(join(root, 'songs/tall-grass/tracks'), { recursive: true });
+     for (const [name, line] of [
+       ['topline', 'the water knows the way'],
+@@ -350,7 +350,7 @@ describe('build', () => {
+     // equal keys and its order collapses to walk order; the label is
+     // unique by construction, so sorting on it holds whichever way the
+     // arguments arrive (minjudd on #119).
+-    createSong(root, 'alpha');
++    scaffoldSong(root, 'alpha');
+     mkdirSync(join(root, 'songs/alpha/tracks'), { recursive: true });
+     writeFileSync(
+       join(root, 'songs/alpha/tracks/bridge.yaml'),
+diff --git a/src/graph/gain.test.ts b/src/graph/gain.test.ts
+index cc32b255..4caf6e44 100644
+--- a/src/graph/gain.test.ts
++++ b/src/graph/gain.test.ts
+@@ -6,7 +6,7 @@ import { daemonBinary } from '../audiod/client.js';
+ import { readWav, writeWavFloat32 } from '../audio/wav.js';
+ import { buildLabels, explainLabel } from '../commands/build.js';
+ import { check } from '../commands/check.js';
+-import { createSong, createTrack } from '../commands/create.js';
++import { scaffoldSong, createTrack } from '../commands/create.js';
+ import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
+ 
+@@ -26,7 +26,7 @@ let root: string;
+ beforeEach(async () => {
+   root = mkdtempSync(join(tmpdir(), 'field-gain-'));
+   init({ dir: root, name: 'gain' });
+-  createSong(root, 'creek');
++  scaffoldSong(root, 'creek');
+   const path = join(root, '..', `field-gain-${Date.now()}.wav`);
+   writeWavFloat32(path, 48000, [new Float32Array(4800).fill(0.5)]);
+   try {
+diff --git a/src/graph/live.test.ts b/src/graph/live.test.ts
+index b3285e59..ac1438b3 100644
+--- a/src/graph/live.test.ts
++++ b/src/graph/live.test.ts
+@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { writeWavFloat32 } from '../audio/wav.js';
+ import { daemonBinary } from '../audiod/client.js';
+ import { buildLabels } from '../commands/build.js';
+-import { createSong, createTrack } from '../commands/create.js';
++import { scaffoldSong, createTrack } from '../commands/create.js';
+ import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
+ import { compileSession } from './live.js';
+@@ -27,7 +27,7 @@ let root: string;
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-live-gate-test-'));
+   init({ dir: root, name: 'test-album' });
+-  createSong(root, 'opener');
++  scaffoldSong(root, 'opener');
+ });
+ 
+ afterEach(() => {
+diff --git a/src/graph/pan-law.test.ts b/src/graph/pan-law.test.ts
+index e5f520e8..ddcb95b1 100644
+--- a/src/graph/pan-law.test.ts
++++ b/src/graph/pan-law.test.ts
+@@ -6,7 +6,7 @@ import { daemonBinary } from '../audiod/client.js';
+ import { readWav, writeWavFloat32 } from '../audio/wav.js';
+ import { buildLabels, explainLabel } from '../commands/build.js';
+ import { check } from '../commands/check.js';
+-import { createSong, createTrack } from '../commands/create.js';
++import { scaffoldSong, createTrack } from '../commands/create.js';
+ import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
+ import { formatReach } from '../model/levels.js';
+@@ -28,7 +28,7 @@ let root: string;
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-pan-law-'));
+   init({ dir: root, name: 'pan' });
+-  createSong(root, 'creek');
++  scaffoldSong(root, 'creek');
+ });
+ 
+ afterEach(() => {
+diff --git a/src/graph/parts.test.ts b/src/graph/parts.test.ts
+index a6becee2..fdba3026 100644
+--- a/src/graph/parts.test.ts
++++ b/src/graph/parts.test.ts
+@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import type { MidiTake } from '../audiod/protocol.js';
+ import { buildLabels, explainLabel } from '../commands/build.js';
+ import { check } from '../commands/check.js';
+-import { createSong, createTrack } from '../commands/create.js';
++import { scaffoldSong, createTrack } from '../commands/create.js';
+ import { fmt } from '../commands/fmt.js';
+ import { init } from '../commands/init.js';
+ import { landMidiTake } from '../commands/land.js';
+@@ -58,7 +58,7 @@ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-parts-'));
+   runs = [];
+   init({ dir: root, name: 'parts' });
+-  createSong(root, 'creek'); // 120 bpm 4/4 at 48 kHz: a beat is 24000 samples, a bar 96000
++  scaffoldSong(root, 'creek'); // 120 bpm 4/4 at 48 kHz: a beat is 24000 samples, a bar 96000
+   createTrack(root, 'creek', 'keys');
+   writeFileSync(join(root, 'shared/instruments/pad.scd'), VOICE);
+   mkdirSync(join(root, 'songs/creek/notes'));
+diff --git a/src/graph/rates.test.ts b/src/graph/rates.test.ts
+index d3264141..b12a46fc 100644
+--- a/src/graph/rates.test.ts
++++ b/src/graph/rates.test.ts
+@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+-import { createSong } from '../commands/create.js';
++import { scaffoldSong } from '../commands/create.js';
+ import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
+ import { buildLabels, explainLabel, queryDeps } from '../commands/build.js';
+@@ -18,7 +18,7 @@ let root: string;
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-rates-'));
+   init({ dir: root, name: 'test-album' });
+-  createSong(root, 'creek');
++  scaffoldSong(root, 'creek');
+ });
+ 
+ afterEach(() => {
+diff --git a/src/graph/remote-cache.test.ts b/src/graph/remote-cache.test.ts
+index 15d2f2cb..63aed2ea 100644
+--- a/src/graph/remote-cache.test.ts
++++ b/src/graph/remote-cache.test.ts
+@@ -11,7 +11,7 @@ import {
+ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+-import { createSong } from '../commands/create.js';
++import { scaffoldSong } from '../commands/create.js';
+ import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
+ import { buildLabels, explainLabel, remoteReads } from '../commands/build.js';
+@@ -58,7 +58,7 @@ const writeTrack = (name: string, yaml: string) => {
+ beforeEach(async () => {
+   root = mkdtempSync(join(tmpdir(), 'field-remote-cache-'));
+   init({ dir: root, name: 'chemicals' });
+-  createSong(root, 'creek');
++  scaffoldSong(root, 'creek');
+   const src = join(root, '..', `field-remote-src-${Math.random()}.wav`);
+   writeWav(src);
+   await importAsset(root, 'creek', src, 'pad');
+diff --git a/src/keys/targets.test.ts b/src/keys/targets.test.ts
+index 167d3a61..ee608e0f 100644
+--- a/src/keys/targets.test.ts
++++ b/src/keys/targets.test.ts
+@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+-import { createSong, createTrack } from '../commands/create.js';
++import { scaffoldSong, createTrack } from '../commands/create.js';
+ import { init } from '../commands/init.js';
+ import { resolveKeysTargets } from './targets.js';
+ 
+@@ -21,7 +21,7 @@ function writeTrack(name: string, lines: string[]): void {
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-keys-targets-'));
+   init({ dir: root, name: 'targets' });
+-  createSong(root, 'creek');
++  scaffoldSong(root, 'creek');
+   writeFileSync(join(root, 'shared/instruments/juno.scd'), VOICE);
+   writeFileSync(join(root, 'shared/instruments/bass.scd'), VOICE);
+   for (const name of ['keys', 'bass', 'keys-bus', 'band', 'keys-loop', 'pad-sc']) createTrack(root, 'creek', name);
+diff --git a/src/model/cables.test.ts b/src/model/cables.test.ts
+index ac3f9fb9..62c0992f 100644
+--- a/src/model/cables.test.ts
++++ b/src/model/cables.test.ts
+@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { init } from '../commands/init.js';
+-import { createSong } from '../commands/create.js';
++import { scaffoldSong } from '../commands/create.js';
+ import { check } from '../commands/check.js';
+ import { fmt } from '../commands/fmt.js';
+ import { buildLabels, explainLabel, queryDeps } from '../commands/build.js';
+@@ -30,7 +30,7 @@ let root: string;
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-test-'));
+   init({ dir: root, name: 'test-album' });
+-  createSong(root, 'opener');
++  scaffoldSong(root, 'opener');
+ });
+ 
+ afterEach(() => {
+diff --git a/src/model/clip-duration.test.ts b/src/model/clip-duration.test.ts
+index f1eea448..0da355d9 100644
+--- a/src/model/clip-duration.test.ts
++++ b/src/model/clip-duration.test.ts
+@@ -4,7 +4,7 @@ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { explainLabel } from '../commands/build.js';
+ import { check } from '../commands/check.js';
+-import { createSong } from '../commands/create.js';
++import { scaffoldSong } from '../commands/create.js';
+ import { init } from '../commands/init.js';
+ 
+ // A clip may omit its duration, meaning the whole source — the same thing
+@@ -19,7 +19,7 @@ let root: string;
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-clip-duration-'));
+   init({ dir: root, name: 'test-album' });
+-  createSong(root, 'creek');
++  scaffoldSong(root, 'creek');
+   writeFileSync(
+     join(root, 'songs/creek/tracks/blip.yaml'),
+     'name: blip\ninputs:\n  - supercollider:\n      source: blip.scd\n      seed: 1\n      duration: 2\n',
+diff --git a/src/model/levels.test.ts b/src/model/levels.test.ts
+index 9d5ad8d1..c3dad73a 100644
+--- a/src/model/levels.test.ts
++++ b/src/model/levels.test.ts
+@@ -4,7 +4,7 @@ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { check } from '../commands/check.js';
+ import { explainLabel } from '../commands/build.js';
+-import { createSong } from '../commands/create.js';
++import { scaffoldSong } from '../commands/create.js';
+ import { init } from '../commands/init.js';
+ import { loadProject } from './project.js';
+ import { formatReach, reaches, rootNote, type Reach } from './levels.js';
+@@ -20,7 +20,7 @@ let root: string;
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-levels-'));
+   init({ dir: root, name: 'test-album' });
+-  createSong(root, 'creek');
++  scaffoldSong(root, 'creek');
+ });
+ 
+ afterEach(() => {
+diff --git a/src/model/live-notes.test.ts b/src/model/live-notes.test.ts
+index 36228d40..b518c1d9 100644
+--- a/src/model/live-notes.test.ts
++++ b/src/model/live-notes.test.ts
+@@ -4,7 +4,7 @@ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { writeWavFloat32 } from '../audio/wav.js';
+ import type { MidiTake } from '../audiod/protocol.js';
+-import { createSong, createTrack } from '../commands/create.js';
++import { scaffoldSong, createTrack } from '../commands/create.js';
+ import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
+ import { landMidiTake } from '../commands/land.js';
+@@ -53,7 +53,7 @@ beforeEach(async () => {
+   process.env['STUB_RUNS'] = runs;
+ 
+   init({ dir: root, name: 'live-notes' });
+-  createSong(root, 'creek');
++  scaffoldSong(root, 'creek');
+   createTrack(root, 'creek', 'keys');
+   writeFileSync(join(root, 'shared/instruments/pad.scd'), '// a voice\n');
+   mkdirSync(join(root, 'songs/creek/notes'));
+diff --git a/src/model/local-time.test.ts b/src/model/local-time.test.ts
+index 17e1d709..ae0ac62b 100644
+--- a/src/model/local-time.test.ts
++++ b/src/model/local-time.test.ts
+@@ -4,7 +4,7 @@ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { explainLabel } from '../commands/build.js';
+ import { check } from '../commands/check.js';
+-import { createSong } from '../commands/create.js';
++import { scaffoldSong } from '../commands/create.js';
+ import { init } from '../commands/init.js';
+ import { loadProject } from './project.js';
+ 
+@@ -21,7 +21,7 @@ let root: string;
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-local-time-'));
+   init({ dir: root, name: 'test-album' });
+-  createSong(root, 'creek');
++  scaffoldSong(root, 'creek');
+ });
+ 
+ afterEach(() => {
+diff --git a/src/model/project.test.ts b/src/model/project.test.ts
+index 489165c7..52130028 100644
+--- a/src/model/project.test.ts
++++ b/src/model/project.test.ts
+@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { init } from '../commands/init.js';
+-import { createSong, createTrack } from '../commands/create.js';
++import { scaffoldSong, createTrack } from '../commands/create.js';
+ import { check } from '../commands/check.js';
+ import { fmt } from '../commands/fmt.js';
+ import { importAsset } from '../commands/import.js';
+@@ -50,7 +50,7 @@ describe('init', () => {
+   it('writes .gitkeep so empty structure survives clone', () => {
+     expect(existsSync(join(root, 'shared/instruments/.gitkeep'))).toBe(true);
+     expect(existsSync(join(root, 'songs/.gitkeep'))).toBe(true);
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     expect(existsSync(join(root, 'songs/opener/tracks/.gitkeep'))).toBe(true);
+     expect(existsSync(join(root, 'songs/opener/audio/.gitkeep'))).toBe(true);
+   });
+@@ -67,7 +67,7 @@ describe('init', () => {
+ 
+ describe('song and track creation', () => {
+   it('creates songs and tracks that pass check', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     createTrack(root, 'opener', 'lead-vocal');
+     expect((await check(root)).ok).toBe(true);
+ 
+@@ -77,14 +77,14 @@ describe('song and track creation', () => {
+   });
+ 
+   it("refuses a track named main, which the output's name was, before writing anything", () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     expect(() => createTrack(root, 'opener', 'main')).toThrow('"main" is reserved — the song\'s output is "master"');
+     expect(existsSync(join(root, 'songs/opener/tracks/main.yaml'))).toBe(false);
+   });
+ 
+   it('rejects non-slug names', () => {
+-    expect(() => createSong(root, 'My Song')).toThrow('slug');
+-    createSong(root, 'opener');
++    expect(() => scaffoldSong(root, 'My Song')).toThrow('slug');
++    scaffoldSong(root, 'opener');
+     expect(() => createTrack(root, 'opener', 'Lead_Vocal')).toThrow('slug');
+   });
+ 
+@@ -93,16 +93,16 @@ describe('song and track creation', () => {
+   });
+ 
+   it('recovers from a partially created song', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     // Simulate a crash mid-scaffold: the existence marker (song.yaml)
+-    // is missing, so createSong must succeed again.
++    // is missing, so scaffoldSong must succeed again.
+     rmSync(join(root, 'songs/opener/song.yaml'));
+-    expect(() => createSong(root, 'opener')).not.toThrow();
++    expect(() => scaffoldSong(root, 'opener')).not.toThrow();
+     expect((await check(root)).ok).toBe(true);
+   });
+ 
+   it('ignores editor dotfiles that end in .yaml', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     createTrack(root, 'opener', 'lead-vocal');
+     // Emacs marks an unsaved buffer with a dangling symlink whose name
+     // ends in .yaml. Loading it throws ENOENT rather than producing a
+@@ -123,7 +123,7 @@ describe('song and track creation', () => {
+ 
+ describe('import', () => {
+   it('copies the file, records name + sha256 + size, and passes check', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const src = sourceFile('hello audio');
+     const result = await importAsset(root, 'opener', src, 'first-take');
+ 
+@@ -135,7 +135,7 @@ describe('import', () => {
+   });
+ 
+   it('pre-flights past an editor lock file in tracks/', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     // The name-collision pre-flight reads every tracks/*.yaml, and a
+     // dangling `.#hum.yaml` made the sounds/-era equivalent throw ENOENT
+     // before it could parse — crashing the command it exists to protect
+@@ -147,7 +147,7 @@ describe('import', () => {
+   });
+ 
+   it('derives a slug name from the filename', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const src = sourceFile();
+     const result = await importAsset(root, 'opener', src);
+     expect(result.name).toMatch(/^field-test-src-/);
+@@ -155,7 +155,7 @@ describe('import', () => {
+   });
+ 
+   it('rejects duplicate asset names', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const src = sourceFile();
+     await importAsset(root, 'opener', src, 'take-one');
+     await expect(importAsset(root, 'opener', src, 'take-one')).rejects.toThrow('already');
+@@ -163,7 +163,7 @@ describe('import', () => {
+   });
+ 
+   it('recovers from a partial import (orphaned file, no declaration)', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const src = sourceFile('good bytes');
+     await importAsset(root, 'opener', src, 'good-take');
+     // Simulate a crash between copy and manifest write: file on disk,
+@@ -175,7 +175,7 @@ describe('import', () => {
+   });
+ 
+   it('refuses to overwrite a file belonging to a declared asset', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const src = sourceFile('kick bytes');
+     await importAsset(root, 'opener', src, 'kick');
+     // Hand-rename the entry's name; its file still references the kick item.
+@@ -194,7 +194,7 @@ describe('import', () => {
+   });
+ 
+   it('blocks the overwrite even when the declared file is spelled oddly', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const src = sourceFile('kick bytes');
+     await importAsset(root, 'opener', src, 'kick');
+     const assetsPath = join(root, 'songs/opener/assets.yaml');
+@@ -216,7 +216,7 @@ describe('import', () => {
+   });
+ 
+   it('does not corrupt an assets.yaml that reads {}', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     writeFileSync(join(root, 'songs/opener/assets.yaml'), '{}\n');
+     const src = sourceFile();
+     await importAsset(root, 'opener', src, 'first');
+@@ -225,7 +225,7 @@ describe('import', () => {
+   });
+ 
+   it('records forward-slash file paths', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const src = sourceFile();
+     const result = await importAsset(root, 'opener', src, 'first');
+     expect(result.file).toBe('audio/first/first.wav');
+@@ -238,7 +238,7 @@ describe('import', () => {
+     // written by importAsset and so wears the new shape — without this
+     // one, a future rule deriving the expected path from the item name
+     // would break existing projects while the whole suite stayed green.
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     mkdirSync(join(root, 'songs/opener/audio'), { recursive: true });
+     writeFileSync(join(root, 'songs/opener/audio/legacy.wav'), 'legacy bytes');
+     writeFileSync(
+@@ -250,7 +250,7 @@ describe('import', () => {
+   });
+ 
+   it('preserves comments in assets.yaml across imports', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const src = sourceFile();
+     await importAsset(root, 'opener', src, 'take-one');
+     const assetsPath = join(root, 'songs/opener/assets.yaml');
+@@ -268,7 +268,7 @@ describe('loadProject with an override', () => {
+   it('validates one file as it would be, and leaves the file on disk alone', () => {
+     // field ui asks this before every write: a move that puts `at:` on a
+     // receiver's path is refused by the cable rules, which span files.
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     writeFileSync(
+       join(root, 'songs/opener/tracks/keys.yaml'),
+       ['name: keys', 'sends:', '  verb:', '    gain_db: -6', 'inputs: []', ''].join('\n'),
+@@ -292,7 +292,7 @@ describe('loadProject with an override', () => {
+ 
+ describe('check', () => {
+   it('flags a track whose name does not match its filename', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     writeFileSync(
+       join(root, 'songs/opener/tracks/lead-vocal.yaml'),
+       'name: other-name\n',
+@@ -302,7 +302,7 @@ describe('check', () => {
+   });
+ 
+   it('flags clips referencing undeclared assets', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     writeFileSync(
+       join(root, 'songs/opener/tracks/vox.yaml'),
+       [
+@@ -320,7 +320,7 @@ describe('check', () => {
+   });
+ 
+   it('diagnoses loop sources exhausted by their read offset — check, not a graph crash', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     // A real one-second wav, so validate can learn its true frame count.
+     const wavPath = join(root, '..', `field-test-loop-${Date.now()}.wav`);
+     writeWavFloat32(wavPath, 48000, [new Float32Array(48000)]);
+@@ -348,7 +348,7 @@ describe('check', () => {
+   });
+ 
+   it('diagnoses loop fades that outgrow their slots', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const wavPath = join(root, '..', `field-test-slot-${Date.now()}.wav`);
+     // As long as one slot, so no seam has audio to crossfade into and
+     // each dips out and back in instead.
+@@ -374,7 +374,7 @@ describe('check', () => {
+   });
+ 
+   it('flags loops over renders without loop.every', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     writeFileSync(
+       join(root, 'songs/opener/tracks/pad.yaml'),
+       [
+@@ -406,7 +406,7 @@ describe('check', () => {
+   });
+ 
+   it('flags tampered asset content', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const src = sourceFile('original bytes');
+     await importAsset(root, 'opener', src, 'take-one');
+     writeFileSync(join(root, 'songs/opener/audio/take-one/take-one.wav'), 'tampered bytes');
+@@ -424,7 +424,7 @@ describe('check', () => {
+     // the bytes, so the recording could be absent or swapped under a
+     // recipe still claiming to describe it — which is exactly the
+     // provenance guarantee §1.3 offers in place of a vendor's voice ID.
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const src = sourceFile('reference recording');
+     await importAsset(root, 'opener', src, 'ref-voice');
+     rmSync(src);
+@@ -466,7 +466,7 @@ describe('check', () => {
+       ['opener', 'first reference'],
+       ['closer', 'second reference'],
+     ] as const) {
+-      createSong(root, song);
++      scaffoldSong(root, song);
+       const src = sourceFile(contents);
+       await importAsset(root, song, src, 'ref-voice');
+       rmSync(src);
+@@ -502,7 +502,7 @@ describe('check', () => {
+   it('accepts a voice request with no reference — the default voice', async () => {
+     // The other half of the same rule: absent is legal and must stay so,
+     // or bloom's current configuration becomes a diagnostic.
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     writeFileSync(
+       join(root, 'songs/opener/tracks/line.yaml'),
+       [
+@@ -518,7 +518,7 @@ describe('check', () => {
+   });
+ 
+   it('flags absolute and project-escaping asset file paths', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const entry = (file: string) =>
+       [
+         'assets:',
+@@ -546,7 +546,7 @@ describe('check', () => {
+   });
+ 
+   it('diagnoses a directory asset path instead of crashing (EISDIR)', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     writeFileSync(
+       join(root, 'songs/opener/assets.yaml'),
+       ['assets:', '  - name: oops', '    file: audio', `    sha256: ${'a'.repeat(64)}`, '    bytes: 1', ''].join('\n'),
+@@ -556,7 +556,7 @@ describe('check', () => {
+   });
+ 
+   it('flags a bytes field that disagrees with the file', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const src = sourceFile('twelve bytes');
+     await importAsset(root, 'opener', src, 'sized');
+     const assetsPath = join(root, 'songs/opener/assets.yaml');
+@@ -567,7 +567,7 @@ describe('check', () => {
+   });
+ 
+   it('flags meter changes off the bar boundary', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     writeFileSync(
+       join(root, 'songs/opener/song.yaml'),
+       [
+@@ -591,7 +591,7 @@ describe('check', () => {
+   });
+ 
+   it('flags schema violations with paths', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     writeFileSync(join(root, 'songs/opener/song.yaml'), 'name: opener\nbogus: true\n');
+     const result = await check(root);
+     expect(result.ok).toBe(false);
+@@ -604,7 +604,7 @@ describe('musical time (musical-time.md)', () => {
+   const BAR = 3840;
+ 
+   function writeMusicalSong() {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     writeFileSync(
+       join(root, 'songs/opener/song.yaml'),
+       'name: opener\nlength: [12]\nloop: true\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: 0\n      numerator: 4\n      denominator: 4\n',
+@@ -652,7 +652,7 @@ describe('musical time (musical-time.md)', () => {
+     const other = mkdtempSync(join(tmpdir(), 'field-test-ticks-'));
+     try {
+       init({ dir: other, name: 'test-album' });
+-      createSong(other, 'opener');
++      scaffoldSong(other, 'opener');
+       writeFileSync(
+         join(other, 'songs/opener/song.yaml'),
+         `name: opener\nlength: ${BAR * 12}\nloop: true\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: 0\n      numerator: 4\n      denominator: 4\n`,
+@@ -789,7 +789,7 @@ describe('musical time (musical-time.md)', () => {
+ 
+ describe('anchors and aliases', () => {
+   it('rejects anchors and aliases in project files (§3.6)', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     writeFileSync(
+       join(root, 'songs/opener/tracks/vox.yaml'),
+       'name: &n vox\n',
+@@ -801,7 +801,7 @@ describe('anchors and aliases', () => {
+ 
+ describe('fmt', () => {
+   it('formats a track named "song" with track order, not song order', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     createTrack(root, 'opener', 'song');
+     const path = join(root, 'songs/opener/tracks/song.yaml');
+     writeFileSync(path, 'inputs: []\nname: song\n');
+@@ -813,7 +813,7 @@ describe('fmt', () => {
+   });
+ 
+   it('canonicalizes shuffled keys and preserves comments', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const path = join(root, 'songs/opener/tracks/vox.yaml');
+     writeFileSync(path, '# my favorite track\ninputs: []\nname: vox\n');
+ 
+@@ -828,7 +828,7 @@ describe('fmt', () => {
+   });
+ 
+   it('refuses to format an invalid project', () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     writeFileSync(join(root, 'songs/opener/song.yaml'), 'name: 123\n');
+     const result = fmt(root);
+     expect(result.errors.length).toBeGreaterThan(0);
+@@ -865,7 +865,7 @@ describe('placed tracks (nested-tracks.md §1.3)', () => {
+     (await check(root)).diagnostics.map((d) => d.message).join('\n');
+ 
+   beforeEach(async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const wavPath = join(root, '..', `field-test-nest-${Date.now()}-${Math.random()}.wav`);
+     writeWavFloat32(wavPath, 48000, [Float32Array.from([1, 0.5, 0.25, 0])]);
+     await importAsset(root, 'opener', wavPath, 'hit');
+@@ -971,7 +971,7 @@ describe('input entries with ids (nested-tracks.md §18)', () => {
+     (await check(root)).diagnostics.map((d) => d.message).join('\n');
+ 
+   beforeEach(async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const wavPath = join(root, '..', `field-test-clip-${Date.now()}-${Math.random()}.wav`);
+     writeWavFloat32(wavPath, 48000, [Float32Array.from([1, 0.5, 0.25, 0])]);
+     await importAsset(root, 'opener', wavPath, 'hit');
+@@ -1095,7 +1095,7 @@ describe('input entries with ids (nested-tracks.md §18)', () => {
+ 
+ describe("a song's output (nested-tracks.md §7 chunk 2)", () => {
+   beforeEach(async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     const wavPath = join(root, '..', `field-out-${Date.now()}-${Math.random()}.wav`);
+     writeWavFloat32(wavPath, 48000, [Float32Array.from([1, 0.5, 0.25, 0])]);
+     await importAsset(root, 'opener', wavPath, 'hit');
+@@ -1191,7 +1191,7 @@ describe('generative entries (nested-tracks.md §18 step 3)', () => {
+     (await check(root)).diagnostics.map((d) => d.message).join('\n');
+ 
+   beforeEach(() => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+   });
+ 
+   it('a request with no takes is legal — the shape a project ships in', async () => {
+@@ -1299,7 +1299,7 @@ describe('generative entries (nested-tracks.md §18 step 3)', () => {
+ 
+ describe('one audio/ directory per name (nested-tracks.md §18 step 3)', () => {
+   beforeEach(() => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+   });
+ 
+   const genLeaf =
+@@ -1337,7 +1337,7 @@ describe('committedFileResolver: one relation for validate and the graph', () =>
+   // plans in build identically, which is the invariant the #58 asset
+   // readings lost by existing twice.
+   it('resolves ledger names and chosen takes; nothing that renders', async () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     createTrack(root, 'opener', 'vox');
+     const src = sourceFile();
+     await importAsset(root, 'opener', src, 'hit');
+@@ -1369,7 +1369,7 @@ describe('generative-entry takes carry the same pins a sound\'s do', () => {
+   // voice_ref pin, fmt coverage — reach entry takes too. Each test here
+   // fails if its pass reads song.sounds only.
+   beforeEach(() => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+   });
+ 
+   function writeLeafWithTakes(): void {
+@@ -1428,7 +1428,7 @@ describe('orphaned takes directories (nested-tracks.md §18 decision 3)', () =>
+   // leftover on both sides, which is the parity the decision 3
+   // amendment claims.
+   beforeEach(() => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+   });
+ 
+   function writeOrphanTakes(dir: string, key: string): void {
+@@ -1458,7 +1458,7 @@ describe('orphaned takes directories (nested-tracks.md §18 decision 3)', () =>
+ 
+ describe('import reads the WAV header (multi-rate.md decision 5)', () => {
+   beforeEach(() => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+   });
+ 
+   function wavSource(rate: number, frames = 4): string {
+@@ -1666,7 +1666,7 @@ describe('record entries (recording.md §3–§4)', () => {
+     (await check(root)).diagnostics.map((d) => `${d.severity ?? 'error'}: ${d.message}`);
+ 
+   beforeEach(() => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     createTrack(root, 'opener', 'vox');
+   });
+ 
+diff --git a/src/model/session-package.test.ts b/src/model/session-package.test.ts
+index 88009a23..d40eff6e 100644
+--- a/src/model/session-package.test.ts
++++ b/src/model/session-package.test.ts
+@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { check } from '../commands/check.js';
+-import { createSong, createTrack } from '../commands/create.js';
++import { scaffoldSong, createTrack } from '../commands/create.js';
+ import { chooseVariant, generateVariants } from '../commands/generate.js';
+ import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
+@@ -26,7 +26,7 @@ afterEach(() => {
+ });
+ 
+ function sessionSong(name: string): string {
+-  createSong(root, name);
++  scaffoldSong(root, name);
+   const dir = join(root, 'songs', `${name}.field`);
+   renameSync(join(root, 'songs', name), dir);
+   return dir;
+@@ -56,7 +56,7 @@ describe('session packages', () => {
+   });
+ 
+   it('refuses a song held both as a directory and as a session package', async () => {
+-    createSong(root, 'creek');
++    scaffoldSong(root, 'creek');
+     sessionSong('creek-copy');
+     renameSync(join(root, 'songs', 'creek-copy.field'), join(root, 'songs', 'creek.field'));
+     writeFileSync(join(root, 'songs', 'creek.field', 'song.yaml'), 'name: creek\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: 0\n      numerator: 4\n      denominator: 4\n');
+@@ -68,7 +68,7 @@ describe('session packages', () => {
+   });
+ 
+   it('refuses to write into a song held both as a directory and as a session package', async () => {
+-    createSong(root, 'creek');
++    scaffoldSong(root, 'creek');
+     mkdirSync(join(root, 'songs', 'creek.field', 'tracks'), { recursive: true });
+     writeFileSync(join(root, 'songs', 'creek.field', 'song.yaml'), readFileSync(join(root, 'songs', 'creek', 'song.yaml')));
+     const ambiguous = 'songs/creek and songs/creek.field are both the song "creek" — keep one';
+@@ -118,7 +118,7 @@ describe('session packages', () => {
+ 
+   it('refuses to create a song a session package already holds', () => {
+     sessionSong('creek');
+-    expect(() => createSong(root, 'creek')).toThrow('already exists');
++    expect(() => scaffoldSong(root, 'creek')).toThrow('already exists');
+   });
+ 
+   it(".snapshots/ goes in the project's .gitignore", () => {
+@@ -128,7 +128,7 @@ describe('session packages', () => {
+ 
+ describe('markers.yaml', () => {
+   it('accepts named and unnamed markers in absolute samples', async () => {
+-    createSong(root, 'creek');
++    scaffoldSong(root, 'creek');
+     writeFileSync(join(root, 'songs/creek/markers.yaml'), 'markers:\n  - at: 0\n  - at: 96000\n    name: Chorus\n');
+     const result = await check(root);
+     expect(result.diagnostics).toEqual([]);
+@@ -137,7 +137,7 @@ describe('markers.yaml', () => {
+   });
+ 
+   it('reports a marker that is not at a whole sample', async () => {
+-    createSong(root, 'creek');
++    scaffoldSong(root, 'creek');
+     writeFileSync(join(root, 'songs/creek/markers.yaml'), 'markers:\n  - { at: 1.5 }\n');
+     const result = await check(root);
+     expect(result.ok).toBe(false);
+@@ -147,14 +147,14 @@ describe('markers.yaml', () => {
+ 
+ describe('artwork.jpg', () => {
+   it('passes with a JPEG and without the file', async () => {
+-    createSong(root, 'creek');
++    scaffoldSong(root, 'creek');
+     expect((await check(root)).ok).toBe(true);
+     writeFileSync(join(root, 'songs/creek/artwork.jpg'), Buffer.concat([JPEG_HEAD, Buffer.alloc(64)]));
+     expect((await check(root)).ok).toBe(true);
+   });
+ 
+   it('fails, naming the file, when artwork.jpg is not a JPEG', async () => {
+-    createSong(root, 'creek');
++    scaffoldSong(root, 'creek');
+     writeFileSync(join(root, 'songs/creek/artwork.jpg'), Buffer.from('\x89PNG\r\n\x1a\n'));
+     const result = await check(root);
+     expect(result.ok).toBe(false);
+@@ -164,7 +164,7 @@ describe('artwork.jpg', () => {
+   });
+ 
+   it('fails on an empty artwork.jpg and on a directory of that name', async () => {
+-    createSong(root, 'creek');
++    scaffoldSong(root, 'creek');
+     writeFileSync(join(root, 'songs/creek/artwork.jpg'), '');
+     expect((await check(root)).ok).toBe(false);
+     rmSync(join(root, 'songs/creek/artwork.jpg'));
+diff --git a/src/model/shared-assets.test.ts b/src/model/shared-assets.test.ts
+index a1c95160..888d0af3 100644
+--- a/src/model/shared-assets.test.ts
++++ b/src/model/shared-assets.test.ts
+@@ -5,7 +5,7 @@ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { buildLabels, queryDeps } from '../commands/build.js';
+ import { check } from '../commands/check.js';
+-import { createSong, createTrack } from '../commands/create.js';
++import { scaffoldSong, createTrack } from '../commands/create.js';
+ import { init } from '../commands/init.js';
+ import { loadProject } from '../model/project.js';
+ import type { GeneratorRunner } from '../graph/build.js';
+@@ -57,7 +57,7 @@ function sha256OfBytes(bytes: Buffer): string {
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-shared-'));
+   init({ dir: root, name: 'test-album' });
+-  createSong(root, 'creek');
++  scaffoldSong(root, 'creek');
+   createTrack(root, 'creek', 'drums');
+   const wav = wavBytes();
+   writeFileSync(join(root, 'shared/samples/rain.wav'), wav);
+@@ -135,7 +135,7 @@ describe('cross-scope clip references', () => {
+   });
+ 
+   it('no spelling reaches another song: only bare names and //shared/asset:', () => {
+-    createSong(root, 'opener');
++    scaffoldSong(root, 'opener');
+     writeFileSync(
+       join(root, 'songs/creek/tracks/drums.yaml'),
+       clipTrack('//songs/opener/asset:borrowed'),
+diff --git a/src/package/write.test.ts b/src/package/write.test.ts
+index 752db93f..eef1b92f 100644
+--- a/src/package/write.test.ts
++++ b/src/package/write.test.ts
+@@ -10,7 +10,7 @@ import { readWav, writeWavFloat32 } from '../audio/wav.js';
+ import { buildLabels, explainLabel } from '../commands/build.js';
+ import { check } from '../commands/check.js';
+ import { convertSong } from '../commands/convert.js';
+-import { createSong, createTrack } from '../commands/create.js';
++import { scaffoldSong, createTrack } from '../commands/create.js';
+ import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
+ import { loadProject } from '../model/project.js';
+@@ -34,7 +34,7 @@ let root: string;
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-convert-'));
+   init({ dir: root, name: 'album' });
+-  createSong(root, 'creek'); // 120 bpm 4/4 at 48 kHz: a bar is 96000 samples
++  scaffoldSong(root, 'creek'); // 120 bpm 4/4 at 48 kHz: a bar is 96000 samples
+ });
+ 
+ afterEach(() => {
+@@ -193,12 +193,12 @@ describe('field song convert', () => {
+     expect(existsSync(join(root, '.field/convert/creek'))).toBe(false);
+ 
+     // One interrupted after the song moved aside leaves it there.
+-    createSong(root, 'brook');
++    scaffoldSong(root, 'brook');
+     renameSync(join(root, 'songs/brook'), join(root, '.field/convert/brook.original'));
+     expect(() => convertSong(root, 'brook')).toThrow(
+       'an earlier conversion left the song in .field/convert/brook.original — move it back to songs/brook or delete it',
+     );
+-    createSong(root, 'brook');
++    scaffoldSong(root, 'brook');
+     expect(() => convertSong(root, 'brook')).toThrow(
+       'an earlier conversion left the song in .field/convert/brook.original — move it back to songs/brook or delete it',
+     );
+diff --git a/src/package/write.ts b/src/package/write.ts
+index dc5ac498..27d797ad 100644
+--- a/src/package/write.ts
++++ b/src/package/write.ts
+@@ -17,7 +17,7 @@ import { FLICKS_PER_SECOND, flicksOf } from './flicks.js';
+ 
+ // The version a package Field writes says: the output in tracks/master/,
+ // and 17 once a channel holds more than one EQ or the output holds one.
+-const VERSION = 16;
++export const VERSION = 16;
+ const EQ_INSERTS_VERSION = 17;
+ 
+ export interface PackageFiles {
+@@ -465,7 +465,7 @@ export function generatedPlacement(entry: InputEntry, tempoMap: TempoMap, meterM
+ // source positions are then the same, so every part sits where it plays.
+ // A stretch that starts inside a bar names the next bar line as its
+ // downbeat, so the app's bars fall where field-cli's do.
+-function timeRecords(time: NonNullable<LoadedSong['time']>): [string, Record<string, unknown>][] {
++export function timeRecords(time: NonNullable<LoadedSong['time']>): [string, Record<string, unknown>][] {
+   const tempoMap = new TempoMap(time.tempo, FLICKS_PER_SECOND);
+   const meterMap = new MeterMap(time.meter);
+   const flicks = (ticks: number) => Math.round(tempoMap.ticksToSamples(ticks));
+diff --git a/src/sc/voice/routing-voice.test.ts b/src/sc/voice/routing-voice.test.ts
+index d27a60ac..cb204eee 100644
+--- a/src/sc/voice/routing-voice.test.ts
++++ b/src/sc/voice/routing-voice.test.ts
+@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
+ import { fileURLToPath } from 'node:url';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { AudiodClient, daemonBinary } from '../../audiod/client.js';
+-import { createSong, createTrack } from '../../commands/create.js';
++import { scaffoldSong, createTrack } from '../../commands/create.js';
+ import { init } from '../../commands/init.js';
+ import { sclangCommand } from '../../generators/supercollider.js';
+ import { removeTempProject } from '../../testing/temp.js';
+@@ -73,7 +73,7 @@ describe.skipIf(!binary || !sclang || !fieldOut || process.platform === 'win32')
+       process.env['FIELD_AUDIOD_NULL'] = '1';
+       init({ dir: root, name: 'routing-voice' });
+       copyFileSync(bloomPad, join(root, 'shared/instruments/pad.scd'));
+-      createSong(root, 'creek');
++      scaffoldSong(root, 'creek');
+       createTrack(root, 'creek', 'bass');
+       writeFileSync(join(root, 'songs/creek/tracks/bass.yaml'), 'name: bass\ninstrument: pad\ninputs:\n  - record:\n');
+       writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: bass\n');
+diff --git a/src/sc/voice/routing.test.ts b/src/sc/voice/routing.test.ts
+index 8597292c..019029f4 100644
+--- a/src/sc/voice/routing.test.ts
++++ b/src/sc/voice/routing.test.ts
+@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { AudiodClient, daemonBinary } from '../../audiod/client.js';
+-import { createSong, createTrack } from '../../commands/create.js';
++import { scaffoldSong, createTrack } from '../../commands/create.js';
+ import { init } from '../../commands/init.js';
+ import { removeTempProject } from '../../testing/temp.js';
+ import { compileSession } from '../../graph/live.js';
+@@ -41,7 +41,7 @@ describe.skipIf(!binary || process.platform === 'win32')('routing armed tracks t
+     init({ dir: root, name: 'routing' });
+     writeFileSync(join(root, 'shared/instruments/pad.scd'), '// a voice\n');
+     for (const song of ['creek', 'tall-grass', 'fast']) {
+-      createSong(root, song);
++      scaffoldSong(root, song);
+       createTrack(root, song, 'bass');
+       writeFileSync(join(root, `songs/${song}/tracks/bass.yaml`), 'name: bass\ninstrument: pad\ninputs:\n  - record:\n');
+       writeFileSync(join(root, `songs/${song}/tracks/master.yaml`), 'name: master\ninputs:\n  - track: bass\n');
