@@ -479,8 +479,13 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         const inferred = length === undefined ? renderFacts(at, trackId, data, rate, clock).flicks : undefined;
         const end =
           length !== undefined ? framesOf(from + length, rate) : inferred !== undefined ? framesOf(from + inferred, rate) : Number.MAX_SAFE_INTEGER;
-        const pieces = songPieces(order, str(data['source']) ?? 's1', BigInt(start), BigInt(end), { rate }).filter((piece) =>
-          isOne(order.stretches[piece.stretch]!.speed),
+        // Stretches that follow on from each other, on the source and in the
+        // song, play as one run: a tempo change alone neither cuts nor
+        // repeats the part, so it plays on across it.
+        const pieces = joinRuns(
+          songPieces(order, str(data['source']) ?? 's1', BigInt(start), BigInt(end), { rate }).filter((piece) =>
+            isOne(order.stretches[piece.stretch]!.speed),
+          ),
         );
         const first = pieces[0];
         const { anchor: _anchor, at: _at, duration: _duration, source_offset: offset, ...rest } = entry;
@@ -834,6 +839,21 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
 }
 
 const isOne = (f: { numerator: bigint; denominator: bigint }) => f.numerator === f.denominator;
+
+// Pieces of a source, in song order, with each that starts where the one
+// before it ends, on the source and in the song both, joined to it.
+function joinRuns<T extends { sourceStart: bigint; sourceEnd: bigint; songStart: bigint; songEnd: bigint }>(pieces: T[]): T[] {
+  const runs: T[] = [];
+  for (const piece of pieces) {
+    const last = runs.at(-1);
+    if (last !== undefined && last.sourceEnd === piece.sourceStart && last.songEnd === piece.songStart) {
+      runs[runs.length - 1] = { ...last, sourceEnd: piece.sourceEnd, songEnd: piece.songEnd };
+    } else {
+      runs.push(piece);
+    }
+  }
+  return runs;
+}
 
 // A track's own tempo and meter, from its record's `time:`, each where the
 // schema reads it, so the track keeps the song's where it gives none.

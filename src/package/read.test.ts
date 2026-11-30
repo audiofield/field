@@ -419,6 +419,20 @@ describe('reading a song package', () => {
       expect(track('track-2').inputs.map((e) => [e.at, e.duration, e.source_offset])).toEqual([[BAR, BAR / 2, BAR / 2]]);
     });
 
+    it('plays a generated part on across a tempo change, which neither cuts nor repeats it', async () => {
+      write('tracks/track-2/track.yaml', 'name: track-2\n');
+      lane('master', 'track-2', 'position: 2\n');
+      // 120 for bar 1, then 60.
+      write('time/a.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: start\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`);
+      write('time/a-0002.yaml', `source: s1\nrange: [${f(BAR)}]\nat: start\ntempo: 60\nmeter: { numerator: 4, denominator: 4 }\n`);
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `duration: ${f(3 * BAR)}\nentry:\n  supercollider: { source: tone.scd, seed: 1, duration: 1 }\n  anchor: absolute\n`,
+      );
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration, e.source_offset])).toEqual([[0, 3 * BAR, 0]]);
+      expect((await messages()).filter((m) => m.includes('crosses'))).toEqual([]);
+    });
+
     it("measures a notes part with no window of its own through its track's own tempo", () => {
       write('tracks/track-2/track.yaml', 'name: track-2\ninstrument: pad\ntime:\n  tempo:\n    - { at: 0, bpm: 60 }\n');
       lane('master', 'track-2', 'position: 2\n');
