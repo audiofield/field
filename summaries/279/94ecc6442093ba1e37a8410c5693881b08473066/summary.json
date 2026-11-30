@@ -1,0 +1,137 @@
+{
+ "version": 1,
+ "name": "Song package writer parity",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 279,
+  "title": "Write a record entry's takes, a MIDI take, a track's own time, a part's pan, and a tempo ramp into a song package, as the reader reads them",
+  "head": "94ecc6442093ba1e37a8410c5693881b08473066",
+  "headRef": "writer-gaps",
+  "base": "d82def3737e23f2a8c2d02d5c1f2cf57c336da7a",
+  "baseRef": "stretch",
+  "basePr": 278
+ },
+ "overview": {
+  "summary": [
+   "A song package stores one file for each track, part, take, and time segment. The package reader already accepts several features that the writer refuses. This layer lets the writer preserve recorded audio and MIDI takes, a track’s own musical clock, a part’s pan, and a tempo ramp, so tests can write compact songs as packages.",
+   "An audio recording becomes takes in a comp, which is the package’s container for alternate recordings. A pick selects the chosen take. MIDI recordings keep their entry and take-selection file so field-cli can render the instrument. The writer refuses cases whose package representation would change playback."
+  ],
+  "cards": [
+   {
+    "id": "limits",
+    "title": "Representations with limits",
+    "html": "<ul class=\"tight\"><li>A recording on the output and the output’s own <code>time:</code> remain refused.</li><li>An audio recording with no chosen take, or with chosen silence that would expose another take, remains refused.</li><li>The app reads past the track’s own time and the part’s pan; field-cli preserves and uses them.</li></ul>"
+   },
+   {
+    "id": "review",
+    "title": "Review coverage",
+    "html": "All eight changed files were read. TypeScript, project-plan validation, and all 134 writer, reader, and UI tests passed at this head. The tests use a native engine whose tracked source and build inputs match this head."
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "writer",
+   "title": "Write the reader’s supported song features",
+   "kicker": "Recorded takes, local clocks, pan, and exact tempo ramps",
+   "intro": [
+    "The writer turns the loaded song into package-relative files before touching the song on disk. Audio takes share a comp and a pick, while MIDI takes retain the record entry that drives their instrument render. The take’s position in the comp stays separate from the sample read from its file.",
+    "A track’s own tempo and meter place its parts through that clock. Those parts anchor to time because the app’s bar anchors count the song’s bars. A tempo ramp stays in the song file beside a hash of the time records, so the reader can detect when an app edit invalidates it."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "note": "Emits take records and comps, preserves local time and pan, and retains exact ramps with a time-record hash.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 172,
+       "text": "The writer tests verify that an earlier ordinary audio placement cannot cause a later record entry to lose the take’s recording provenance."
+      },
+      {
+       "kind": "verify",
+       "line": 422,
+       "text": "The writer tests compare the chosen take before and after conversion, including a start before its window, a delayed start, source offset, slip, and explicit duration."
+      },
+      {
+       "kind": "context",
+       "line": 484,
+       "text": "A comp pick falls back to another take when its chosen take is absent. This refusal protects silence that field-cli would otherwise preserve."
+      }
+     ]
+    },
+    {
+     "path": "src/package/write.test.ts",
+     "collapsed": true,
+     "note": "Exercises the added representations and refusals through conversion and read-back, alongside existing rendered-audio checks."
+    }
+   ]
+  },
+  {
+   "id": "placement",
+   "title": "Keep generated parts on the correct clock",
+   "kicker": "Build and UI callers choose song bars explicitly",
+   "intro": [
+    "A generated part holds the recipe for notes or another render. Builds and UI edits also update where the app places that render. Every caller now says whether the track uses the song’s bars, so a track with its own clock remains anchored to time.",
+    "The render update path also recognizes MIDI record entries. Their parts continue to move with the entry when the song tempo changes."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/renders.ts",
+     "note": "Includes record entries in render-placement updates and passes the track clock choice.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 73,
+       "text": "The writer tests run repeated render updates on a track with its own meter and verify that the time anchor stays stable."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/ui-package.ts",
+     "note": "Passes the same clock choice when a generated part is edited.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 214,
+       "text": "The UI regression moves a generated part on a 7/8 track and verifies both the entry and its absolute placement."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/ui.test.ts",
+     "collapsed": true,
+     "note": "Adds the local-meter generated-part edit regression."
+    }
+   ]
+  },
+  {
+   "id": "conversion",
+   "title": "Replace obsolete files after copying material",
+   "kicker": "The converted package keeps audio and the new file records together",
+   "intro": [
+    "Conversion first builds a staging copy of the song’s material. It removes obsolete take-selection files only from that copy, then writes the package records last so copied files cannot replace the records the writer just computed. The original song remains available until the staged package moves into place."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/convert.ts",
+     "note": "Applies the writer’s drop list to staging and writes generated package files after copying material."
+    },
+    {
+     "path": "docs/project-model.md",
+     "collapsed": true,
+     "note": "Documents the supported take, time, and pan representations and the remaining refusals."
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "collapsed": true,
+     "note": "Records the writer extension in the active song-packages plan."
+    }
+   ]
+  }
+ ]
+}
