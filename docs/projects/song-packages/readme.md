@@ -577,3 +577,11 @@ tempo change inside the window would move. Rejected: keeping field-cli's
 dip and refusing loops until the app could play one, which leaves every
 looped song unable to move; and writing the app's crossfade only into
 packages, which would make a song sound different once converted.
+
+*Updated 2026-11-30 (Justin):* a repetition whose sound ends inside its
+slot, as a one-second hit looped every two seconds does, now fades out
+where its sound ends, over the 5 ms seam fade, in field-cli's own loops
+and in a package's, even where an import's file ends there. The Field app
+stopped such a sound at its file's end with no fade, so it is to fade it
+out too.
+

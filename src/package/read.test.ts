@@ -768,6 +768,19 @@ describe('reading a song package', () => {
       expect(windows()).toEqual(heard);
     });
 
+    it("fades an imported loop's repetition out where its sound ends inside its slot", () => {
+      // 100 frames of an import, repeated every 200 with no length of its
+      // own: the file runs out halfway through each repetition.
+      take('hit', 100, () => 0.25);
+      write('audio/hit/audio.yaml', readFileSync(join(pkg, 'audio/hit/audio.yaml'), 'utf8').replace('type: take', 'type: import'));
+      write('comps/c2.yaml', `inputs:\n  - audio: hit\n    duration: ${f(100)}\n`);
+      write('tracks/track-1/parts/p1.yaml', `comp: c2\nduration: ${f(300)}\nloop: { every: ${f(200)}, fade: ${f(10)} }\n`);
+      expect(windows().map(([at, , , , out]) => [at, out])).toEqual([
+        [0, 50],
+        [200, 50],
+      ]);
+    });
+
     it("fades an imported loop's repetition out into its loop's gap, where its edge meets the file's end", () => {
       // 100 frames of an import, each repetition 100 long every 200: the
       // repetition's own edge falls where the file ends, and silence

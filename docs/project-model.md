@@ -181,7 +181,9 @@ on it as on any song:
   samples at the track's rate, each with the 5 ms fade the app puts at a
   seam. A looped part's repetitions meet as its loop says: with no fade
   when its `fade` is 0, and otherwise crossfading for its `fade`, the
-  earlier repetition reading on into its file. The app's fades are equal
+  earlier repetition reading on into its file. A repetition that runs into
+  silence, where its sound ends inside its slot or at its loop's edge,
+  fades out over the 5 ms seam fade, even where an import ends. The app's fades are equal
   power, and Field's are linear.
 - **Each EQ** is an `eq` insert with loudness compensation on, from its
   selected bank's enabled bands. A channel holds one EQ of its own, and
