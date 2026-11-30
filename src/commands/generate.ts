@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, extname, join } from 'node:path';
+import { dirname, extname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { Document, parseDocument } from 'yaml';
@@ -315,7 +315,7 @@ function fillableEntry(
   const song = songNamed(project, options.song);
   if (song === undefined) return undefined;
   for (const track of song.tracks) {
-    for (const entry of track.data.inputs) {
+    for (const [index, entry] of track.data.inputs.entries()) {
       if (entry.supercollider === undefined && entry.generative === undefined) continue;
       if (generatorName(entry, track.data.name) !== name) continue;
       if (entry.supercollider !== undefined) {
@@ -341,8 +341,11 @@ function fillableEntry(
             `drop ${supplied.length === 1 ? 'it' : 'them'}, or edit the entry`,
         );
       }
+      // In a song package the request is in the part that holds the
+      // entry, which the reader says it read it from.
+      const origin = song.package?.origins?.get(track.data.name)?.inputs[index];
       return {
-        trackPath: track.path,
+        trackPath: origin !== undefined ? posix.join(song.dir, origin.file) : track.path,
         voiceRefSha256: recipe.voice_ref_sha256,
         options: {
           ...options,
