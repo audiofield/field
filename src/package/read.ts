@@ -82,7 +82,7 @@ function fraction(v: unknown): number | undefined {
   return value > 0 && Number.isFinite(value) ? value : undefined;
 }
 
-function yamlNames(dir: string): string[] {
+export function yamlNames(dir: string): string[] {
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
     .filter((f) => f.endsWith('.yaml') && !f.startsWith('.'))

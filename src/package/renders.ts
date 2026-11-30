@@ -6,6 +6,7 @@ import type { BuildOutcome } from '../graph/build.js';
 import { formatLabel } from '../labels.js';
 import type { LoadedProject } from '../model/project.js';
 import { MeterMap, TempoMap } from '../time/tempo.js';
+import { yamlNames } from './read.js';
 import { generatedPlacement, yamlText } from './write.js';
 
 // After a build, each song package's generated parts record the key of
@@ -35,8 +36,9 @@ export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]):
           .filter((e) => e.supercollider !== undefined || e.generative !== undefined || e.notes !== undefined)
           .map((e) => [generatorName(e, track.data.name), e]),
       );
-      for (const file of readdirSync(folder).filter((f) => f.endsWith('.yaml'))) {
-        const partPath = join(folder, file);
+      // As the reader names parts, past dotfiles such as an editor's lock.
+      for (const partName of yamlNames(folder)) {
+        const partPath = join(folder, `${partName}.yaml`);
         const text = readFileSync(partPath, 'utf8');
         const part = (parseDocument(text).toJS() ?? {}) as Record<string, unknown>;
         const raw = part['entry'];

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -381,6 +381,10 @@ describe('field song convert', () => {
     writeFileSync(join(pkg, 'time/a.yaml'), 'source: s1\nrange: [0]\nat: start\ntempo: 60\nmeter: { numerator: 4, denominator: 4 }\n');
     bounceRenders(loadProject(root), []);
     expect(readdirSync(join(pkg, 'renders'))).toEqual(['key-1.wav']);
+    // An editor's lock beside it, a link to a file that isn't there, is no
+    // part, as the reader has it.
+    symlinkSync('nowhere', join(pkg, 'tracks/tone/parts/.#custom.yaml'));
+    bounceRenders(loadProject(root), []);
     const part = readFileSync(join(pkg, 'tracks/tone/parts/custom.yaml'), 'utf8');
     expect(part.split('\n').slice(0, 4)).toEqual(['render: key-1', 'anchor: bar', 'bar: [2]', `at: ${4 * 705600000}`]);
   });
