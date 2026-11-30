@@ -3,13 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { writeWavFloat32 } from '../audio/wav.js';
+import type { Take } from '../audiod/protocol.js';
 import { sha256FileSync } from '../hash.js';
 import { loadProject } from '../model/project.js';
 import { writeCompactSong } from '../testing/compact-song.js';
 import { check } from './check.js';
 import { createSong } from './create.js';
 import { init } from './init.js';
-import { chooseTake } from './land.js';
+import { chooseTake, landTake } from './land.js';
 
 // `field choose <song>/<node> --take <take>` in a song package
 // (song-packages.md §9.16). An audio track's takes are the app's, kept in
@@ -89,6 +90,51 @@ describe('choosing an audio take in a song package', () => {
 
     // Choosing it again changes nothing but says so.
     expect(await chooseTake(root, 'creek', 'vox', first)).toEqual({ previous: first, files: ['comps/vox-1.yaml'] });
+  });
+
+  it('plays a converted take chosen over a take recorded on top of it since, and the recorded one chosen back', async () => {
+    // A new take recorded over the same stretch of vox lands as a part of
+    // its own, raised over the converted comp's.
+    const landed = 'take-20260908-090000';
+    const dir = join(root, '.field/recording', landed);
+    mkdirSync(dir, { recursive: true });
+    writeWavFloat32(join(dir, 'take.wav'), 48000, [new Float32Array(24000).fill(0.3)]);
+    const take: Take = {
+      id: landed,
+      file: `.field/recording/${landed}/take.wav`,
+      track: '//songs/creek/track:vox',
+      device: 'Interface',
+      input: 1,
+      sample_rate: 48000,
+      timeline_rate: 48000,
+      channels: 1,
+      bit_depth: 32,
+      format: 'float',
+      input_latency: 0,
+      output_latency: 0,
+      started_wall: '2026-09-08T09:00:00.000-04:00',
+      started_at_samples: 9600,
+      daemon: '0.12.0',
+      complete: true,
+      frames: 24000,
+      dropped: 0,
+      song: 'creek',
+    };
+    writeFileSync(join(dir, 'manifest.json'), JSON.stringify(take));
+    await landTake(root, take);
+    const played = () => inputsOf('vox').map((e) => [e.audio, e.at, e.duration]);
+    expect(played()).toEqual([[landed, 9600, 24000]]);
+
+    expect(await chooseTake(root, 'creek', 'vox', first)).toMatchObject({ previous: landed });
+    expect(played()).toEqual([[first, 9600, 24000]]);
+    expect(readFileSync(join(pkg, 'comps/vox-1.yaml'), 'utf8')).toContain(`  - audio: ${second}\n`);
+
+    expect(await chooseTake(root, 'creek', 'vox', landed)).toMatchObject({ previous: first });
+    expect(played()).toEqual([[landed, 9600, 24000]]);
+
+    expect(await chooseTake(root, 'creek', 'vox', second)).toMatchObject({ previous: landed });
+    expect(played()).toEqual([[second, 9600, 24000]]);
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
   });
 
   it('refuses a take the track never recorded', async () => {

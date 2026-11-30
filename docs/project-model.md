@@ -403,8 +403,10 @@ stays as it was:
   must be one recorded on it. A comp on the track that holds the take
   and picks among its takes, as a converted record entry's does, has
   each pick moved onto the take, keeping the comp and its other takes. A
-  take `field record` landed is a comp of its own with no pick, so its
-  part is raised above the track's other parts instead.
+  take `field record` landed is a comp of its own with no pick. Either
+  way, the parts that place the take are raised above the track's other
+  parts where any is above them, such as a take recorded since, so the
+  take plays on top.
 - **`field plugins pin`**, and the first `field check` after a scan,
   pin a hosted insert in its own file under `tracks/<track>/inserts/`.
 

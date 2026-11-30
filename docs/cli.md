@@ -508,9 +508,10 @@ In a song package, `vocal` names the audio track the take was recorded
 on. Where a comp holds the track's takes, with a pick for the one that
 plays, as a converted song's does, `field choose` moves each pick of the
 comp to the take you name and keeps the comp and its other takes. A
-take `field record` landed is a comp of its own, so `field choose`
-raises its part above the track's other parts instead, and it plays on
-top. For a MIDI track, `keys` names the record entry, and `field choose`
+take `field record` landed is a comp of its own, with no pick to move.
+Either way, where another part on the track is raised above the take's,
+such as a take recorded since, `field choose` raises the take's part
+above it, so the take plays on top. For a MIDI track, `keys` names the record entry, and `field choose`
 sets `chosen` in its `audio/keys/takes.yaml`, as it does in the
 one-file-per-track layout.
 

@@ -880,8 +880,10 @@ layout is an error.
   that holds the take moves onto the take, and the comp keeps its takes
   and its ranges, which is how the writer holds a converted entry's
   takes. A take `field record` landed is a comp of its own with no pick
-  to move, so its part is raised above the track's other parts, which
-  is how the app plays one take over another.
+  to move. Either way, the parts that place the take are raised above
+  the track's other parts where any is above them, which is how the app
+  plays one take over another, so a take recorded over a converted comp
+  since doesn't keep playing over the take chosen in it.
 - **Plugin pins.** A package keeps each insert in a file of its own, so
   `field plugins pin`, and the first `field check` after a scan, pin each
   hosted insert in its file under `tracks/<track>/inserts/`.

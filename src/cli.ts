@@ -419,7 +419,9 @@ program
           `${moved ? 'moved' : 'chose'} ${name} → ${opts.take}\n` +
             (takesFile
               ? `the record entry in ${song}/${name} now plays it; every placement follows\n`
-              : `${song}/${name} now plays it, through ${result.files.join(', ')}\n`),
+              : result.files.length === 0
+                ? `${song}/${name} already plays it on top\n`
+                : `${song}/${name} now plays it, through ${result.files.join(', ')}\n`),
         );
         return;
       }
