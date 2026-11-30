@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { AudiodClient } from '../audiod/client.js';
-import { createSong } from './create.js';
+import { scaffoldSong } from './create.js';
 import { init } from './init.js';
 import { runUi, staticFile } from './ui.js';
 
@@ -37,7 +37,7 @@ describe('starting field ui', () => {
     const port = typeof address === 'object' && address !== null ? address.port : 0;
     try {
       init({ dir: root, name: 'album' });
-      createSong(root, 'creek');
+      scaffoldSong(root, 'creek');
       await expect(runUi(root, 'creek', { port, open: false })).rejects.toThrow(
         `port ${port} is already in use`,
       );

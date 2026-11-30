@@ -10,7 +10,7 @@ import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels, explainLabel } from '../commands/build.js';
 import { check } from '../commands/check.js';
 import { convertSong } from '../commands/convert.js';
-import { createSong, createTrack } from '../commands/create.js';
+import { scaffoldSong, createTrack } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { loadProject } from '../model/project.js';
@@ -34,7 +34,7 @@ let root: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-convert-'));
   init({ dir: root, name: 'album' });
-  createSong(root, 'creek'); // 120 bpm 4/4 at 48 kHz: a bar is 96000 samples
+  scaffoldSong(root, 'creek'); // 120 bpm 4/4 at 48 kHz: a bar is 96000 samples
 });
 
 afterEach(() => {
@@ -193,12 +193,12 @@ describe('field song convert', () => {
     expect(existsSync(join(root, '.field/convert/creek'))).toBe(false);
 
     // One interrupted after the song moved aside leaves it there.
-    createSong(root, 'brook');
+    scaffoldSong(root, 'brook');
     renameSync(join(root, 'songs/brook'), join(root, '.field/convert/brook.original'));
     expect(() => convertSong(root, 'brook')).toThrow(
       'an earlier conversion left the song in .field/convert/brook.original — move it back to songs/brook or delete it',
     );
-    createSong(root, 'brook');
+    scaffoldSong(root, 'brook');
     expect(() => convertSong(root, 'brook')).toThrow(
       'an earlier conversion left the song in .field/convert/brook.original — move it back to songs/brook or delete it',
     );

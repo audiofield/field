@@ -14,7 +14,11 @@ Sends read and write as cables (§9.9), and generated parts carry their
 entries and bounce their renders to `renders/` (§9.7). Songs of several
 segments read and write through the full time order (§9.10), and
 loops crossfade in both programs and convert (§9.11), and `field ui`
-edits a package's mix. Clip edits in `field ui`, MIDI takes, and
+edits a package's mix. The reader reads field-cli's own keys for a
+track's own time, a pan inside a track, a tempo ramp, and a MIDI take
+(§9.13). `field song create` makes a package, and bloom has moved (§9.4
+step 2). Tests writing their songs as packages, then retiring the old
+layout with `field song convert` (§9.12), clip edits in `field ui`, and
 time-stretched segments are next. Every session on the author's devices, ten
 at versions 16 and 17, passes `field check` and builds, and three tracks
 match the app's frame counts exactly (§8).
@@ -334,13 +338,19 @@ These need a decision before the layer that writes each one:
 1. **The writer.** The song Field loads, written as package files: the
    inverse of the reader, tested by reading back what it writes.
 2. **`field song create` and `field track create`** write packages, and
-   bloom moves.
+   bloom moves. Built: `field song create` writes a package holding what
+   a conversion of an empty song writes, and bloom's two songs converted
+   with every comment carried to the file it describes; each of their
+   tracks that builds without a generator renders the same bytes as
+   before.
 3. **Every other command** that writes a song writes the package, one or
    two to a layer, starting with `field import`, `field insert`, and
    `field record`.
 4. **Field's own material** of §9.2, a kind to a layer, once §9.3 is
    settled for it.
-5. **The old layout's loader goes.**
+5. **The old layout's loader goes**, with `field song convert` and every
+   command's path for the old layout (§9.12). The tests write their songs
+   as packages first, a few files to a layer.
 
 ### 9.5 The Field app passes through an effect it doesn't play (DECIDED, 2026-11-29, Justin)
 

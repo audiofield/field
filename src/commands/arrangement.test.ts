@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { arrangement, arrangementJson } from './arrangement.js';
 import { check } from './check.js';
-import { createSong } from './create.js';
+import { scaffoldSong } from './create.js';
 import { init } from './init.js';
 
 // `arrangement.yaml` stored the structure and nothing read it, which is how
@@ -17,7 +17,7 @@ let root: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-arrangement-'));
   init({ dir: root, name: 'test-album' });
-  createSong(root, 'creek');
+  scaffoldSong(root, 'creek');
 });
 
 afterEach(() => {

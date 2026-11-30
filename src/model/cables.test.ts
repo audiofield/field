@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { init } from '../commands/init.js';
-import { createSong } from '../commands/create.js';
+import { scaffoldSong } from '../commands/create.js';
 import { check } from '../commands/check.js';
 import { fmt } from '../commands/fmt.js';
 import { buildLabels, explainLabel, queryDeps } from '../commands/build.js';
@@ -30,7 +30,7 @@ let root: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-test-'));
   init({ dir: root, name: 'test-album' });
-  createSong(root, 'opener');
+  scaffoldSong(root, 'opener');
 });
 
 afterEach(() => {

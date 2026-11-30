@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createSong, createTrack } from '../commands/create.js';
+import { scaffoldSong, createTrack } from '../commands/create.js';
 import { init } from '../commands/init.js';
 import { compileSession } from '../graph/live.js';
 import { removeTempProject } from '../testing/temp.js';
@@ -31,7 +31,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // window goes on.
 function scaffold(root: string): void {
   init({ dir: root, name: 'live-monitor' });
-  createSong(root, 'monitor');
+  scaffoldSong(root, 'monitor');
   createTrack(root, 'monitor', 'voice');
   writeFileSync(join(root, 'songs/monitor/tracks/voice.yaml'), 'name: voice\ninputs: []\n');
   writeFileSync(join(root, 'songs/monitor/tracks/master.yaml'), 'name: master\ninputs:\n  - track: voice\n');

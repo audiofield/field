@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { check } from './check.js';
 import { convertSong } from './convert.js';
-import { createSong } from './create.js';
+import { scaffoldSong } from './create.js';
 import { chooseVariant, generateVariants } from './generate.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
@@ -57,7 +57,7 @@ const itSpawnsAWorker = it.skipIf(process.platform === 'win32');
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-generate-'));
   init({ dir: root, name: 'test-album' });
-  createSong(root, 'creek');
+  scaffoldSong(root, 'creek');
   process.env['FIELD_VOICED_PYTHON'] = stubWorker;
   process.env['FIELD_ACED_PYTHON'] = stubWorker;
 });
@@ -207,7 +207,7 @@ describe('field generate: resolving the voice a line is generated in', () => {
     // second, a resolver that ignored the scope and took the first match
     // would still land on creek and this would pass while proving
     // nothing.
-    createSong(root, 'bank');
+    scaffoldSong(root, 'bank');
     await importReference('ref-voice', 'bank');
     await expect(
       generateVariants(root, 'line', { ...voice, voiceRef: 'ref-voice' }),

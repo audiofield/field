@@ -6,7 +6,7 @@ import { daemonBinary } from '../audiod/client.js';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels, explainLabel } from '../commands/build.js';
 import { check } from '../commands/check.js';
-import { createSong, createTrack } from '../commands/create.js';
+import { scaffoldSong, createTrack } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 
@@ -26,7 +26,7 @@ let root: string;
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'field-gain-'));
   init({ dir: root, name: 'gain' });
-  createSong(root, 'creek');
+  scaffoldSong(root, 'creek');
   const path = join(root, '..', `field-gain-${Date.now()}.wav`);
   writeWavFloat32(path, 48000, [new Float32Array(4800).fill(0.5)]);
   try {

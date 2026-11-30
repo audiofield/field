@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MidiTake } from '../audiod/protocol.js';
 import { buildLabels, explainLabel } from '../commands/build.js';
 import { check } from '../commands/check.js';
-import { createSong, createTrack } from '../commands/create.js';
+import { scaffoldSong, createTrack } from '../commands/create.js';
 import { fmt } from '../commands/fmt.js';
 import { init } from '../commands/init.js';
 import { landMidiTake } from '../commands/land.js';
@@ -58,7 +58,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-parts-'));
   runs = [];
   init({ dir: root, name: 'parts' });
-  createSong(root, 'creek'); // 120 bpm 4/4 at 48 kHz: a beat is 24000 samples, a bar 96000
+  scaffoldSong(root, 'creek'); // 120 bpm 4/4 at 48 kHz: a beat is 24000 samples, a bar 96000
   createTrack(root, 'creek', 'keys');
   writeFileSync(join(root, 'shared/instruments/pad.scd'), VOICE);
   mkdirSync(join(root, 'songs/creek/notes'));

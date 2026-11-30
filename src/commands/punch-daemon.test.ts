@@ -7,7 +7,7 @@ import { AudiodClient, daemonBinary } from '../audiod/client.js';
 import type { AnyTake, AudiodEvent } from '../audiod/protocol.js';
 import { compileSession } from '../graph/live.js';
 import { loadProject } from '../model/project.js';
-import { createSong, createTrack } from './create.js';
+import { scaffoldSong, createTrack } from './create.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
 import { playLiveSession } from './play.js';
@@ -90,7 +90,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
     process.env['FIELD_AUDIOD_NULL'] = '1';
     root = mkdtempSync(join(tmpdir(), 'field-punch-'));
     init({ dir: root, name: 'punch' });
-    createSong(root, 'creek'); // 120 bpm 4/4: a beat is 24000 samples, a bar 96000
+    scaffoldSong(root, 'creek'); // 120 bpm 4/4: a beat is 24000 samples, a bar 96000
     const src = join(root, '..', `field-punch-bed-${Math.random()}.wav`);
     writeWavFloat32(src, NULL_RATE, [new Float32Array(NULL_RATE * 12).fill(0.1)]); // 12 s
     await importAsset(root, 'creek', src, 'bed');
@@ -395,7 +395,7 @@ describe.skipIf(!binary)('punch-out and loop takes', () => {
   it('a session swap mid-loop carries the take region, and one it does not fit is refused', { timeout: 20_000 }, async () => {
     // A second song whose bed, three quarters of a second, ends before
     // the region does.
-    createSong(root, 'rill');
+    scaffoldSong(root, 'rill');
     const src = join(root, '..', `field-punch-short-${Math.random()}.wav`);
     writeWavFloat32(src, NULL_RATE, [new Float32Array(36000).fill(0.1)]);
     await importAsset(root, 'rill', src, 'bed');

@@ -1,0 +1,18 @@
+# The generated line, placed from its own leaf track — the one place
+# the request is written (tracks/lead-take/). Chatterbox emits
+# 24 kHz mono, which is no project's rate; the leaf's own edge
+# converts it to the song's 48 kHz automatically (multi-rate.md
+# decisions 4 and 6). Choosing a different take still moves both
+# placements at once, because they place the track, not a variant.
+#
+# No fade_out on either clip. The window is eight beats (5.00 s) and the
+# take is 3.12 s, so a tail fade would shape most of two seconds of
+# silence rather than the line's ending. The take needs no guard
+# anyway: it ends at effectively zero (last 0.1 s peaks at 0.0074,
+# final sample 0.000002), which a generated line does and a recorded
+# one would not — so re-add one if a real vocal ever replaces this.
+position: 1
+number: 1
+at: 15360 # where the verse starts
+duration: 7680 # eight beats — room for any take, not just this one
+fade_in: 4800 # 0.1 s, softens the entrance

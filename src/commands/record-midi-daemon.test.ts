@@ -11,7 +11,7 @@ import { midiTakeLineSchema, midiTakeSchema, type AudiodEvent, type ChasedContro
 import { publishControllers } from '../keys/published.js';
 import { loadProject } from '../model/project.js';
 import { check } from './check.js';
-import { createSong, createTrack } from './create.js';
+import { scaffoldSong, createTrack } from './create.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
 import { recordTake } from './record.js';
@@ -624,7 +624,7 @@ describe.skipIf(!binary)('MIDI takes through the daemon', () => {
       process.env['FIELD_AUDIOD_NULL'] = '1';
       try {
         init({ dir: root, name: 'keys' });
-        createSong(root, 'creek'); // 120 bpm 4/4: one beat = 24000 samples
+        scaffoldSong(root, 'creek'); // 120 bpm 4/4: one beat = 24000 samples
         const tone = join(root, '..', `field-record-midi-tone-${process.pid}.wav`);
         writeWavFloat32(tone, NULL_RATE, [new Float32Array(NULL_RATE * 6).fill(0.1)]);
         await importAsset(root, 'creek', tone, 'tone');

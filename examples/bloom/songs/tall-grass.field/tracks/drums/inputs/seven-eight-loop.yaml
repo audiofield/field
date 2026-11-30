@@ -1,0 +1,4 @@
+position: 1
+number: 1
+duration: 6720 # two bars of 7/8
+slip: 5455 # dragged half an eighth late against the grid (samples)

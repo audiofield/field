@@ -1,0 +1,46 @@
+# a two-effect chain, in series: bury the generated line, then set it
+# in a room. The low-pass loses level by cutting highs, and the EQ's
+# auto-normalize gives it back — tone changes, level doesn't.
+#
+# 700 Hz, raised from the 400 that f483957 chose for the `say` scratch:
+# the generated voice sat too far under at that corner. What the move
+# buys is low-mids, not words. Measured against the dry sound as the
+# share of each band's energy that survives the chain: 400-700 keeps
+# 67%, 700-2k keeps 15%, and 2-8 kHz keeps 0.41% — 244 times down, so
+# the consonants are still gone. Intelligibility would mean 2-3 kHz and
+# a different idea of what this part is.
+#
+# One basis for all three, which the first version of this comment did
+# not have: it quoted two retention ratios and then the band's share of
+# the stem spectrum (0.004%), which is a different quantity and reads
+# as though a hundred times less energy survived than does.
+effect: eq
+position: 1
+power: true
+bank: a
+banks:
+  a:
+    - type: lowpass
+      frequency: 700
+    - type: lowshelf
+      enabled: false
+      frequency: 90
+    - type: bell
+      enabled: false
+      frequency: 220
+    - type: bell
+      enabled: false
+      frequency: 500
+    - type: bell
+      enabled: false
+      frequency: 1200
+    - type: bell
+      enabled: false
+      frequency: 3200
+    - type: highshelf
+      enabled: false
+      frequency: 8000
+    - type: lowpass
+      enabled: false
+      frequency: 18000
+      bandwidth: 1.9

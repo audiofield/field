@@ -1,0 +1,9 @@
+# the same render again under the verse, entering a beat early: two
+# overlapping faded clips ARE the crossfade — it is not a schema feature
+track: pad-sc
+position: 2
+number: 2
+at: 14400 # one beat before bar 5
+duration: 15360
+fade_in: 30000 # one beat at 96 bpm
+fade_out: 30000

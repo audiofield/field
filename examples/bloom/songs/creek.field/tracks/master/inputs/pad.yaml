@@ -1,0 +1,6 @@
+# the pad carries the first two passes and crosses the seam between
+# them, so it cannot live inside a phrase
+position: 4
+number: 4
+gain_db: -6 # the bed sits under both the vocal and the beat
+pan: -0.2 # a touch left, opposite the vocal

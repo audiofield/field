@@ -1,0 +1,8 @@
+# into the shared room (tracks/space/), post the (empty) insert
+# chain: every pass of the phrase arrives, so the room answers all
+# three without knowing where they are
+effect: send
+position: 1
+power: true
+gain_db: -14
+destination: space

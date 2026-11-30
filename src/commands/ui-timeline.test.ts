@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { writeWavFloat32 } from '../audio/wav.js';
 import { loadProject } from '../model/project.js';
-import { createSong, createTrack } from './create.js';
+import { scaffoldSong, createTrack } from './create.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
 import { projectTimeline } from './ui-timeline.js';
@@ -20,7 +20,7 @@ describe('timeline lanes', () => {
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), 'field-ui-timeline-'));
     init({ dir: root, name: 'album' });
-    createSong(root, 'creek');
+    scaffoldSong(root, 'creek');
     for (const name of ['riff', 'pad']) {
       const src = join(root, `${name}.wav`);
       writeWavFloat32(src, 48000, [new Float32Array(4800)]);

@@ -6,7 +6,7 @@ import type { BuildOutcome, GeneratorRunner } from '../graph/build.js';
 import { sha256Text } from '../hash.js';
 import { TAKES_FILENAME } from '../schema/index.js';
 import { convertSong } from './convert.js';
-import { createSong } from './create.js';
+import { scaffoldSong } from './create.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
 import { watchBuild, type WatchOptions } from './watch.js';
@@ -115,7 +115,7 @@ async function until<T>(get: () => T | undefined, ms = 8000): Promise<T> {
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'field-watch-'));
   init({ dir: root, name: 'test-album' });
-  createSong(root, 'creek');
+  scaffoldSong(root, 'creek');
   const src = join(root, '..', `field-watch-src-${Math.random()}.wav`);
   writeWav(src);
   await importAsset(root, 'creek', src, 'pad');
@@ -381,7 +381,7 @@ describe('watchBuild', { timeout: 20_000 }, () => {
     // that had simply died would also report no rebuild.
     const { events, abort, done } = startWatch(['//songs/creek/track:pad-eq']);
     await until(() => events.find((e) => e.kind === 'outcomes'));
-    // Settle first: the fixture's own writes (init, createSong, import)
+    // Settle first: the fixture's own writes (init, scaffoldSong, import)
     // can still be in FSEvents' pipeline when the baseline lands, and a
     // straggler rebuild would otherwise be blamed on the probe below.
     await quiet(events);

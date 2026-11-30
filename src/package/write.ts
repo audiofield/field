@@ -17,7 +17,7 @@ import { FLICKS_PER_SECOND, flicksOf } from './flicks.js';
 
 // The version a package Field writes says: the output in tracks/master/,
 // and 17 once a channel holds more than one EQ or the output holds one.
-const VERSION = 16;
+export const VERSION = 16;
 const EQ_INSERTS_VERSION = 17;
 
 export interface PackageFiles {
@@ -465,7 +465,7 @@ export function generatedPlacement(entry: InputEntry, tempoMap: TempoMap, meterM
 // source positions are then the same, so every part sits where it plays.
 // A stretch that starts inside a bar names the next bar line as its
 // downbeat, so the app's bars fall where field-cli's do.
-function timeRecords(time: NonNullable<LoadedSong['time']>): [string, Record<string, unknown>][] {
+export function timeRecords(time: NonNullable<LoadedSong['time']>): [string, Record<string, unknown>][] {
   const tempoMap = new TempoMap(time.tempo, FLICKS_PER_SECOND);
   const meterMap = new MeterMap(time.meter);
   const flicks = (ticks: number) => Math.round(tempoMap.ticksToSamples(ticks));

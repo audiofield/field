@@ -1,0 +1,22 @@
+# the lead vocal, as a request rather than a record: no takes ship with
+# this example (bloom-in-tree.md §2.4), so the first thing creek asks of
+# you is your own voice for it.
+#
+#   field generate creek/lead-take --seed 4823 --variants 3
+#
+# That writes audio/lead-take/variants.yaml and chooses the first take.
+# `field choose creek/lead-take --variant 2` moves which one the
+# gen node means; every placement follows, because lead-vocal places
+# this track and not a file. Neither command touches this file — what
+# you generated and what you kept are yours, and this is the part that
+# is shared.
+anchor: bar
+bar: [1]
+at: 0
+entry:
+  generative:
+    text: I walked the fence line in the tall grass, down to the creek
+    # how the line is delivered: calm and unhurried, both well under
+    # the model's defaults (voice-generation.md §8)
+    exaggeration: 0.3
+    conviction: 0.3

@@ -1,0 +1,5 @@
+# four bars of pad under the intro (the render is exactly 4 bars at 96)
+position: 1
+number: 1
+duration: 15360
+fade_out: 30000 # one beat, crossfading into the verse pad below

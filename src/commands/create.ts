@@ -3,13 +3,52 @@ import { join } from 'node:path';
 import { parseDocument, isSeq } from 'yaml';
 import { isSlug } from '../ids.js';
 import { RESERVED_LABEL_NAME, RETIRED_OUTPUT_NAME, SONG_OUTPUT_NAME } from '../labels.js';
-import { songOrder, songSchema, trackOrder, trackSchema } from '../schema/index.js';
+import { projectSchema, songOrder, songSchema, trackOrder, trackSchema } from '../schema/index.js';
+import { PROJECT_MANIFEST } from '../constants.js';
 import { canonicalizeDocument, stringifyCanonical, stringifyDocument } from '../yaml/emit.js';
-import { songDirOf } from '../model/project.js';
+import { SESSION_EXTENSION, songDirOf } from '../model/project.js';
 import { addPackageTrack } from '../package/edit.js';
 import { packageVersion } from '../package/read.js';
+import { stableSongId, timeRecords, VERSION, yamlText } from '../package/write.js';
 
+// `field song create <name>`: a new song, as a song package the Field app
+// opens (song-packages.md §9.1), holding what `field song convert` would
+// write for an empty song: the output track and the default time.
 export function createSong(root: string, name: string): string {
+  if (!isSlug(name)) throw new Error(`song name "${name}" must be a lowercase-slug`);
+  if (existsSync(join(songDirOf(root, name), 'song.yaml'))) throw new Error(`song "${name}" already exists`);
+  const dir = join(root, 'songs', `${name}${SESSION_EXTENSION}`);
+  const time = { tempo: [{ at: 0, bpm: 120 }], meter: [{ at: 0, numerator: 4, denominator: 4 as const }] };
+  mkdirSync(join(dir, 'tracks', SONG_OUTPUT_NAME), { recursive: true });
+  mkdirSync(join(dir, 'audio'), { recursive: true });
+  mkdirSync(join(dir, 'time'), { recursive: true });
+  writeFileSync(join(dir, 'audio', '.gitkeep'), '');
+  writeFileSync(join(dir, 'tracks', SONG_OUTPUT_NAME, 'track.yaml'), yamlText({ name: SONG_OUTPUT_NAME }));
+  for (const [path, record] of timeRecords(time)) writeFileSync(join(dir, path), yamlText(record));
+  writeFileSync(join(dir, 'app.yaml'), yamlText({ version: VERSION }));
+  // song.yaml is what marks the song as existing, so it's written last.
+  writeFileSync(
+    join(dir, 'song.yaml'),
+    yamlText({
+      name,
+      id: stableSongId(name),
+      created_at: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+      version: VERSION,
+      rate: projectRate(root),
+    }),
+  );
+  return dir;
+}
+
+// The project's rate, which a new song takes, from field.yaml.
+function projectRate(root: string): number {
+  const parsed = projectSchema.safeParse(parseDocument(readFileSync(join(root, PROJECT_MANIFEST), 'utf8')).toJS());
+  return parsed.success ? (parsed.data.sample_rate ?? 48000) : 48000;
+}
+
+// A new song in one file per track, songs/<name>/, the layout
+// `field song convert` reads: an output track and the default time.
+export function scaffoldSong(root: string, name: string): string {
   if (!isSlug(name)) throw new Error(`song name "${name}" must be a lowercase-slug`);
   const dir = join(root, 'songs', name);
   if (existsSync(join(dir, 'song.yaml')) || existsSync(join(songDirOf(root, name), 'song.yaml'))) {

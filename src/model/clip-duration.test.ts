@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { explainLabel } from '../commands/build.js';
 import { check } from '../commands/check.js';
-import { createSong } from '../commands/create.js';
+import { scaffoldSong } from '../commands/create.js';
 import { init } from '../commands/init.js';
 
 // A clip may omit its duration, meaning the whole source — the same thing
@@ -19,7 +19,7 @@ let root: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-clip-duration-'));
   init({ dir: root, name: 'test-album' });
-  createSong(root, 'creek');
+  scaffoldSong(root, 'creek');
   writeFileSync(
     join(root, 'songs/creek/tracks/blip.yaml'),
     'name: blip\ninputs:\n  - supercollider:\n      source: blip.scd\n      seed: 1\n      duration: 2\n',

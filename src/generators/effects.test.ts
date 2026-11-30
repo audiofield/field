@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels, queryDeps } from '../commands/build.js';
-import { createSong } from '../commands/create.js';
+import { scaffoldSong } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { loadProject } from '../model/project.js';
@@ -43,7 +43,7 @@ const eqWrapper = (input: string, gain: number, extra: string[] = []) => [
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'field-effects-'));
   init({ dir: root, name: 'test-album' });
-  createSong(root, 'creek');
+  scaffoldSong(root, 'creek');
   const src = join(root, '..', `field-effects-src-${Math.random()}.wav`);
   // One second of 1 kHz sine at 0.1 — sits right on the test EQ's bell.
   const tone = new Float32Array(48000);

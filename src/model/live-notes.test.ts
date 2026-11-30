@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { writeWavFloat32 } from '../audio/wav.js';
 import type { MidiTake } from '../audiod/protocol.js';
-import { createSong, createTrack } from '../commands/create.js';
+import { scaffoldSong, createTrack } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { landMidiTake } from '../commands/land.js';
@@ -53,7 +53,7 @@ beforeEach(async () => {
   process.env['STUB_RUNS'] = runs;
 
   init({ dir: root, name: 'live-notes' });
-  createSong(root, 'creek');
+  scaffoldSong(root, 'creek');
   createTrack(root, 'creek', 'keys');
   writeFileSync(join(root, 'shared/instruments/pad.scd'), '// a voice\n');
   mkdirSync(join(root, 'songs/creek/notes'));

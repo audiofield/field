@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { check } from '../commands/check.js';
 import { explainLabel } from '../commands/build.js';
-import { createSong } from '../commands/create.js';
+import { scaffoldSong } from '../commands/create.js';
 import { init } from '../commands/init.js';
 import { loadProject } from './project.js';
 import { formatReach, reaches, rootNote, type Reach } from './levels.js';
@@ -20,7 +20,7 @@ let root: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-levels-'));
   init({ dir: root, name: 'test-album' });
-  createSong(root, 'creek');
+  scaffoldSong(root, 'creek');
 });
 
 afterEach(() => {

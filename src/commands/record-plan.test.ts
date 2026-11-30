@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { controllersToChase, PUBLISHED_PATH, publishControllers, unpublishControllers } from '../keys/published.js';
 import { loadProject } from '../model/project.js';
-import { createSong, createTrack } from './create.js';
+import { scaffoldSong, createTrack } from './create.js';
 import { init } from './init.js';
 import { planArm } from './record.js';
 
@@ -21,8 +21,8 @@ function writeTrack(song: string, name: string, lines: string[]): void {
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-record-plan-'));
   init({ dir: root, name: 'plan' });
-  createSong(root, 'creek');
-  createSong(root, 'tall-grass');
+  scaffoldSong(root, 'creek');
+  scaffoldSong(root, 'tall-grass');
   writeFileSync(join(root, 'shared/instruments/juno.scd'), '// FIELD_MODE\n');
   for (const name of ['vox', 'vox2', 'keys']) createTrack(root, 'creek', name);
   createTrack(root, 'tall-grass', 'gtr');

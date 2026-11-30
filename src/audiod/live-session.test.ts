@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels } from '../commands/build.js';
-import { createSong, createTrack } from '../commands/create.js';
+import { scaffoldSong, createTrack } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { compileSession, convertedLength, diffSessions } from '../graph/live.js';
@@ -37,7 +37,7 @@ const execFileAsync = promisify(execFile);
 // main chain of all three effects within the live limiter's horizon.
 async function scaffold(root: string): Promise<void> {
   init({ dir: root, name: 'live-golden' });
-  createSong(root, 'opener');
+  scaffoldSong(root, 'opener');
 
   const tone = join(tmpdir(), `live-tone-${process.pid}.wav`);
   const frames = 24000;
@@ -336,7 +336,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     // sample n as sample n — the alignment cursor's review asked
     // after, pinned here by the bytes.
     init({ dir: root, name: 'plate-golden' });
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const tone = join(tmpdir(), `plate-tone-${process.pid}.wav`);
     const frames = 24000;
     const mono = new Float32Array(frames);
@@ -391,7 +391,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     // on their own detuned LFOs, all phase-locked to the unwrapped
     // clock, so blocked and whole-buffer renders agree byte for byte.
     init({ dir: root, name: 'hall-golden' });
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const tone = join(tmpdir(), `hall-tone-${process.pid}.wav`);
     const frames = 24000;
     const mono = new Float32Array(frames);
@@ -442,7 +442,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
 
   it('a cross-rate child runs live and renders byte-identically (cross-rate-live.md)', async () => {
     init({ dir: root, name: 'xrate' });
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const tone = join(tmpdir(), `xrate-tone-${process.pid}.wav`);
     const frames = 22050;
     const left = new Float32Array(frames);
@@ -507,7 +507,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
 
   it('a device that cannot switch converts delivery instead of refusing', async () => {
     init({ dir: root, name: 'fortyfour', sampleRate: 44100 });
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const tone = join(tmpdir(), `ff-tone-${process.pid}.wav`);
     const frames = 22050; // half a second: the natural end arrives fast
     const mono = new Float32Array(frames);
@@ -559,7 +559,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     // pair must keep it — dropping it skips 10–20 ms on every
     // live-watch edit.
     init({ dir: root, name: 'fortyfour', sampleRate: 44100 });
-    createSong(root, 'opener');
+    scaffoldSong(root, 'opener');
     const tone = join(tmpdir(), `ff-swap-${process.pid}.wav`);
     const frames = 88200; // two seconds: room to pause mid-stream
     const mono = new Float32Array(frames);

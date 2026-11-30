@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { writeWavFloat32 } from '../audio/wav.js';
 import { AudiodClient, daemonBinary } from '../audiod/client.js';
 import { loadProject, type LoadedProject } from '../model/project.js';
-import { createSong } from './create.js';
+import { scaffoldSong } from './create.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
 import { playThroughDaemon, resolvePlayables } from './play.js';
@@ -38,7 +38,7 @@ describe.skipIf(!binary)('field play through the daemon', () => {
     process.env['FIELD_AUDIOD_NULL'] = '1';
     root = mkdtempSync(join(tmpdir(), 'field-playd-'));
     init({ dir: root, name: 'test-album' });
-    createSong(root, 'creek'); // 120 bpm 4/4: one beat = 24000 samples
+    scaffoldSong(root, 'creek'); // 120 bpm 4/4: one beat = 24000 samples
     await importTone('blip', 12000); // 0.25 s
     project = loadProject(root);
   });

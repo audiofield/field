@@ -7,7 +7,7 @@ import type { MidiTake, Take } from '../audiod/protocol.js';
 import { loadProject } from '../model/project.js';
 import { buildLabels } from './build.js';
 import { check } from './check.js';
-import { createSong, createTrack } from './create.js';
+import { scaffoldSong, createTrack } from './create.js';
 import { init } from './init.js';
 import { chooseTake, landAnyTake, landTake, readTransaction, recordNodeFor, trackOrigin } from './land.js';
 
@@ -22,7 +22,7 @@ let root: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-land-'));
   init({ dir: root, name: 'landing' });
-  createSong(root, 'creek'); // 120 bpm 4/4 at 48 kHz: a beat is 24000 samples, a bar 96000
+  scaffoldSong(root, 'creek'); // 120 bpm 4/4 at 48 kHz: a beat is 24000 samples, a bar 96000
 });
 
 afterEach(() => {

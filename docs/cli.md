@@ -522,7 +522,7 @@ Watch mode never asks the remote.
 | Command | Does |
 | --- | --- |
 | `field init` | initialize a project in the current directory |
-| `field song create <name>` | create a song with default tempo and meter |
+| `field song create <name>` | create a song package, `songs/<name>.field/`, with an output track and default tempo and meter |
 | `field song convert <name>` | rewrite a song as a song package, `songs/<name>.field/`, the layout the Field app opens |
 | `field track create <song> <name>` | create a track in a song |
 | `field import <file> --song <name>` | copy audio in and record it in `assets.yaml` |
@@ -741,7 +741,7 @@ amended. Porting the rest is tracked there and in
 | `field clone <owner>/<project> [dir]` | clone a project and warm the build cache |
 | `field push [git args]` | `git push`, then offer the renders this machine holds |
 | `field pull [git args]` | `git pull`, then warm the build cache |
-| `field song create <name>` | create a song |
+| `field song create <name>` | create a song package |
 | `field song convert <name>` | rewrite a song as a song package |
 | `field track create <song> <name>` | create a track |
 | `field import <file> --song <name>` | import audio and record it |

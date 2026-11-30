@@ -1,0 +1,6 @@
+source: s1
+range: [0]
+at: start
+tempo: 132
+# tall-grass is in 7/8 throughout — one bar is 3360 ticks (7 x 480).
+meter: { numerator: 7, denominator: 8 }

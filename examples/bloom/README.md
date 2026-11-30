@@ -21,14 +21,14 @@ that is the point of the example rather than a limitation of it.
 ## What's here
 
 - `field.yaml` — the project manifest (a project holds many songs; think album)
-- `songs/creek/` — a declared 12-bar loop at a flat 96, an arrangement,
+- `songs/creek.field/` — a declared 12-bar loop at a flat 96, an arrangement,
   and a band that exists almost entirely as recipes: a pad and a kit as
   seeded SuperCollider programs, a lead vocal generated from text by a
   local model (placements reference **tracks**, not files), the vocal
   clipped into the arrangement, a shared reverb (`space`) fed by cables
   from two depths of the tree, and a `master` track that sums it all with
   a fader on every placement
-- `songs/tall-grass/` — 7/8 at 132 BPM, a SuperCollider percussion loop
+- `songs/tall-grass.field/` — 7/8 at 132 BPM, a SuperCollider percussion loop
   placed with `slip` to drag the groove late against the grid, and a
   drum room fed by a send — the smallest possible cable: one sender,
   one fully wet return, placed in `master` like any other track
@@ -39,8 +39,8 @@ that is the point of the example rather than a limitation of it.
 
 A **ledger** binds every committed audio file to a readable name and its
 SHA-256, and `field check` verifies content against the recorded hashes —
-`shared/assets.yaml` for the shared scope, `songs/<song>/assets.yaml` for a
-song's own. bloom carries neither, because it commits no audio; import
+`shared/assets.yaml` for the shared scope, each `audio/<name>/audio.yaml` inside a
+song's package for its own. bloom carries neither, because it commits no audio; import
 anything and one appears.
 
 The distinction the format turns on is which sounds a machine can reproduce.
@@ -116,7 +116,7 @@ field generate creek/lead-take --seed 4823 --variants 3
 field build creek
 ```
 
-Each writes `songs/creek/audio/<name>/variants.yaml` and chooses the first
+Each writes `songs/creek.field/audio/<name>/variants.yaml` and chooses the first
 take, so the name resolves immediately. The file carrying the request is not
 touched — run `git status` afterwards and it is clean. Note what is *not*
 passed: no `--prompt`, no `--text`. The file already says what to generate,
@@ -135,7 +135,7 @@ one-line diff — nothing is copied and nothing is re-imported. Those takes are 
 generation does not reproduce across GPU and framework versions, so your
 creek is not this creek, and the repository never claims otherwise.
 
-The takes and the WAVs both land under `songs/creek/audio/` and are
+The takes and the WAVs both land under `songs/creek.field/audio/` and are
 git-ignored by one rule, because the pins and the bytes they pin are the same
 commit decision — a project that *does* commit its audio commits both, and
 gets provenance `field check` can verify. If you want your takes back
@@ -288,18 +288,20 @@ changing *level* — boosting stops being a free loudness win. Set
 
 `shared/instruments/pad.scd` is the D-minor pad as **code**:
 twelve detuned sine voices whose detunes and pans are drawn from a seeded
-random stream. The track pins the seed — `songs/creek/tracks/pad-sc.yaml`
-in full:
+random stream. The track's one part pins the seed —
+`songs/creek.field/tracks/pad-sc/parts/pad-sc.yaml` in full:
 
 ```yaml
 # the pad as a recipe: code + seed instead of committed bytes
-name: pad-sc
-inputs:
-  - supercollider:
-      source: pad.scd
-      seed: 90210
-      duration: 10
-      channels: 2
+anchor: bar
+bar: [1]
+at: 0
+entry:
+  supercollider:
+    source: pad.scd
+    seed: 90210
+    duration: 10
+    channels: 2
 ```
 
 `field build //songs/creek/track:pad-sc` renders it through SuperCollider's
@@ -322,15 +324,16 @@ field play //songs/creek/track:pad-sc
 ```
 
 And since an entry can place a *track* instead of committed audio, the pad
-reaches the arrangement without an imported file existing anywhere — from
-`songs/creek/tracks/pad.yaml`:
+reaches the arrangement without an imported file existing anywhere — the
+first lane of `songs/creek.field/tracks/pad/`, `inputs/pad-sc.yaml`, whose
+name says which track it places, with its window in ticks:
 
 ```yaml
-- id: intro-pad-k3m7q
-  track: pad-sc
-  at: [1]
-  duration: [4]
-  fade_out: 30000 # one beat, crossfading into the verse pad below
+# four bars of pad under the intro (the render is exactly 4 bars at 96)
+position: 1
+number: 1
+duration: 15360
+fade_out: 30000 # one beat, crossfading into the verse pad below
 ```
 
 Edit the program and rebuild the song: the render, the stem, and the sum

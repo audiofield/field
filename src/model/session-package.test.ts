@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { check } from '../commands/check.js';
-import { createSong, createTrack } from '../commands/create.js';
+import { scaffoldSong, createTrack } from '../commands/create.js';
 import { chooseVariant, generateVariants } from '../commands/generate.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 function sessionSong(name: string): string {
-  createSong(root, name);
+  scaffoldSong(root, name);
   const dir = join(root, 'songs', `${name}.field`);
   renameSync(join(root, 'songs', name), dir);
   return dir;
@@ -56,7 +56,7 @@ describe('session packages', () => {
   });
 
   it('refuses a song held both as a directory and as a session package', async () => {
-    createSong(root, 'creek');
+    scaffoldSong(root, 'creek');
     sessionSong('creek-copy');
     renameSync(join(root, 'songs', 'creek-copy.field'), join(root, 'songs', 'creek.field'));
     writeFileSync(join(root, 'songs', 'creek.field', 'song.yaml'), 'name: creek\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: 0\n      numerator: 4\n      denominator: 4\n');
@@ -68,7 +68,7 @@ describe('session packages', () => {
   });
 
   it('refuses to write into a song held both as a directory and as a session package', async () => {
-    createSong(root, 'creek');
+    scaffoldSong(root, 'creek');
     mkdirSync(join(root, 'songs', 'creek.field', 'tracks'), { recursive: true });
     writeFileSync(join(root, 'songs', 'creek.field', 'song.yaml'), readFileSync(join(root, 'songs', 'creek', 'song.yaml')));
     const ambiguous = 'songs/creek and songs/creek.field are both the song "creek" — keep one';
@@ -118,7 +118,7 @@ describe('session packages', () => {
 
   it('refuses to create a song a session package already holds', () => {
     sessionSong('creek');
-    expect(() => createSong(root, 'creek')).toThrow('already exists');
+    expect(() => scaffoldSong(root, 'creek')).toThrow('already exists');
   });
 
   it(".snapshots/ goes in the project's .gitignore", () => {
@@ -128,7 +128,7 @@ describe('session packages', () => {
 
 describe('markers.yaml', () => {
   it('accepts named and unnamed markers in absolute samples', async () => {
-    createSong(root, 'creek');
+    scaffoldSong(root, 'creek');
     writeFileSync(join(root, 'songs/creek/markers.yaml'), 'markers:\n  - at: 0\n  - at: 96000\n    name: Chorus\n');
     const result = await check(root);
     expect(result.diagnostics).toEqual([]);
@@ -137,7 +137,7 @@ describe('markers.yaml', () => {
   });
 
   it('reports a marker that is not at a whole sample', async () => {
-    createSong(root, 'creek');
+    scaffoldSong(root, 'creek');
     writeFileSync(join(root, 'songs/creek/markers.yaml'), 'markers:\n  - { at: 1.5 }\n');
     const result = await check(root);
     expect(result.ok).toBe(false);
@@ -147,14 +147,14 @@ describe('markers.yaml', () => {
 
 describe('artwork.jpg', () => {
   it('passes with a JPEG and without the file', async () => {
-    createSong(root, 'creek');
+    scaffoldSong(root, 'creek');
     expect((await check(root)).ok).toBe(true);
     writeFileSync(join(root, 'songs/creek/artwork.jpg'), Buffer.concat([JPEG_HEAD, Buffer.alloc(64)]));
     expect((await check(root)).ok).toBe(true);
   });
 
   it('fails, naming the file, when artwork.jpg is not a JPEG', async () => {
-    createSong(root, 'creek');
+    scaffoldSong(root, 'creek');
     writeFileSync(join(root, 'songs/creek/artwork.jpg'), Buffer.from('\x89PNG\r\n\x1a\n'));
     const result = await check(root);
     expect(result.ok).toBe(false);
@@ -164,7 +164,7 @@ describe('artwork.jpg', () => {
   });
 
   it('fails on an empty artwork.jpg and on a directory of that name', async () => {
-    createSong(root, 'creek');
+    scaffoldSong(root, 'creek');
     writeFileSync(join(root, 'songs/creek/artwork.jpg'), '');
     expect((await check(root)).ok).toBe(false);
     rmSync(join(root, 'songs/creek/artwork.jpg'));

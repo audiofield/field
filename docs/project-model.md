@@ -103,7 +103,9 @@ to a Mac and copy it into a project's `songs/` as it is. Field reads
 `name: creek`, and its labels and selectors spell the slug alone, as in
 `field play creek/track:master`. A project can't hold `songs/creek/` and
 `songs/creek.field/` at once, because both would be the song `creek`.
-Commands that write into a song, such as `field track create` and
+`field song create` makes a new song as a package, and
+`field song convert` moves a song in the one-file-per-track layout above
+into one. Commands that write into a song, such as `field track create` and
 `field import`, write into whichever of the two directories holds it.
 While both exist, `field check` reports the pair, and those commands
 refuse to write into either one until you keep one.

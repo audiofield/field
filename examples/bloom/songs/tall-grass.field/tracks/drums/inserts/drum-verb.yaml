@@ -1,0 +1,7 @@
+# into the drum room (tracks/room/); the dry groove still arrives
+# through main — this cable carries only what the room answers
+effect: send
+position: 1
+power: true
+gain_db: -10
+destination: room

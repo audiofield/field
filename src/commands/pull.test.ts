@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildLabels } from './build.js';
 import { LFS_FILTER_CONFIG } from './clone.js';
-import { createSong } from './create.js';
+import { scaffoldSong } from './create.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
 import { pull } from './pull.js';
@@ -65,7 +65,7 @@ beforeEach(async () => {
   tmp = mkdtempSync(join(tmpdir(), 'field-pull-'));
   source = join(tmp, 'source');
   init({ dir: source, name: 'chemicals' });
-  createSong(source, 'creek');
+  scaffoldSong(source, 'creek');
   const wav = join(tmp, 'pad.wav');
   writeWav(wav);
   await importAsset(source, 'creek', wav, 'pad');

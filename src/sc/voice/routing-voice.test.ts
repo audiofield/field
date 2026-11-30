@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AudiodClient, daemonBinary } from '../../audiod/client.js';
-import { createSong, createTrack } from '../../commands/create.js';
+import { scaffoldSong, createTrack } from '../../commands/create.js';
 import { init } from '../../commands/init.js';
 import { sclangCommand } from '../../generators/supercollider.js';
 import { removeTempProject } from '../../testing/temp.js';
@@ -73,7 +73,7 @@ describe.skipIf(!binary || !sclang || !fieldOut || process.platform === 'win32')
       process.env['FIELD_AUDIOD_NULL'] = '1';
       init({ dir: root, name: 'routing-voice' });
       copyFileSync(bloomPad, join(root, 'shared/instruments/pad.scd'));
-      createSong(root, 'creek');
+      scaffoldSong(root, 'creek');
       createTrack(root, 'creek', 'bass');
       writeFileSync(join(root, 'songs/creek/tracks/bass.yaml'), 'name: bass\ninstrument: pad\ninputs:\n  - record:\n');
       writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: bass\n');

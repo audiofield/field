@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels, queryDeps } from '../commands/build.js';
 import { sha256Text } from '../hash.js';
-import { createSong, createTrack } from '../commands/create.js';
+import { scaffoldSong, createTrack } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import type { GeneratorRunner } from '../graph/build.js';
@@ -609,7 +609,7 @@ describe('track stems in the build graph', () => {
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), 'field-trackgraph-'));
     init({ dir: root, name: 'test-album' });
-    createSong(root, 'creek');
+    scaffoldSong(root, 'creek');
     createTrack(root, 'creek', 'drums');
     const src = join(root, '..', `field-track-src-${Math.random()}.wav`);
     writeWavFloat32(src, 48000, [Float32Array.from([1, 0.5, 0.25, 0])]);
@@ -789,7 +789,7 @@ describe('clips over rule outputs', () => {
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), 'field-clipsrc-'));
     init({ dir: root, name: 'test-album' });
-    createSong(root, 'creek');
+    scaffoldSong(root, 'creek');
     createTrack(root, 'creek', 'drums');
     const src = join(root, '..', `field-clipsrc-${Math.random()}.wav`);
     writeWavFloat32(src, 48000, [Float32Array.from([1, 0.5, 0.25, 0])]);
@@ -912,7 +912,7 @@ describe('generator entries (nested-tracks.md §18 step 2)', () => {
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'field-gen-'));
     init({ dir: root, name: 'test-album' });
-    createSong(root, 'creek');
+    scaffoldSong(root, 'creek');
     mkdirSync(join(root, 'shared/instruments'), { recursive: true });
     writeFileSync(join(root, 'shared/instruments/creek-kit.scd'), 'Out.ar(0, Silent.ar(2));\n');
   });
@@ -1142,7 +1142,7 @@ describe('a nested track renders (nested-tracks.md §7 chunk 1)', () => {
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), 'field-nest-'));
     init({ dir: root, name: 'test-album' });
-    createSong(root, 'creek');
+    scaffoldSong(root, 'creek');
     const src = join(root, '..', `field-nest-${Math.random()}.wav`);
     writeWavFloat32(src, 48000, [Float32Array.from(KICK)]);
     await importAsset(root, 'creek', src, 'kick');
@@ -1399,8 +1399,8 @@ describe('a track as the song output (nested-tracks.md §7 chunk 2)', () => {
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), 'field-songout-'));
     init({ dir: root, name: 'test-album' });
-    createSong(root, 'creek');
-    // createSong scaffolds mixes/main.yaml, and a song may not have two
+    scaffoldSong(root, 'creek');
+    // scaffoldSong scaffolds mixes/main.yaml, and a song may not have two
     // outputs (model/project.ts). These songs' output is the track.
     rmSync(join(root, 'songs/creek/mixes'), { recursive: true, force: true });
     const src = join(root, '..', `field-songout-${Math.random()}.wav`);

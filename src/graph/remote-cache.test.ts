@@ -11,7 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createSong } from '../commands/create.js';
+import { scaffoldSong } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { buildLabels, explainLabel, remoteReads } from '../commands/build.js';
@@ -58,7 +58,7 @@ const writeTrack = (name: string, yaml: string) => {
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'field-remote-cache-'));
   init({ dir: root, name: 'chemicals' });
-  createSong(root, 'creek');
+  scaffoldSong(root, 'creek');
   const src = join(root, '..', `field-remote-src-${Math.random()}.wav`);
   writeWav(src);
   await importAsset(root, 'creek', src, 'pad');
