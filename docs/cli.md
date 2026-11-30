@@ -494,8 +494,9 @@ field choose tall-grass/vocal --take take-20261010-185553
 
 `vocal` names the audio track the take was recorded on. Where a comp
 holds the track's takes, with a pick for the one that plays, as one the
-package writer wrote for a record entry does, `field choose` moves each pick of the
-comp to the take you name and keeps the comp and its other takes. A
+package writer wrote for a record entry does, `field choose` moves each
+pick of the comp to the take you name and keeps the comp and its other
+takes. A
 take `field record` landed is a comp of its own, with no pick to move.
 Either way, where another part on the track is raised above the take's,
 such as a take recorded since, `field choose` raises the take's part

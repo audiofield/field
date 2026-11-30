@@ -452,8 +452,8 @@ was:
   `variants.yaml`, and a MIDI record entry's take in its `takes.yaml`.
   For an audio track, `<song>/<track>` names the track, or a record
   entry on it with no takes of its own, and the take must be one
-  recorded on it. A comp on the track that holds the take
-  and picks among its takes, as a converted record entry's does, has
+  recorded on it. A comp on the track that holds the take and picks
+  among its takes, as the package writer writes a record entry's, has
   each pick moved onto the take, keeping the comp and its other takes. A
   take `field record` landed is a comp of its own with no pick. Either
   way, the parts that place the take are raised above the track's other
