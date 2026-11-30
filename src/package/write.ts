@@ -330,23 +330,32 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
         const node = generatorName(entry, track.name);
         const record = song.recordTakes.get(node)?.data;
         // A MIDI take plays through the track's instrument, which the app
-        // can't, so its entry is a part as a render is, with its takes file
-        // holding each take's pin (song-packages.md §9.12).
+        // can't yet, so its entry is a part as a render is (song-packages.md
+        // §9.12).
         if (track.instrument !== undefined) {
           if (entry.loop !== undefined) return refuse(what, "loops, which Field doesn't write yet");
-          if (record !== undefined) {
+          // Each take is the app's take of kind midi, its notes file pinned
+          // in its record as an audio take's WAV is, in the shape the app
+          // will read when it plays MIDI; the takes file still chooses.
+          for (const row of record?.takes ?? []) {
+            const asset = assets.get(row.asset);
+            if (asset === undefined) return refuse(what, `has the take "${row.asset}", which isn't in the song's ledger`);
+            if (fileFrom(asset) === undefined) return refuse(what, `has the take ${asset.file}, outside audio/, where the package keeps audio`);
+            written.add(asset.name);
             files.set(
-              `audio/${node}/takes.yaml`,
+              `audio/${asset.name}/audio.yaml`,
               yamlText({
-                record: record.record,
-                ...(record.chosen !== undefined ? { chosen: record.chosen } : {}),
-                takes: record.takes.map((row) => {
-                  const asset = assets.get(row.asset);
-                  return asset !== undefined ? { ...row, file: asset.file, sha256: asset.sha256, bytes: asset.bytes } : row;
-                }),
+                type: 'take',
+                kind: 'midi',
+                file: posix.relative(`audio/${asset.name}`, asset.file),
+                track: track.name,
+                latency: row.latency,
+                ...('sources' in row ? { sources: row.sources } : {}),
+                recorded_at: row.recorded_at,
+                sha256: asset.sha256,
+                bytes: asset.bytes,
               }),
             );
-            for (const row of record.takes) written.add(row.asset);
           }
           files.set(
             `${folder}/parts/${claim(node)}.yaml`,

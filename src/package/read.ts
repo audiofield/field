@@ -338,6 +338,15 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       warn(`audio/${id}/audio.yaml`, `"${id}" is not a name Field can place`);
       continue;
     }
+    // A MIDI take is a take of kind midi, its file the notes a record
+    // entry plays through the track's instrument: in the ledger, where its
+    // entry's takes find it, and never placed as audio.
+    if (type === 'take' && rec['kind'] === 'midi') {
+      if (str(rec['sha256']) !== undefined && int(rec['bytes']) !== undefined) {
+        assets.push({ name: id, file, sha256: rec['sha256'], bytes: rec['bytes'] });
+      }
+      continue;
+    }
     // A file's facts are trusted only when each is one a file can have, so
     // a damaged record warns and plays nothing rather than stopping the
     // whole song from loading.

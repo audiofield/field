@@ -91,15 +91,6 @@ export const midiTakeRowSchema = z.strictObject({
   latency: z.number().int().min(0),
   sources: z.array(z.string().min(1)),
   recorded_at: z.iso.datetime({ offset: true }),
-  // In a song package, which has no ledger file, the take's own pin: its
-  // notes file, from the song's folder, and that file's bytes, as a
-  // generation's variants pin theirs.
-  file: z.string().min(1).optional(),
-  sha256: z
-    .string()
-    .regex(/^[0-9a-f]{64}$/)
-    .optional(),
-  bytes: z.number().int().min(0).optional(),
 });
 
 export const recordedTakeSchema = z.union([audioTakeRowSchema, midiTakeRowSchema]);
