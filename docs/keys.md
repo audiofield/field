@@ -552,23 +552,19 @@ says so within two seconds of the voice going live.
 
 ## Record what you play
 
-A track's `record:` entry records what you play when the track has an
-instrument. The take keeps the notes, not the sound, and the build
-renders them through the instrument, so changing the instrument
-changes every take recorded for it.
+A track records what you play when it has an instrument. The take keeps
+the notes, not the sound, and the build renders them through the
+instrument, so changing the instrument changes every take recorded for
+it. The take lands in the track's record entry, a part that holds the
+entry, which the first take writes when the track has none
+([project-model.md](project-model.md) "Song packages").
 
-This needs a song in the one-file-per-track layout. A song package,
-which `field song create` makes, can't hold a MIDI take yet, and
-`field record` refuses to arm a package track that has an instrument.
-
-1. Give the track an instrument and a record entry:
+1. Give the track an instrument, in its `track.yaml`:
 
    ```yaml
-   # songs/creek/tracks/keys.yaml, in the one-file-per-track layout
+   # songs/creek.field/tracks/keys/track.yaml
    name: keys
    instrument: pad
-   inputs:
-     - record:
    ```
 
 2. In one terminal, play the instrument so you hear it while you

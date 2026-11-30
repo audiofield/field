@@ -383,14 +383,12 @@ the URL yourself, where that matters.
 
 ## Record a take
 
-`field record <track>` records a performance onto a track that asks for
-one. It arms an input on `field-audiod`, records against whatever the
+`field record <track>` records a performance onto a track. It arms an input on `field-audiod`, records against whatever the
 daemon is playing, and loads the track's song as the bed when nothing is
 loaded. Ctrl-c stops the take. The command then lands it in the song's
 `audio/` directory and places it on the track.
 
-In a song package, which `field song create` makes, every track records,
-as the app's tracks do. `field track create tall-grass vocal` makes the
+Every track of a song package records, as the app's tracks do. `field track create tall-grass vocal` makes the
 track and places it in the song's `master`, and the track is ready. The
 take lands as audio of its own: its WAV and its record in
 `songs/tall-grass.field/audio/<take>/`, a comp in `comps/` that places
@@ -422,17 +420,7 @@ sha256: 9f2c…
 bytes: 412
 ```
 
-A song in the one-file-per-track layout asks for a performance with a
-bare `record:` entry instead, and `field check` warns that it has no
-takes until you record one. There a row in `takes.yaml` beside the WAV
-places the take on the track, and the new take is chosen:
-
-```yaml
-# songs/<song>/tracks/vocal.yaml, in the one-file-per-track layout
-name: vocal
-inputs:
-  - record:
-```
+To record bar 2 of `tall-grass` onto `vocal`:
 
 ```sh
 field record tall-grass/track:vocal --at 2 --until 3 --count-in 1
@@ -504,16 +492,16 @@ To play an earlier take instead, choose it by name:
 field choose tall-grass/vocal --take take-20261010-185553
 ```
 
-In a song package, `vocal` names the audio track the take was recorded
-on. Where a comp holds the track's takes, with a pick for the one that
-plays, as a converted song's does, `field choose` moves each pick of the
+`vocal` names the audio track the take was recorded on. Where a comp
+holds the track's takes, with a pick for the one that plays, as one the
+package writer wrote for a record entry does, `field choose` moves each pick of the
 comp to the take you name and keeps the comp and its other takes. A
 take `field record` landed is a comp of its own, with no pick to move.
 Either way, where another part on the track is raised above the take's,
 such as a take recorded since, `field choose` raises the take's part
-above it, so the take plays on top. For a MIDI track, `keys` names the record entry, and `field choose`
-sets `chosen` in its `audio/keys/takes.yaml`, as it does in the
-one-file-per-track layout.
+above it, so the take plays on top. For a MIDI track, `keys` names the
+record entry, and `field choose` sets `chosen` in its
+`audio/keys/takes.yaml`.
 
 ## Get a file out
 
@@ -578,7 +566,6 @@ Watch mode never asks the remote.
 | --- | --- |
 | `field init` | initialize a project in the current directory |
 | `field song create <name>` | create a song package, `songs/<name>.field/`, with an output track and default tempo and meter |
-| `field song convert <name>` | rewrite a song as a song package, `songs/<name>.field/`, the layout the Field app opens |
 | `field track create <song> <name>` | create a track in a song |
 | `field import <file> --song <name>` | copy audio in and pin it beside its file, in `audio/<name>/audio.yaml` |
 
@@ -595,7 +582,7 @@ identifier.
 
 `field import` records the file's content hash and its WAV facts — rate,
 bit depth, channels, frame count — and refuses a WAV whose sample rate
-differs from the project's. In a terminal it asks; in a script, pass
+differs from the song's. In a terminal it asks; in a script, pass
 `--allow-mismatch` to accept the mismatch deliberately.
 
 ```console
@@ -606,9 +593,7 @@ sha256 e299cf7c9e0f7481fbb721ecfdadaeb7f824c3451f3825e5a9c5698300ce92a6
 
 The path is relative to the song, so in the package `field song create
 creek` made, the file lands at `songs/creek.field/audio/rain/rain.wav`
-and its pin in `songs/creek.field/audio/rain/audio.yaml`. A song in the
-one-file-per-track layout pins it in its ledger,
-`songs/creek/assets.yaml`, instead.
+and its pin in `songs/creek.field/audio/rain/audio.yaml`.
 
 A song's names are one namespace, so `field import` refuses a name that
 a generation or a record entry in the song already has, since their takes
@@ -654,7 +639,7 @@ same for a recorded take (see [Record a take](#record-a-take)).
 | --- | --- |
 | `field plugins scan` | scan installed AU/VST3 plugins into `.field/plugins.json` |
 | `field plugins list` | print the scanned inventory |
-| `field plugins pin` | write identities, versions and latency into track files, or a song package's insert files |
+| `field plugins pin` | write identities, versions and latency into a song package's insert files |
 | `field insert add <track> [plugin]` | add an insert to a track |
 
 ```console
@@ -666,9 +651,9 @@ scanned: 1 plugin, 0 failed
 `field plugins pin` takes `--au` or `--vst3` to break a name matching
 both formats, and `--update` to accept installed versions over drifted
 pins — a deliberate re-render, since the pinned version is a cache input.
-In a song package, each insert is a file of its own under
-`tracks/<track>/inserts/`, so the pin goes into that file, and the
-first `field check` after a scan pins there too.
+Each insert is a file of its own under `tracks/<track>/inserts/`, so
+the pin goes into that file, and the first `field check` after a scan
+pins there too.
 
 `field insert add` with no plugin named opens an incremental-search
 chooser in a terminal: type to filter (every whitespace-separated token
@@ -677,7 +662,8 @@ Enter to take, Escape to cancel. It then asks where in the chain the
 insert goes. Outside a terminal — in a script or an agent — the
 interactive halves do not exist: name the plugin, and it lands at the
 end of the chain. Use `--at <position>` to place it explicitly and
-`--id <handle>` when the chain repeats a plugin.
+`--id <handle>` when the chain repeats a plugin, once each existing
+instance of it has an `id:` in its file.
 
 ## Render an SC program directly
 
@@ -808,7 +794,6 @@ amended. Porting the rest is tracked there and in
 | `field push [git args]` | `git push`, then offer the renders this machine holds |
 | `field pull [git args]` | `git pull`, then warm the build cache |
 | `field song create <name>` | create a song package |
-| `field song convert <name>` | rewrite a song as a song package |
 | `field track create <song> <name>` | create a track |
 | `field import <file> --song <name>` | import audio and record it |
 | `field insert add <track> [plugin]` | add an insert to a track |

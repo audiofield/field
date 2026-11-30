@@ -35,7 +35,9 @@ the same files.
   See [project-model.md](project-model.md).
 - **Song** — one piece within a project: its own tempo map, tracks,
   takes, and committed audio, drawing freely on the project's shared
-  material. A song's structure is its output track's placements.
+  material. Each song is a song package, `songs/<song>.field/`, in the
+  layout the Field app writes. A song's structure is its output track's
+  placements.
 - **Track** — the one structural primitive. Every definition is a
   track: an instrument is a leaf track carrying its program, an effect
   is an insert on a track, a submix is a track placing other tracks,
@@ -120,7 +122,7 @@ The current build order lives in [projects/](projects/README.md).
 
 - [CLI](cli.md) — the command-line manual: labels, building, playing, exporting
 - [Architecture](architecture.md) — layers, processes, and language decisions
-- [Tracks](tracks.md) — the structural primitive: the track file, nesting, and cables
+- [Tracks](tracks.md) — the structural primitive: the track, how a song package holds it, nesting, and cables
 - [Project model](project-model.md) — the canonical on-disk representation
 - [Build graph](build-graph.md) — targets, caching, freezing, determinism
 - [Audio engine](audio-engine.md) — the real-time daemon that plays, records, and hosts plugins
