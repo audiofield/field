@@ -11,11 +11,12 @@ import { isMap, isSeq, parseDocument } from 'yaml';
 import type { PluginInfo } from '../audio/plugins.js';
 import { readInventory } from '../audio/plugins.js';
 import { resolvePluginName } from './plugins.js';
-import { loadProject, songNamed, type LoadedProject } from '../model/project.js';
-import { trackOrder } from '../schema/index.js';
+import { loadProject, projectPath, songNamed, type LoadedProject } from '../model/project.js';
+import { trackOrder, type Insert } from '../schema/index.js';
 import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
 import type { PickerItem } from './picker.js';
-import { refusePackageWrite } from '../package/read.js';
+import { addPackageInsert, packageChain } from '../package/edit.js';
+import { randomUUID } from 'node:crypto';
 
 export interface AddInsertHooks {
   // Present on a TTY, absent in a script — each absence has a recorded
@@ -206,6 +207,55 @@ export async function addInsert(
     );
   }
 
+  // A song package keeps each insert in a file of its own, so the new one
+  // is one file at its place in the chain, and no other file changes.
+  const packaged = songNamed(project, target.song);
+  if (packaged?.package !== undefined) {
+    const songDir = join(project.root, packaged.dir);
+    const chain = packageChain(songDir, target.trackName);
+    let index = chain.length;
+    if (options.at !== undefined) index = parseAt(options.at, chain.length);
+    else if (chain.length > 0 && options.hooks?.choosePosition !== undefined) {
+      const labels = positionLabels(chain.map((r) => String(r.record['plugin'] ?? r.record['effect'])));
+      const picked = await options.hooks.choosePosition(labels, labels.length - 1);
+      if (picked === undefined) return { cancelled: true };
+      index = picked;
+    }
+    // The checks a chain in Field's own layout gets: a plugin the chain
+    // already holds needs an id on every instance, unique in the chain.
+    const identity = (r: Record<string, unknown>) =>
+      typeof r['au'] === 'string' ? r['au'] : typeof r['vst3'] === 'string' ? r['vst3'] : `name:${String(r['plugin'])}`;
+    const hosted = chain.filter((r) => typeof r.record['plugin'] === 'string');
+    const same = hosted.filter((r) => identity(r.record) === plugin.identifier || identity(r.record) === `name:${plugin.name}`);
+    const ids = new Set(hosted.map((r) => r.record['id']).filter((v): v is string => typeof v === 'string'));
+    if (same.length > 0 && (options.id === undefined || same.some((r) => typeof r.record['id'] !== 'string'))) {
+      throw new Error(
+        `"${plugin.name}" is already in this chain, so every instance needs an id (plugin-hosting.md decision 6) — ` +
+          'give each existing one an `id:` in its file, then pass --id for the new insert',
+      );
+    }
+    if (options.id !== undefined && ids.has(options.id)) throw new Error(`duplicate insert id "${options.id}"`);
+    const insert = {
+      plugin: plugin.name,
+      ...(options.id !== undefined ? { id: options.id } : {}),
+      [plugin.format]: plugin.identifier,
+      version: plugin.version,
+      ...(plugin.latency > 0 ? { latency: plugin.latency } : {}),
+    } as Insert;
+    const written = addPackageInsert(songDir, target.trackName, insert, index, `insert-${randomUUID()}`);
+    return {
+      file: projectPath(project.root, written),
+      song: target.song,
+      track: target.trackName,
+      address: target.trackName,
+      plugin,
+      position: index + 1,
+      chainLength: chain.length + 1,
+      handle: options.id ?? plugin.name,
+      backfilled: [],
+    };
+  }
+
   const absolute = join(project.root, target.path);
   const doc = parseDocument(readFileSync(absolute, 'utf8'));
   const existing = doc.getIn(['inserts']);
@@ -305,7 +355,6 @@ export async function addInsert(
     doc.set('inserts', doc.createNode([insert]));
   }
   canonicalizeDocument(doc, trackOrder);
-  refusePackageWrite(absolute, 'field insert');
   writeFileSync(absolute, stringifyDocument(doc));
 
   const collides =

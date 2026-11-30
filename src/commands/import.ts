@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, extname, join, resolve } from 'node:path';
 import { parseDocument, Document, isSeq } from 'yaml';
 import { hasWavSignature, readWavHeader, type WavHeader } from '../audio/wav.js';
@@ -10,7 +10,8 @@ import { assetsFileOrder, assetsFileSchema, projectSchema, songSchema, type Asse
 import { takenSongNames } from '../model/namespace.js';
 import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
 import { songDirOf } from '../model/project.js';
-import { refusePackageWrite } from '../package/read.js';
+import { addPackageImport } from '../package/edit.js';
+import { packageVersion } from '../package/read.js';
 
 export interface ImportOptions {
   // A rate that differs from the project's is a conversion cost, not an
@@ -111,7 +112,6 @@ export async function importAsset(
   if (!existsSync(join(songDir, 'song.yaml'))) {
     throw new Error(`song "${song}" does not exist`);
   }
-  refusePackageWrite(songDir, 'field import');
   if (!existsSync(sourcePath) || !statSync(sourcePath).isFile()) {
     throw new Error(`no such file: ${sourcePath}`);
   }
@@ -186,6 +186,29 @@ export async function importAsset(
   // working as declared.
   const file = `audio/${assetName}/${assetName}${ext}`;
   const destPath = join(songDir, 'audio', assetName, `${assetName}${ext}`);
+
+  // A song package pins each import in its own audio.yaml, beside its
+  // file, rather than in a ledger.
+  if (packageVersion(songDir) !== undefined) {
+    // An import is complete once its audio.yaml is written, last, so a
+    // folder without one is a failed attempt the next one may reuse.
+    const folder = join(songDir, 'audio', assetName);
+    if (existsSync(join(folder, 'audio.yaml'))) {
+      throw new Error(`audio "${assetName}" already exists in "${song}" (use --name)`);
+    }
+    const made = !existsSync(folder);
+    mkdirSync(folder, { recursive: true });
+    try {
+      copyFileSync(sourcePath, destPath);
+    } catch (err) {
+      if (made) rmSync(folder, { recursive: true, force: true });
+      throw err;
+    }
+    const sha256 = await sha256File(destPath);
+    const bytes = statSync(destPath).size;
+    addPackageImport(songDir, assetName, `${assetName}${ext}`, { sha256, bytes, header });
+    return { name: assetName, file, sha256, bytes, header, headerProblem };
+  }
 
   const { doc, assets: declared } = openLedger(songDir);
   // The declaration in assets.yaml is the existence marker, and it is

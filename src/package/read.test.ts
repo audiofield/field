@@ -7,11 +7,10 @@ import { daemonBinary } from '../audiod/client.js';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels } from '../commands/build.js';
 import { check } from '../commands/check.js';
-import { createTrack } from '../commands/create.js';
-import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { loadProject, type LoadedSong } from '../model/project.js';
 import type { InputEntry, Track } from '../schema/index.js';
+import { refusePackageWrite } from './read.js';
 
 // A song package as the Field app saves one: song.yaml at version 16, one
 // addition in time/, the output in tracks/master/, and each track a folder
@@ -393,17 +392,11 @@ describe('reading a song package', () => {
     expect(audio('track-1')).toEqual([]);
   });
 
-  it('refuses to write into a package, naming it', async () => {
-    write('tracks/track-1/track.yaml', 'name: track-1\n');
-    const refusal = 'songs/creek.field is a song package from the Field app, which field track create can\'t write yet';
-    expect(() => createTrack(root, 'creek', 'bass')).toThrow(refusal);
-    const source = join(root, '..', `field-package-src-${Date.now()}.wav`);
-    writeWavFloat32(source, RATE, [new Float32Array(10)]);
-    try {
-      await expect(importAsset(root, 'creek', source, 'riff')).rejects.toThrow('which field import can\'t write yet');
-    } finally {
-      rmSync(source, { force: true });
-    }
+  it('refuses a write the command has no package form for, naming the package', () => {
+    expect(() => refusePackageWrite(join(pkg, 'audio/riff/takes.yaml'), 'field record')).toThrow(
+      "songs/creek.field is a song package from the Field app, which field record can't write yet",
+    );
+    expect(() => refusePackageWrite(join(root, 'songs/other/tracks/a.yaml'), 'field record')).not.toThrow();
   });
 
   describe.skipIf(binary === undefined)('rendered', () => {
