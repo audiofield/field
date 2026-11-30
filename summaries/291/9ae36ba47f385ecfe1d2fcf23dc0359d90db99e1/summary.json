@@ -1,0 +1,115 @@
+{
+ "version": 1,
+ "name": "Song package playback",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 291,
+  "title": "Count a part's bar on its source, so a double or a cut doesn't renumber it",
+  "head": "9ae36ba47f385ecfe1d2fcf23dc0359d90db99e1",
+  "headRef": "source-bars",
+  "base": "b773bd805f417eadb9e678c8e501331985a3c8d6",
+  "baseRef": "carried-renders",
+  "basePr": 290
+ },
+ "overview": {
+  "summary": [
+   "A song package places each part on a source, which is the original audio timeline. The song's time records choose which ranges of that source play, where they play, and whether a range repeats or disappears.",
+   "This change counts a part's bar on its source. A double or cut can then change the song's bar numbers without moving the part away from the music it names. The reader adds a source bar grid and uses it for recorded audio and carried renders, which are audio files already rendered by another instrument.",
+   "The source grid follows tempo changes inside a bar, and a valid kept tempo ramp uses its exact tempo and meter maps. The review verified both earlier placement findings as fixed: saved writer-produced package controls now land at the expected frames, and both finding threads are resolved."
+  ],
+  "cards": [
+   {
+    "id": "coordinates",
+    "title": "Where a bar counts",
+    "html": "<ul class=\"tight\"><li><b>Source bars.</b> Number the original material from its first bar line, before cuts or repeats.</li><li><b>Song bars.</b> Number what plays after the time records reorder that material.</li><li><b>Bar anchor.</b> Uses <code>bar: [bar, beat, tick]</code> to place a part on the source; <code>at</code> remains the fallback.</li></ul>"
+   },
+   {
+    "id": "scope",
+    "title": "What stays limited",
+    "html": "<p>Generated parts still play only their first piece through cuts or repeats, as the current package contract documents. The writer leaves source placement files unchanged when a song has edited time.</p>"
+   },
+   {
+    "id": "validation",
+    "title": "Review evidence",
+    "html": "<ul class=\"tight\"><li><b>Build checks.</b> Type checking, the TypeScript build, and project-plan validation pass.</li><li><b>Affected tests.</b> All 216 package reader, writer, and time tests pass at this head.</li><li><b>Placement controls.</b> The kept ramp lands at frame 110470, the mid-bar change at frame 72000, and a control crossing two changes at frame 88000, all at 48 kHz.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "contract",
+   "title": "Keep the bar on its source",
+   "kicker": "The placement contract",
+   "intro": [
+    "A part's source is the original timeline that a song's time records can cut or repeat. The documentation now says that its bar counts on that source, so a song edit does not renumber the part's musical position."
+   ],
+   "files": [
+    {
+     "path": "docs/project-model.md",
+     "note": "Defines source-relative bar placement and explains why cuts and doubles leave its numbering unchanged."
+    }
+   ]
+  },
+  {
+   "id": "grid",
+   "title": "Build and use each source's bar grid",
+   "kicker": "Source coordinates in the time order and package reader",
+   "intro": [
+    "A stretch is a range of a source that one time record plays at one tempo, meter, and speed. The new grid orders these stretches by source position, counts each piece of material once, and keeps the original material start when a cut removes the beginning.",
+    "The package reader asks this grid where a recorded or carried part's bar falls. It then uses the existing source-to-song mapping to play the part wherever the song includes that material. A beat offset walks across any tempo changes inside its bar. While the writer's kept time still matches the records, its exact maps place the bar, so a ramp retains its timing."
+   ],
+   "files": [
+    {
+     "path": "src/package/time.ts",
+     "note": "Adds the source material start, source bar runs, and a bar lookup that walks beat and tick offsets across tempo changes.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 1297,
+       "text": "The saved writer control changes from 120 BPM to 60 BPM at tick 960 and places bar 1 beat 3 at frame 72000. A second control crosses two tempo boundaries and places bar 1 beat 4 at frame 88000, both at 48 kHz."
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.ts",
+     "note": "Uses source bars for edited songs and keeps the exact tempo-map path while the stored time hash remains valid.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 425,
+       "text": "The saved package made with the writer's two time records and a valid kept 120-to-60 BPM ramp places bar 2 at frame 110470 at 48 kHz. Both the first and second reads agree without diagnostics."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "regressions",
+   "title": "Check edits and preserve placement files",
+   "kicker": "Recorded parts and builds after cuts or doubles",
+   "intro": [
+    "The added tests place recorded audio by its source bar after a double or a cut. Two cases run the render bounce twice and check that recorded and generated part files, and their loaded placements, remain unchanged.",
+    "Two writer-based regression cases check the timing fixes: a kept tempo ramp over multiple records and a tempo change inside a bar. The focused package suite runs all six added cases successfully."
+   ],
+   "files": [
+    {
+     "path": "src/package/read.test.ts",
+     "note": "Adds source-bar placement and build-preservation cases, plus regressions for kept ramps and tempo changes inside a bar.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 656,
+       "text": "All 216 package reader, writer, and time tests pass, including the double, cut, and repeated-bounce preservation cases."
+      },
+      {
+       "kind": "verify",
+       "line": 1131,
+       "text": "The new tests check a kept ramp across multiple records and a beat after an internal tempo change. The saved external reproductions from the earlier review also pass at this head."
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

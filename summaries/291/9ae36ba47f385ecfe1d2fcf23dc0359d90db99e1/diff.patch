@@ -1,0 +1,337 @@
+diff --git a/docs/project-model.md b/docs/project-model.md
+index 97a0899c..65b1bd27 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -269,8 +269,13 @@ another speed:
+ - **The song's `time:`** has a tempo and a meter event at the start of
+   each stretch that changes one. A meter change off a bar line moves to
+   the next bar line, with a warning.
+-- **A part anchored to its bar** is placed by that bar through the
+-  song's tempo and meter.
++- **A part anchored to its bar** is placed by that bar on its source,
++  which a double or a cut never renumbers: the source's bars count from
++  1 at the first bar line of its own material, through the tempo and
++  meter of each stretch that plays it, in source order. Material a cut
++  removes, even the first bars, keeps its bars, and a double's second
++  pass adds none. So the part stays on the music it named, wherever the
++  song now plays that music, as the Field app places it.
+ - **A stretch at another speed**, which **STRETCH** writes, plays each
+   part's audio stretched by the stretch's speed (song-packages.md
+   §9.15). It keeps the pitch unless the segment says
+@@ -322,8 +327,9 @@ field-cli keeps what only it has in keys and files the app reads past:
+   lane file of its own, `<child>.2.yaml`, that says `track: <child>`.
+ - A part holds `fade_in` and `fade_out`, in samples.
+ - A placement in bars is a part with `anchor: bar` and its position,
+-  such as `bar: [9]` or `bar: [2, 3]`, counted from where the song's
+-  bars begin. It's placed by that position, so a tempo change moves its
++  such as `bar: [9]` or `bar: [2, 3]`, counted on the part's source
++  from where its bars begin, which a song field-cli writes plays from
++  its start. It's placed by that position, so a tempo change moves its
+   start to its bar, and its audio plays unstretched. Its `at`, which the
+   Field app plays, is kept in step. A placement in samples is a part
+   anchored to its time, the default, and stays put when the tempo
+diff --git a/src/package/read.test.ts b/src/package/read.test.ts
+index 9b5b9dfa..37cf262c 100644
+--- a/src/package/read.test.ts
++++ b/src/package/read.test.ts
+@@ -12,6 +12,7 @@ import { timeHash } from './time.js';
+ import { loadProject, type LoadedSong } from '../model/project.js';
+ import type { InputEntry, Track } from '../schema/index.js';
+ import { bounceRenders } from './renders.js';
++import { timeRecords, yamlText } from './write.js';
+ 
+ // A song package as the Field app saves one: song.yaml at version 16, one
+ // addition in time/, the output in tracks/master/, and each track a folder
+@@ -653,6 +654,47 @@ describe('reading a song package', () => {
+       expect(audio('track-1').map((e) => [e.at, e.duration, e.stretch])).toEqual([[BAR, (2 * BAR) / 3, undefined]]);
+     });
+ 
++    it("counts a part's bar on its source, so a double before it leaves the part on the music it named", () => {
++      // Bar 1 plays twice, so the source's bar 2 plays third, at song bar 3.
++      write('time/b.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: { segment: a, position: ${f(BAR)} }\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`);
++      write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [2]\nat: ${f(BAR)}\nduration: ${f(BAR)}\n`);
++      expect(audio('track-1').map((e) => [e.at, e.duration])).toEqual([[2 * BAR, BAR]]);
++    });
++
++    it("counts a part's bar on its source, so a cut of the first bar renumbers nothing", () => {
++      // With the source's bar 1 cut, its bar 3 plays at song bar 2. The
++      // part's `at` is out of step, so only its bar can place it there, and
++      // a marker past the end lets the song reach that bar.
++      write('time/r.yaml', `type: removal\nsegment: a\nrange: [0, ${f(BAR)}]\n`);
++      write('markers/after.yaml', `start: { source: s1, position: ${f(12 * BAR)} }\n`);
++      write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [3]\nat: ${f(BAR)}\nduration: ${f(BAR)}\n`);
++      expect(audio('track-1').map((e) => [e.at, e.duration])).toEqual([[BAR, BAR]]);
++    });
++
++    // field-cli writes a part's `bar` from the song's bars only where the
++    // song's time has no double or cut, so in a song whose time has one, a
++    // build leaves every bar part's file, and its place, as they were.
++    it.each([
++      ['a double of bar 1', 'time/b.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: { segment: a, position: ${f(BAR)} }\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`],
++      ['a cut of bar 1', 'time/r.yaml', `type: removal\nsegment: a\nrange: [0, ${f(BAR)}]\n`],
++    ])("keeps each bar part's file and place through a build after %s", (_, path, record) => {
++      write(path, record);
++      write('markers/after.yaml', `start: { source: s1, position: ${f(12 * BAR)} }\n`);
++      write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [2]\nat: ${f(BAR)}\nduration: ${f(BAR)}\n`);
++      write('tracks/track-2/track.yaml', 'name: track-2\n');
++      lane('master', 'track-2', 'position: 2\n');
++      write(
++        'tracks/track-2/parts/track-2.yaml',
++        `anchor: bar\nbar: [3]\nat: ${f(2 * BAR)}\nduration: ${f(BAR)}\nentry:\n  supercollider: { source: tone.scd, seed: 1, duration: 1 }\n  anchor: absolute\n  at: ${2 * BAR}\n  duration: ${BAR}\n`,
++      );
++      const files = ['tracks/track-1/parts/p1.yaml', 'tracks/track-2/parts/track-2.yaml'];
++      const texts = () => files.map((file) => readFileSync(join(pkg, file), 'utf8'));
++      const places = () => [audio('track-1'), track('track-2').inputs].map((inputs) => inputs.map((e) => [e.at, e.duration]));
++      const before = { texts: texts(), places: places() };
++      for (let i = 0; i < 2; i++) bounceRenders(loadProject(root), []);
++      expect({ texts: texts(), places: places() }).toEqual(before);
++    });
++
+     it('plays only the part raised last where a stretched part and one anchored to its bar meet', () => {
+       // One addition at 3/2: the lower part stretches the take's first bar
+       // over song frames 0 to 64000, and the part raised over it, anchored
+@@ -1069,6 +1111,43 @@ describe('reading a song package', () => {
+       expect(audio('track-1')[0]).toMatchObject({ at: Math.round(8 * Math.log(4 / 3) * RATE), duration: 4000 });
+     });
+ 
++    // The package writer's own time records for `time`, which a part's bar
++    // then counts through.
++    const writeTime = (time: Parameters<typeof timeRecords>[0]) => {
++      rmSync(join(pkg, 'time'), { recursive: true, force: true });
++      for (const [path, record] of timeRecords(time)) write(path, yamlText(record));
++    };
++    const barPart = (bar: string) => {
++      take('take-1', 6000, () => 0.25);
++      write('tracks/track-1/track.yaml', 'name: track-1\n');
++      write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(6000)}\n`);
++      write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: ${bar}\nat: ${f(100)}\nduration: ${f(4000)}\n`);
++      // The part's `at` is out of step, so a marker past the end lets the
++      // song's time reach the part's bar.
++      write('markers/after.yaml', `start: { source: s1, position: ${f(12 * RATE)} }\n`);
++      lane('master', 'track-1');
++    };
++
++    it('places a part anchored to its bar through a kept tempo ramp the time records step through', () => {
++      // The ramp's steps are two records, which the kept ramp holds for.
++      writeTime({ tempo: [{ at: 0, bpm: 120 }, { at: 3840, bpm: 60 }], meter: [{ at: 0, numerator: 4, denominator: 4 }] });
++      const hash = timeHash(['a', 'a-0002'].map((id) => readFileSync(join(pkg, `time/${id}.yaml`), 'utf8')));
++      const ramp = { tempo: [{ at: 0, bpm: 120, ramp: 'linear' }, { at: 7680, bpm: 60 }], meter: [{ at: 0, numerator: 4, denominator: 4 }] };
++      write('song.yaml', `name: creek\nversion: 16\nrate: 48000\ntime: ${JSON.stringify(ramp)}\ntime_sha256: ${hash}\n`);
++      barPart('[2]');
++      // Four beats slowing from 120 by 7.5 a beat: 8 ln(4/3) s, not the
++      // 2 s the records' steady 120 gives.
++      expect(audio('track-1')[0]).toMatchObject({ at: Math.round(8 * Math.log(4 / 3) * RATE), duration: 4000 });
++    });
++
++    it('places a beat after a tempo change inside its bar at the tempo that change sets', () => {
++      // 120 for the bar's first two beats, then 60: beat 4 starts 1 s
++      // after beat 3, at 2 s, not at 1.5 s.
++      writeTime({ tempo: [{ at: 0, bpm: 120 }, { at: 1920, bpm: 60 }], meter: [{ at: 0, numerator: 4, denominator: 4 }] });
++      barPart('[1, 4]');
++      expect(audio('track-1')[0]).toMatchObject({ at: 2 * RATE, duration: 4000 });
++    });
++
+     describe('a MIDI take', () => {
+       const TAKE = 'take-20261010-100000';
+       const NOTES = 'length: 3840\nnotes:\n  - {at: 0, length: 960, note: 60, velocity: 100}\ncontrols: []\nbends: []\n';
+diff --git a/src/package/read.ts b/src/package/read.ts
+index 655511fc..5ad58b46 100644
+--- a/src/package/read.ts
++++ b/src/package/read.ts
+@@ -404,11 +404,10 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
+       : onSource === source && position >= sourceStart && position < sourceEnd
+         ? [position - sourceStart]
+         : [];
+-  // A bar as a position on a source, through the song's own maps, where
+-  // the stretch that plays it is on that source.
+   const songBars = { tempo: new TempoMap(songTime.tempo, FLICKS_PER_SECOND), meter: new MeterMap(songTime.meter) };
+   // A bar as flicks from the song's start, through the song's own maps,
+-  // which hold a kept tempo ramp as the build plays it.
++  // which hold a kept tempo ramp as the build plays it. In a song of one
++  // plain addition, the song's bars are its source's.
+   const barFlicks = (position: number[]): number | undefined => {
+     try {
+       return Math.round(songBars.tempo.ticksToSamples(songBars.meter.positionTicks(position[0]!, position[1] ?? 1, position[2] ?? 1)));
+@@ -416,14 +415,20 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
+       return undefined;
+     }
+   };
++  // A part's bar as a position on its source, counted on that source, as
++  // the Field app counts it, so a double or a cut, which renumbers the
++  // song's bars, leaves the bar on the music it named. field-cli's kept
++  // time holds only beside the records it wrote, which never double or
++  // cut, so there the song's bars are the source's, and the kept maps
++  // time them, a tempo ramp included, where the records only step.
+   const barOnSource = (position: number[], onSource: string): number | undefined => {
+-    const onSong = barFlicks(position);
+-    try {
+-      const there = onSong !== undefined ? order!.sourcePositionAt(BigInt(onSong)) : undefined;
++    if (kept !== undefined) {
++      const onSong = barFlicks(position);
++      const there = onSong !== undefined ? order?.sourcePositionAt(BigInt(onSong)) : undefined;
+       return there !== undefined && there.source === onSource ? Number(there.position) : undefined;
+-    } catch {
+-      return undefined;
+     }
++    const at = order?.sourceBarPosition(onSource, position);
++    return at === undefined ? undefined : Number(at);
+   };
+   // A notes part's length as song time from where it starts in the song,
+   // through its track's tempo and meter from there, a bar at a time in the
+@@ -1029,9 +1034,8 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
+       sourceOf.set(id, partSource);
+       const bar = data['anchor'] === 'bar' ? barPosition(data['bar']) : undefined;
+       if (data['anchor'] === 'bar') onBar.add(id);
+-      // In a song of several segments a bar counts through the song's
+-      // tempo and meter, and the part sits on its source where that bar
+-      // plays.
++      // In a song of several segments a bar counts on the part's source,
++      // and the part sits there, wherever the song plays it.
+       const atBar = bar === undefined ? undefined : order === undefined ? barFlicks(bar) : barOnSource(bar, partSource);
+       // A bar the song's meter doesn't have, say beat 4 after the meter
+       // became 3/4, places nothing, and the part's `at` still does.
+diff --git a/src/package/time.ts b/src/package/time.ts
+index 6eebd354..b3da717d 100644
+--- a/src/package/time.ts
++++ b/src/package/time.ts
+@@ -958,8 +958,17 @@ export class SongOrder {
+   private readonly coverage: Coverage;
+   private readonly events: PlayEvent[];
+   private readonly eventIndex = new Map<string, number>();
++  // Where each source's own material starts: the earliest start of a plain
++  // addition of it, which no removal moves.
++  private readonly materialStarts = new Map<string, bigint>();
+ 
+   constructor(time: Time, extent: Extent) {
++    for (const addition of time.additions.values()) {
++      if (!('source' in addition.material)) continue;
++      const { source, range } = addition.material;
++      const known = this.materialStarts.get(source);
++      this.materialStarts.set(source, known === undefined ? range.start : small(known, range.start));
++    }
+     const coverage = new Coverage(time, extent);
+     const placings = new Map<string, Placing>();
+     for (const [id, addition] of time.additions) placings.set(id, coverage.placing(id, addition));
+@@ -1017,6 +1026,13 @@ export class SongOrder {
+     return last === undefined ? 0n : last.songStart + last.songLength;
+   }
+ 
++  // Where `bar`, as [bar, beat, tick] each from 1, begins on `source`, in
++  // flicks, or undefined where the source's grid has no such bar, or its
++  // meter no such beat or tick.
++  sourceBarPosition(source: string, bar: number[]): bigint | undefined {
++    return sourceBarPosition(sourceBarRuns(this.stretches, source, this.materialStarts.get(source)), bar);
++  }
++
+   stretchAt(songPosition: bigint): Stretch | undefined {
+     return this.stretches.find((s) => s.songStart <= songPosition && songPosition < s.songStart + s.songLength);
+   }
+@@ -1186,6 +1202,108 @@ export function barsOf(stretches: readonly Stretch[]): SongBars {
+   };
+ }
+ 
++// The bar lines on one source, which a part anchored to its bar counts
++// on, as the Field app counts them: numbered from 1 at the first line at
++// or after the start of the source's own material, and on through the
++// stretches that play it in source order, since a source never moves
++// while song bars renumber at every double and cut. Each stretch's grid
++// holds from where it starts on the source to where the next begins, so
++// material no stretch plays, as a cut leaves, keeps the grid before it,
++// material a cut took from before the earliest stretch keeps the grid of
++// the stretch after it, and the last grid runs on past the source's end.
++// Material an earlier stretch covers, as a double's second pass plays,
++// adds no lines.
++interface SourceBarRun {
++  start: bigint; // where its stretch takes over the source
++  downbeat: bigint;
++  numerator: bigint; // flicks of source in a bar, as a reduced ratio
++  denominator: bigint;
++  beatsPerBar: bigint;
++  ticksPerBeat: bigint;
++  firstLine: bigint;
++  count: bigint | undefined; // undefined for the last run, which runs on
++  firstNumber: bigint;
++}
++
++const WHOLE_NOTE_TICKS = 4n * 960n;
++
++function sourceBarRuns(stretches: readonly Stretch[], source: string, materialStart: bigint | undefined): SourceBarRun[] {
++  const ordered = stretches
++    .map((s, index) => ({ s, index }))
++    .filter(({ s }) => s.source === source && s.sourceEnd > s.sourceStart)
++    .sort((a, b) => (a.s.sourceStart < b.s.sourceStart ? -1 : a.s.sourceStart > b.s.sourceStart ? 1 : a.index - b.index));
++  const pieces: { s: Stretch; start: bigint }[] = [];
++  for (const { s } of ordered) {
++    const covered = pieces[pieces.length - 1]?.s.sourceEnd;
++    if (covered !== undefined && s.sourceEnd <= covered) continue;
++    pieces.push({ s, start: covered === undefined ? s.sourceStart : big(s.sourceStart, covered) });
++  }
++  if (materialStart !== undefined && pieces[0] !== undefined && materialStart < pieces[0].start) pieces[0].start = materialStart;
++  const runs: SourceBarRun[] = [];
++  let number = 1n;
++  for (let k = 0; k < pieces.length; k++) {
++    const { s, start } = pieces[k]!;
++    const beats = BigInt(s.meter.numerator);
++    const unit = BigInt(s.meter.denominator);
++    const length = beats > 0n && unit > 0n && WHOLE_NOTE_TICKS % unit === 0n ? barLength(s) : undefined;
++    if (length === undefined) break;
++    const [numerator, denominator] = length;
++    const first = firstLine(start, s, numerator, denominator);
++    if (first === undefined) break;
++    let count: bigint | undefined;
++    const next = pieces[k + 1];
++    if (next !== undefined) {
++      const end = firstLine(next.start, s, numerator, denominator);
++      if (end === undefined) break;
++      count = big(0n, end - first);
++    }
++    runs.push({ start, downbeat: s.downbeat, numerator, denominator, beatsPerBar: beats, ticksPerBeat: WHOLE_NOTE_TICKS / unit, firstLine: first, count, firstNumber: number });
++    number += count ?? 0n;
++  }
++  return runs;
++}
++
++// Where tick `tick` of a run's grid, counted from its downbeat, lies on
++// the source.
++function runPosition(run: SourceBarRun, tick: bigint): bigint | undefined {
++  const top = product128(tick, run.numerator);
++  const bottom = product128(run.denominator, run.beatsPerBar * run.ticksPerBeat);
++  const offset = top === undefined || bottom === undefined ? undefined : roundedQuotient(top, bottom);
++  const at = offset === undefined ? undefined : run.downbeat + offset;
++  return at !== undefined && fits64(at) ? at : undefined;
++}
++
++// The tick of a run's grid nearest `position` on the source.
++function runTick(run: SourceBarRun, position: bigint): bigint | undefined {
++  const scaledOffset = product128(position - run.downbeat, run.denominator);
++  const top = scaledOffset === undefined ? undefined : product128(scaledOffset, run.beatsPerBar * run.ticksPerBeat);
++  return top === undefined ? undefined : roundedQuotient(top, run.numerator);
++}
++
++function sourceBarPosition(runs: readonly SourceBarRun[], position: number[]): bigint | undefined {
++  const [bar, beat = 1n, tick = 1n] = position.map(BigInt);
++  if (bar === undefined) return undefined;
++  const holds = (run: SourceBarRun, line: bigint) => line >= run.firstLine && (run.count === undefined || line < run.firstLine + run.count);
++  const k = runs.findIndex((r) => r.firstNumber <= bar && holds(r, r.firstLine + bar - r.firstNumber));
++  const run = runs[k];
++  if (run === undefined || beat > run.beatsPerBar || tick > run.ticksPerBeat) return undefined;
++  const lineTicks = product128(run.firstLine + bar - run.firstNumber, run.beatsPerBar * run.ticksPerBeat);
++  if (lineTicks === undefined) return undefined;
++  // A bar's line is in the run it starts in, but a tempo change can take
++  // over part way through the bar, so each beat after it counts at the
++  // tempo of the run that holds it.
++  let ticks = lineTicks + (beat - 1n) * run.ticksPerBeat + tick - 1n;
++  let at = runPosition(run, ticks);
++  for (let current = run, next = runs[k + 1], j = k + 1; next !== undefined && at !== undefined && at > next.start; current = next, next = runs[++j]) {
++    const left = runTick(current, next.start);
++    const resumed = runTick(next, next.start);
++    if (left === undefined || resumed === undefined) return undefined;
++    ticks = resumed + ticks - left;
++    at = runPosition(next, ticks);
++  }
++  return at;
++}
++
+ // MARK: Pieces
+ 
+ // A part of a source window that one stretch plays, in frames at the rate
