@@ -108,6 +108,41 @@ describe('a track whose instrument field-cli can\'t run', () => {
     expect(placed().find(([notes]) => notes === 'verse')).toEqual(['verse', 2 * BAR, BAR, false]);
   });
 
+  it("crops a part to the part of its source the song plays, and plays one wholly outside it nowhere", async () => {
+    // The song plays its source from 2 s to 6 s. The verse starts a bar
+    // before that, the chorus runs a bar past it, and the outro starts
+    // after it.
+    write('time/a.yaml', `source: s1\nrange: [${f(BAR)}, ${f(3 * BAR)}]\nat: start\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`);
+    write('tracks/drums/parts/verse.yaml', `source: s1\nat: 0\nduration: ${f(2 * BAR)}\nrender: verse-key\nentry:\n  notes: verse\n`);
+    write('tracks/drums/parts/chorus.yaml', `source: s1\nat: ${f(2 * BAR)}\nduration: ${f(2 * BAR)}\nrender: chorus-key\nentry:\n  notes: chorus\n`);
+    write('tracks/drums/parts/outro.yaml', `source: s1\nat: ${f(4 * BAR)}\nduration: ${f(BAR)}\nrender: outro-key\nentry:\n  notes: outro\n`);
+    const drums = loadProject(root).songs[0]!.tracks.find((t) => t.data.name === 'drums')!.data;
+    expect(drums.inputs.map((e) => [e.notes, e.at, e.duration, e.source_offset, e.mute])).toEqual([
+      ['chorus', BAR, BAR, 0, false],
+      ['outro', 0, undefined, 0, true],
+      ['verse', 0, BAR, BAR, false],
+    ]);
+    expect(await messages()).toContain(
+      "songs/creek.field/tracks/drums/parts/outro.yaml: warning: sits outside the part of its source the song plays, so it plays nowhere",
+    );
+    expect((await check(root)).ok).toBe(true);
+  });
+
+  it('places a part anchored to its bar at that bar across a tempo change, whatever its `at` says', () => {
+    // Two bars at 120, then 60 from 4 s, so bar 4 starts at 8 s. The
+    // outro's `at` still says where bar 4 was at 120, and a marker past
+    // the end lets the song's time reach bar 4, as an audio part's bar
+    // needs.
+    write('time/a.yaml', `source: s1\nrange: [0, ${f(2 * BAR)}]\nat: start\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`);
+    write('time/b.yaml', `source: s1\nrange: [${f(2 * BAR)}]\nat: start\ntempo: 60\nmeter: { numerator: 4, denominator: 4 }\n`);
+    write('markers/after.yaml', `start: { source: s1, position: ${f(12 * BAR)} }\n`);
+    expect(placed()).toEqual([
+      ['chorus', 2 * BAR, BAR, false],
+      ['outro', 4 * BAR, BAR, false],
+      ['verse', BAR, BAR, false],
+    ]);
+  });
+
   it("mutes a part whose render isn't in the package, and check says it plays nothing", async () => {
     rmSync(join(pkg, 'renders/verse-key.wav'));
     expect(placed()).toEqual([
@@ -130,6 +165,20 @@ describe('a track whose instrument field-cli can\'t run', () => {
       for (const i of [0, 1, 99, 1234, BAR - 1]) expect(rendered[BAR + i]).toBeCloseTo((i % 100) / 100, 6);
       for (const i of [0, 1, 49, 1234, BAR - 1]) expect(rendered[2 * BAR + i]).toBeCloseTo(-(i % 50) / 100, 6);
       for (const i of [0, BAR - 1]) expect(rendered[3 * BAR + i]).toBe(0.25);
+    });
+
+    it('builds a part that starts before the song from where the song starts in its render', async () => {
+      // The song plays its source from 2 s, a bar into the verse's
+      // two-bar render, whose sample i is i / (2 * BAR).
+      write('time/a.yaml', `source: s1\nrange: [${f(BAR)}]\nat: start\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`);
+      writeWavFloat32(join(pkg, 'renders/verse-key.wav'), 48000, [Float32Array.from({ length: 2 * BAR }, (_, i) => i / (2 * BAR))]);
+      write('tracks/drums/parts/verse.yaml', `source: s1\nat: 0\nduration: ${f(2 * BAR)}\nrender: verse-key\nentry:\n  notes: verse\n`);
+      rmSync(join(pkg, 'tracks/drums/parts/chorus.yaml'));
+      rmSync(join(pkg, 'tracks/drums/parts/outro.yaml'));
+      await buildLabels(root, ['//songs/creek/track:drums']);
+      const rendered = readWav(join(root, '.field/out/songs/creek/track/drums.wav')).channels[0]!;
+      expect(rendered.length).toBe(BAR);
+      for (const i of [0, 1, 1234, BAR - 1]) expect(rendered[i]).toBeCloseTo((BAR + i) / (2 * BAR), 6);
     });
 
     it('leaves each part and the render it names as the app wrote them', async () => {

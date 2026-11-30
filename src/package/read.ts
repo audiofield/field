@@ -704,25 +704,44 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
           // The app that wrote a carried render places its part, so an
           // entry that gives no place of its own plays where the part
           // is: by its bar, when it's anchored to one the song's meter
-          // has, or else by its `at`, for its `duration`. field-cli's own
-          // entries leave out a place at the track's start.
+          // has, or else by its `at`, for its `duration`, on its source.
+          // The song plays only the addition's range of that source, so
+          // the window is cropped to it, as an audio part's is. field-cli's
+          // own entries leave out a place at the track's start.
+          let why = NO_CARRIED_RENDER;
           if (playsRender && entry['at'] === undefined) {
             const bar = data['anchor'] === 'bar' ? barPosition(data['bar']) : undefined;
-            const from = (bar !== undefined ? barFlicks(bar) : undefined) ?? (int(data['at']) ?? 0) - sourceStart;
-            const length = int(data['duration']);
-            entry = {
-              ...entry,
-              anchor: 'absolute',
-              at: framesOf(from, rate),
-              ...(length !== undefined ? { duration: framesOf(from + length, rate) - framesOf(from, rate) } : {}),
-            };
+            const atBar = bar !== undefined ? barFlicks(bar) : undefined;
+            const from = atBar !== undefined ? atBar + sourceStart : (int(data['at']) ?? 0);
+            const facts = renderFacts(at, trackId, data, rate, notesClockAt(0, own), instrument);
+            const length = int(data['duration']) ?? facts.flicks;
+            const lo = Math.max(from, sourceStart);
+            const hi = Math.min(length !== undefined ? from + length : Infinity, sourceEnd);
+            if ((str(data['source']) ?? 's1') !== source || hi <= lo) {
+              warn(file, "sits outside the part of its source the song plays, so it plays nowhere");
+              entry = { ...entry, anchor: 'absolute', at: 0, mute: true };
+              silent = true;
+              why = OUTSIDE_THE_SONG;
+            } else {
+              const skipped = Math.round(((lo - from) * (facts.rate ?? rate)) / FLICKS_PER_SECOND);
+              entry = {
+                ...entry,
+                anchor: 'absolute',
+                at: framesOf(lo - sourceStart, rate),
+                ...(Number.isFinite(hi) ? { duration: framesOf(hi - sourceStart, rate) - framesOf(lo - sourceStart, rate) } : {}),
+                ...(skipped !== 0 ? { source_offset: skipped } : {}),
+              };
+            }
           }
-          inputOrigins.set(entry, silent ? { kind: 'none', file, why: NO_CARRIED_RENDER } : { kind: 'generated', file });
+          inputOrigins.set(entry, silent ? { kind: 'none', file, why } : { kind: 'generated', file });
           return [entry];
         }
         // The window on its source, in frames, as the time order plays it:
-        // its first piece, read from where that piece starts in it.
-        const from = int(data['at']) ?? 0;
+        // its first piece, read from where that piece starts in it. A
+        // carried part anchored to its bar starts where that bar plays on
+        // its source, which its `at` may not say after the time changed.
+        const bar = playsRender && data['anchor'] === 'bar' ? barPosition(data['bar']) : undefined;
+        const from = (bar !== undefined ? barOnSource(bar, str(data['source']) ?? 's1') : undefined) ?? int(data['at']) ?? 0;
         const length = sharedSpan(data, rate) ?? int(data['duration']);
         const start = framesOf(from, rate);
         // With no window of its own, it reaches as far as its render does by
@@ -1258,6 +1277,7 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
 // the part's file.
 const SEVERAL_RECORDS = "sits on its source in a song whose time has several records, where a clip isn't one place on the source";
 const NO_CARRIED_RENDER = "plays notes through an instrument field-cli can't run, and carries no render of them";
+const OUTSIDE_THE_SONG = 'sits outside the part of its source the song plays';
 const LOOPED_PART = 'loops, so it plays as a clip for each repetition';
 
 // Whether a part plays notes through an instrument that isn't a
