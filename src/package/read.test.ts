@@ -442,6 +442,9 @@ describe('reading a song package', () => {
         'tracks/track-2/parts/track-2.yaml',
         `at: ${f(4 * BAR)}\nentry:\n  generative: { prompt: pad, duration_seconds: 10 }\n  anchor: absolute\n  at: ${4 * BAR}\n`,
       );
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, undefined]]);
+      // Something after it, its window is its render's 480000 frames.
+      write('markers/after.yaml', `start: { source: s1, position: ${f(12 * BAR)} }\n`);
       expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, 480000]]);
       // Read from 1 s in, 44100 of its own frames, it plays the 9 s left.
       write(
@@ -449,6 +452,7 @@ describe('reading a song package', () => {
         `at: ${f(4 * BAR)}\nentry:\n  generative: { prompt: pad, duration_seconds: 10 }\n  anchor: absolute\n  at: ${4 * BAR}\n  source_offset: 44100\n`,
       );
       expect(track('track-2').inputs.map((e) => [e.at, e.duration, e.source_offset])).toEqual([[3 * BAR, 432000, 44100]]);
+      rmSync(join(pkg, 'markers/after.yaml'));
       // A notes part with no window of its own reaches as far as the render
       // a build bounced for it, here 2 s.
       mkdirSync(join(pkg, 'renders'), { recursive: true });
@@ -458,7 +462,7 @@ describe('reading a song package', () => {
         'tracks/track-2/parts/track-2.yaml',
         `render: notes-key\nat: ${f(4 * BAR)}\nentry:\n  notes: riff\n  anchor: absolute\n  at: ${4 * BAR}\n`,
       );
-      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, 96000]]);
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, undefined]]);
       // A recipe changed since that bounce goes by the recipe: the render
       // a build bounced names the recipe it came from, which may be older.
       writeWavFloat32(join(pkg, 'renders/stale.wav'), 48000, [new Float32Array(12000)]);
@@ -466,15 +470,23 @@ describe('reading a song package', () => {
         'tracks/track-2/parts/track-2.yaml',
         `render: stale\nat: ${f(4 * BAR)}\nentry:\n  supercollider: { source: tone.scd, seed: 1, duration: 0.5 }\n  anchor: absolute\n  at: ${4 * BAR}\n`,
       );
+      write('markers/after.yaml', `start: { source: s1, position: ${f(12 * BAR)} }\n`);
       expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, 24000]]);
-      // So does a notes part's own length, a bar at 120.
-      write('notes/riff.yaml', 'length: [1]\nnotes: []\ncontrols: []\nbends: []\n');
+      rmSync(join(pkg, 'markers/after.yaml'));
+      // A notes part plays its whole render where nothing follows it, so a
+      // stale bounce can't crop it; with something after it, its window is
+      // its own length, or, left out, where its last note ends: a bar and
+      // a half.
+      write('notes/riff.yaml', 'notes:\n  - {at: [1], length: [1], note: C3}\n  - {at: [2], length: [0, 2], note: D3}\ncontrols: []\nbends: []\n');
       write(
         'tracks/track-2/parts/track-2.yaml',
         `render: stale\nat: ${f(4 * BAR)}\nentry:\n  notes: riff\n  anchor: absolute\n  at: ${4 * BAR}\n`,
       );
       write('tracks/track-2/track.yaml', 'name: track-2\ninstrument: pad\n');
-      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, BAR]]);
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, undefined]]);
+      write('markers/after.yaml', `start: { source: s1, position: ${f(8 * BAR)} }\n`);
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, BAR + BAR / 2]]);
+      rmSync(join(pkg, 'markers/after.yaml'));
       write('tracks/track-2/track.yaml', 'name: track-2\n');
       // Wholly in the cut, it plays nothing and still claims its takes.
       write(

@@ -396,7 +396,11 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         const from = int(data['at']) ?? 0;
         const length = int(data['duration']);
         const start = framesOf(from, rate);
-        const end = length !== undefined ? framesOf(from + length, rate) : Number.MAX_SAFE_INTEGER;
+        // With no window of its own, it reaches as far as its render does by
+        // its current recipe, where the package says how far that is.
+        const inferred = length === undefined ? renderFacts(at, trackId, data, rate, { tempo, meter }).flicks : undefined;
+        const end =
+          length !== undefined ? framesOf(from + length, rate) : inferred !== undefined ? framesOf(from + inferred, rate) : Number.MAX_SAFE_INTEGER;
         const pieces = songPieces(order, str(data['source']) ?? 's1', BigInt(start), BigInt(end), { rate }).filter((piece) =>
           isOne(order.stretches[piece.stretch]!.speed),
         );
@@ -408,7 +412,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
           warn(file, "sits where the song's time cuts, so it plays nowhere");
           return [{ ...rest, anchor: 'absolute', at: 0, ...(offset !== undefined ? { source_offset: offset } : {}), mute: true }];
         }
-        const whole = first.sourceStart === BigInt(start) && (length === undefined || first.sourceEnd === BigInt(end));
+        const whole = first.sourceStart === BigInt(start) && (end === Number.MAX_SAFE_INTEGER || first.sourceEnd === BigInt(end));
         if (pieces.length > 1 || !whole) {
           warn(file, "crosses where the song's time cuts or repeats it, which this Field plays only up to the first edit");
         }
@@ -416,7 +420,11 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         // as its offset into it does.
         const fileRate = renderFacts(at, trackId, data, rate, { tempo, meter }).rate ?? rate;
         const skipped = Math.round(((Number(first.sourceStart) - start) * fileRate) / rate) + (int(offset) ?? 0);
-        const open = length === undefined && pieces.length === 1 && first.sourceEnd >= BigInt(end);
+        // With no window of its own and nothing after it in the song, it
+        // plays its whole render, whatever this build makes of it, so no
+        // length read from an older build can crop it.
+        const last = framesOf(Number(order.length), rate);
+        const open = length === undefined && pieces.length === 1 && Number(first.songEnd) >= last;
         return [
           {
             ...rest,
@@ -772,7 +780,7 @@ function renderFacts(
   if (render === undefined && seconds !== undefined) render = { frames: Math.round(seconds * trackRate), rate: trackRate };
   const notes = str(entry['notes']);
   if (render === undefined && notes !== undefined) {
-    const ticks = spanTicks(readYaml(at(`notes/${notes}.yaml`))?.['length'], first.meter);
+    const ticks = notesTicks(readYaml(at(`notes/${notes}.yaml`)) ?? {}, first.meter);
     if (ticks !== undefined) render = { frames: Math.round((ticks * 60 * trackRate) / (first.tempo * PPQ)), rate: trackRate };
   }
   // A key names a file in renders/, and nothing outside it.
@@ -781,6 +789,27 @@ function renderFacts(
   if (render === undefined) return {};
   const read = (int(entry['source_offset']) ?? 0) - (int(entry['slip']) ?? 0);
   return { rate: render.rate, flicks: Math.round((Math.max(0, render.frames - read) * FLICKS_PER_SECOND) / render.rate) };
+}
+
+// A notes file's length in ticks: its `length`, or, left out, where its
+// last note ends, as a notes file documents.
+function notesTicks(file: Yaml, meter: { numerator: number; denominator: number }): number | undefined {
+  if (file['length'] !== undefined) return spanTicks(file['length'], meter);
+  const ends = list(file['notes']).map((raw) => {
+    const note = map(raw);
+    const start = positionTicks(note['at'], meter);
+    const length = spanTicks(note['length'], meter);
+    return start !== undefined && length !== undefined ? start + length : undefined;
+  });
+  return ends.length > 0 && ends.every((e) => e !== undefined) ? Math.max(...(ends as number[])) : undefined;
+}
+
+// A position in ticks, or as bar, beat, and tick, each counted from 1.
+function positionTicks(at: unknown, meter: { numerator: number; denominator: number }): number | undefined {
+  if (int(at) !== undefined) return int(at);
+  if (!Array.isArray(at) || at.length === 0 || !at.every((v) => Number.isSafeInteger(v) && (v as number) >= 1)) return undefined;
+  const [bar, beat = 1, tick = 1] = at as number[];
+  return spanTicks([bar! - 1, beat - 1, tick - 1], meter);
 }
 
 // A length in ticks, or as bars, beats, and ticks in a meter.
