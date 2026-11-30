@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
 #include <numeric>
 #include <random>
@@ -17,8 +18,10 @@ using Buffer = std::vector<std::vector<float>>;
 
 // The stretcher's seed. Its randomness only runs at a stretch slower than
 // half speed, where it spreads each band's phase, but a fixed seed makes
-// every speed give one answer.
-constexpr long stretchSeed = 0x6669656C64; // "field"
+// every speed give one answer. It fits 32 bits, which is all `std::mt19937`
+// keeps of a seed and all a `long` holds on Windows, so every platform
+// seeds the same.
+constexpr long stretchSeed = 0x69656C64; // "ield"
 
 // The stretcher reads its input in blocks of this many frames, so one
 // input always arrives partitioned the same way.
@@ -34,10 +37,14 @@ constexpr int halfTaps = 64;
 constexpr int tableSteps = 1024;
 constexpr double stopbandDb = 100.0;
 
+// A speed's terms, as a song package stores them, are each below 2³¹, and
+// so is a sound's length in frames, so every product below fits 64 bits.
 void requireSpeed (long numerator, long denominator)
 {
     if (numerator <= 0 || denominator <= 0)
         throw std::runtime_error ("stretch: the speed must be above zero");
+    if ((std::int64_t) numerator > INT32_MAX || (std::int64_t) denominator > INT32_MAX)
+        throw std::runtime_error ("stretch: a speed's terms must each be below 2^31");
 }
 
 // The modified Bessel function of the first kind, order zero, by its
@@ -117,9 +124,10 @@ long stretchedLength (long frames, long numerator, long denominator)
     requireSpeed (numerator, denominator);
     if (frames <= 0)
         return 0;
-    // frames × denominator / numerator, a half rounding up, in integers.
-    const __int128 top = (__int128) frames * denominator * 2 + numerator;
-    const long rounded = (long) (top / ((__int128) numerator * 2));
+    // frames × denominator / numerator, a half rounding up, in integers:
+    // below 2⁶³ + 2³¹, so unsigned 64 bits hold it.
+    const std::uint64_t top = (std::uint64_t) frames * (std::uint64_t) denominator * 2u + (std::uint64_t) numerator;
+    const long rounded = (long) (top / ((std::uint64_t) numerator * 2u));
     return std::max (1L, rounded);
 }
 
@@ -160,7 +168,7 @@ Buffer stretchKeepingPitch (const Buffer& channels, double sampleRate, long nume
     for (long at = 0; at < input; at += inputBlock)
     {
         const long end = std::min (input, at + inputBlock);
-        const long until = (long) (((__int128) end * output) / input);
+        const long until = (long) (((std::int64_t) end * output) / input);
         stretch.process (Reader { channels, seek + at }, (int) (end - at), Writer { whole, written }, (int) (until - written));
         written = until;
     }
@@ -194,7 +202,7 @@ Buffer stretchLikeTape (const Buffer& channels, long numerator, long denominator
     for (long f = 0; f < length; ++f)
     {
         // Output frame f reads input frame f × n / d, exactly.
-        const __int128 position = (__int128) f * n;
+        const std::int64_t position = (std::int64_t) f * n;
         const long base = (long) (position / d);
         const double fraction = (double) (long) (position % d) / (double) d;
         std::fill (acc.begin(), acc.end(), 0.0);
