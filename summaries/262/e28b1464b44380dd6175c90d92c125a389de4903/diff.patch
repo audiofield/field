@@ -1,0 +1,302 @@
+diff --git a/docs/project-model.md b/docs/project-model.md
+index d51ef8fa..3ee55420 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -226,6 +226,13 @@ Field keeps what only it has in keys and files the app reads past:
+   beside the app's level and pan. A second placement of one child is a
+   lane file of its own, `<child>.2.yaml`, that says `track: <child>`.
+ - A part holds `fade_in` and `fade_out`, in samples.
++- A placement in bars is a part with `anchor: bar` and its position,
++  such as `bar: [9]` or `bar: [2, 3]`, counted from where the song's
++  bars begin. It's placed by that position, so a tempo change moves its
++  start to its bar, and its audio plays unstretched. Its `at`, which the
++  Field app plays, is kept in step. A placement in samples is a part
++  anchored to its time, the default, and stays put when the tempo
++  changes. Both programs follow the same rule (song-packages.md §9.8).
+ - An EQ holds `normalize: false`.
+ - field-cli's own effects keep their kinds: `limit`, `plate`, `hall`,
+   and `freeverb`, field-cli's Freeverb. `effect: reverb` is the Field
+diff --git a/src/commands/land.ts b/src/commands/land.ts
+index 92ef1536..c68ec15c 100644
+--- a/src/commands/land.ts
++++ b/src/commands/land.ts
+@@ -13,7 +13,7 @@ import { loadProject, recordTakesPath, songNamed, songOfPkg, type LoadedProject,
+ import { inputEntrySchema, recordTakesOrder, recordTakesSchema, type InputEntry, type RecordedTake } from '../schema/index.js';
+ import { formatNotesFile, notesFromMessages, type CapturedMessage, type TimedNotes } from '../schema/notes.js';
+ import { entryTick } from '../time/notes.js';
+-import { MeterMap, TempoMap } from '../time/tempo.js';
++import { MeterMap, musicalPosition, TempoMap } from '../time/tempo.js';
+ import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
+ import { appendLedgerRow, openLedger } from './import.js';
+ import { songAtDir, songDirOfPath } from './transport.js';
+@@ -166,16 +166,6 @@ export function readTransaction(root: string, id: string): AnyTake {
+   return take;
+ }
+ 
+-function musicalPosition(meter: MeterMap, ticks: number): number[] {
+-  const parts = meter
+-    .format(Math.max(0, ticks))
+-    .split('.')
+-    .map((p) => Number(p));
+-  // [17, 1, 1] is bar 17, which the array form spells [17].
+-  while (parts.length > 1 && parts[parts.length - 1] === 1) parts.pop();
+-  return parts;
+-}
+-
+ // What every take shares on its way into the project, whatever it holds:
+ // the checks, the node it lands in, the ledger it pins in, and where it
+ // sits on the recording track.
+diff --git a/src/package/read.test.ts b/src/package/read.test.ts
+index d1f8ebf5..3d0528e6 100644
+--- a/src/package/read.test.ts
++++ b/src/package/read.test.ts
+@@ -408,6 +408,36 @@ describe('reading a song package', () => {
+     ]);
+   });
+ 
++  it("places a part anchored to its bar by its bar, which a tempo change moves", () => {
++    write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n');
++    take('take-1', 6000, () => 0.25);
++    write('tracks/track-1/track.yaml', 'name: track-1\n');
++    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(6000)}\n`);
++    // `at` is stale, as a write before a tempo change would leave it; the
++    // bar decides.
++    write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [2, 3]\nat: ${f(100)}\nduration: ${f(4000)}\n`);
++    lane('master', 'track-1');
++    // Bar 2, beat 3 at 120 in 4/4 is 6 beats in, 3 s.
++    expect(audio('track-1')[0]).toMatchObject({ at: 144000, duration: 4000 });
++    write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 60\nmeter: { numerator: 4, denominator: 4 }\n');
++    // At 60 the same bar and beat are 6 s in, and the audio isn't stretched.
++    expect(audio('track-1')[0]).toMatchObject({ at: 288000, duration: 4000 });
++  });
++
++  it("warns of a bar the song's meter doesn't have, and plays the part at its at", async () => {
++    write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 120\nmeter: { numerator: 3, denominator: 4 }\n');
++    take('take-1', 6000, () => 0.25);
++    write('tracks/track-1/track.yaml', 'name: track-1\n');
++    write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(6000)}\n`);
++    // Beat 4 was in bar 2 while the meter was 4/4; in 3/4 there's none.
++    write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [2, 4]\nat: ${f(100)}\nduration: ${f(4000)}\n`);
++    lane('master', 'track-1');
++    expect(audio('track-1')[0]).toMatchObject({ at: 100, duration: 4000 });
++    expect(await messages()).toContain(
++      "songs/creek.field/tracks/track-1/parts/p1.yaml: warning: is anchored to bar 2.4, which the song's meter doesn't have, so it plays at its `at`",
++    );
++  });
++
+   it('warns of a loop past the 4096 repetitions the app plays, and plays those', async () => {
+     take('take-1', 100, () => 0.25);
+     write('tracks/track-1/track.yaml', 'name: track-1\n');
+diff --git a/src/package/read.ts b/src/package/read.ts
+index 2e726a0f..c2d185cf 100644
+--- a/src/package/read.ts
++++ b/src/package/read.ts
+@@ -5,7 +5,8 @@ import { isSlug } from '../ids.js';
+ import { SONG_OUTPUT_NAME } from '../labels.js';
+ import { playedWindows, type Audio, type Comp, type Loop, type Pick, type Placement } from './arrangement.js';
+ import { CHANNEL_BANDS, eqInsert, MASTER_BANDS } from './eq.js';
+-import { convertFrames, framesOf } from './flicks.js';
++import { MeterMap, TempoMap, type MeterEvent } from '../time/tempo.js';
++import { convertFrames, FLICKS_PER_SECOND, framesOf } from './flicks.js';
+ 
+ // A song package, the layout the Field app saves a song in (docs/
+ // project-model.md "Song packages"): a folder for each track, a file for
+@@ -181,6 +182,18 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+   const songFlicks = (onSource: string, position: number): number | undefined =>
+     onSource === source && position >= sourceStart && position < sourceEnd ? position - sourceStart : undefined;
+ 
++  // A position in bars, beats, and ticks, as flicks from the song's start,
++  // through the song's one tempo and meter.
++  const barTempo = new TempoMap([{ at: 0, bpm: tempo }], FLICKS_PER_SECOND);
++  const barMeter = new MeterMap([{ at: 0, ...meter } as MeterEvent]);
++  const barFlicks = (position: number[]): number | undefined => {
++    try {
++      return Math.round(barTempo.ticksToSamples(barMeter.positionTicks(position[0]!, position[1] ?? 1, position[2] ?? 1)));
++    } catch {
++      return undefined;
++    }
++  };
++
+   const song: Yaml = {
+     name: songFile['name'],
+     ...(str(songFile['title']) !== undefined ? { title: songFile['title'] } : {}),
+@@ -489,9 +502,18 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+       if (num(data['head']) || num(data['tail'])) warn(file, 'plays a head or a tail past its window, which this Field does not play yet');
+       // The part's window on the song: the addition plays its source from
+       // `sourceStart`, so a part that starts before it still plays from
+-      // where the song begins, and nothing past `sourceEnd` plays.
++      // where the song begins, and nothing past `sourceEnd` plays. A part
++      // anchored to its bar is placed by its bar, which counts from where
++      // the addition starts its bars, and its `at` is only kept in step.
+       if ((str(data['source']) ?? 's1') !== source) continue;
+-      const onSong = (int(data['at']) ?? 0) - sourceStart;
++      const bar = data['anchor'] === 'bar' ? barPosition(data['bar']) : undefined;
++      const atBar = bar !== undefined ? barFlicks(bar) : undefined;
++      // A bar the song's meter doesn't have, say beat 4 after the meter
++      // became 3/4, places nothing, and the part's `at` still does.
++      if (bar !== undefined && atBar === undefined) {
++        warn(file, `is anchored to bar ${bar.join('.')}, which the song's meter doesn't have, so it plays at its \`at\``);
++      }
++      const onSong = atBar ?? (int(data['at']) ?? 0) - sourceStart;
+       const raised = map(data['raised']);
+       const stamp = Date.parse(String(raised['at']));
+       parts.push({
+@@ -581,6 +603,13 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+   }
+ }
+ 
++// A part's `bar`: one to three positive whole numbers, bar, beat, and tick,
++// as musical time spells a position, or undefined for any other value.
++function barPosition(value: unknown): number[] | undefined {
++  if (!Array.isArray(value) || value.length < 1 || value.length > 3) return undefined;
++  return value.every((v) => Number.isSafeInteger(v) && (v as number) >= 1) ? (value as number[]) : undefined;
++}
++
+ // The path audio.yaml's `file` names, relative to its own folder, as a
+ // path in the song: it must stay inside audio/ and end in a file name.
+ function resolveFile(file: string | undefined, id: string): string | undefined {
+diff --git a/src/package/write.test.ts b/src/package/write.test.ts
+index 297340e3..f4ea5964 100644
+--- a/src/package/write.test.ts
++++ b/src/package/write.test.ts
+@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, w
+ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { yamlText } from './write.js';
+ import { daemonBinary } from '../audiod/client.js';
+ import { readWav, writeWavFloat32 } from '../audio/wav.js';
+ import { buildLabels } from '../commands/build.js';
+@@ -155,6 +156,15 @@ describe('field song convert', () => {
+     expect((await check(root)).ok).toBe(true);
+   });
+ 
++  it('anchors a placement in bars to its bar, and one in samples to its time', async () => {
++    await legacySong();
++    convertSong(root, 'creek');
++    const keys = readFileSync(join(root, 'songs/creek.field/tracks/keys/parts/keys-1.yaml'), 'utf8');
++    expect(keys).toMatch(/^source: s1\ncomp: keys-1\nanchor: bar\nbar: \[2\]\nat: /);
++    const kick = readFileSync(join(root, 'songs/creek.field/tracks/kick/parts/kick-1.yaml'), 'utf8');
++    expect(kick).not.toContain('anchor');
++  });
++
+   it("refuses what a package can't hold yet, naming it, and leaves the song as it was", async () => {
+     await source('riff', 1000, () => 0.25);
+     createTrack(root, 'creek', 'keys');
+@@ -263,3 +273,27 @@ describe('field song convert', () => {
+     });
+   });
+ });
++
++describe('yamlText', () => {
++  it("pads a flow map and not a flow list, and leaves text that looks like either as it is", () => {
++    const text = yamlText({
++      title: 'Echo [ far ] { near }',
++      range: [0, 100],
++      raised: { at: '2026-11-04T14:31:00.000Z', device: 'field' },
++      loop: { range: [0, 48000] },
++      tags: ['[ a ]', 'b'],
++    });
++    expect(text).toBe(
++      [
++        'title: Echo [ far ] { near }',
++        'range: [0, 100]',
++        'raised: { at: 2026-11-04T14:31:00.000Z, device: field }',
++        'loop: { range: [0, 48000] }',
++        'tags:',
++        '  - "[ a ]"',
++        '  - b',
++        '',
++      ].join('\n'),
++    );
++  });
++});
+diff --git a/src/package/write.ts b/src/package/write.ts
+index 06c13432..fdd76b07 100644
+--- a/src/package/write.ts
++++ b/src/package/write.ts
+@@ -1,10 +1,10 @@
+-import { createHash } from 'node:crypto';
++import { createHash, randomUUID } from 'node:crypto';
+ import { posix } from 'node:path';
+-import { Document, isPair, isScalar, visit } from 'yaml';
++import { Document, isCollection, isPair, isScalar, Scalar, stringify, visit } from 'yaml';
+ import { SONG_OUTPUT_NAME } from '../labels.js';
+ import type { LoadedProject, LoadedSong } from '../model/project.js';
+ import { isHostedInsert, type Asset, type EqBand, type InputEntry, type Insert, type Track } from '../schema/index.js';
+-import { TempoMap } from '../time/tempo.js';
++import { MeterMap, musicalPosition, TempoMap } from '../time/tempo.js';
+ import { CHANNEL_BANDS } from './eq.js';
+ import { flicksOf } from './flicks.js';
+ 
+@@ -25,7 +25,7 @@ export interface PackageFiles {
+ }
+ 
+ // Keys whose maps and lists the app writes on one line.
+-const FLOW = new Set(['meter', 'range', 'raised', 'loop', 'started']);
++const FLOW = new Set(['meter', 'range', 'raised', 'loop', 'started', 'bar']);
+ 
+ export function yamlText(value: Record<string, unknown>): string {
+   const doc = new Document(value);
+@@ -36,7 +36,23 @@ export function yamlText(value: Record<string, unknown>): string {
+       }
+     },
+   });
+-  return doc.toString({ lineWidth: 0 });
++  // The app pads a flow map, `{ source: s1, at: 0 }`, and not a flow
++  // list, `[0]`, which the stringifier can't tell apart. So each flow list
++  // of scalars stands in the document as a token no text can hold, and is
++  // written unpadded where its token lands.
++  const lists = new Map<string, string>();
++  visit(doc, {
++    Seq(_, seq, path) {
++      const flow = seq.flow === true || path.some((node) => isCollection(node) && node.flow === true);
++      if (!flow || !seq.items.every(isScalar)) return undefined;
++      const token = `list-${randomUUID()}`;
++      lists.set(token, `[${seq.items.map((item) => stringify(item, { lineWidth: 0 }).trimEnd()).join(', ')}]`);
++      return new Scalar(token);
++    },
++  });
++  let text = doc.toString({ lineWidth: 0 });
++  for (const [token, list] of lists) text = text.replace(token, list);
++  return text;
+ }
+ 
+ // The UUID the app gives a song with no identity of its own, made from
+@@ -145,6 +161,7 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+     // A musical window projects at the rate the track renders at, as the
+     // graph projects it.
+     const tempoMap = new TempoMap(time.tempo, rate);
++    const meterMap = new MeterMap(time.meter);
+     files.set(
+       `${folder}/track.yaml`,
+       yamlText({
+@@ -258,6 +275,9 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+         yamlText({
+           source: 's1',
+           comp: id,
++          // A musical placement keeps its bar through a tempo change, so its
++          // part is anchored to it, with `at` kept in step (§9.8).
++          ...(entry.anchor === 'musical' ? { anchor: 'bar', bar: musicalPosition(meterMap, entry.at) } : {}),
+           ...(start !== 0 ? { at: flicks(start) } : {}),
+           duration: flicks(length),
+           ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
+diff --git a/src/time/tempo.ts b/src/time/tempo.ts
+index 8d73bcb6..6eff1039 100644
+--- a/src/time/tempo.ts
++++ b/src/time/tempo.ts
+@@ -271,3 +271,14 @@ export class MeterMap {
+     }
+   }
+ }
++
++// A tick as the array form of musical time spells it: [bar, beat, tick],
++// 1-indexed, with trailing 1s left off, so bar 17's downbeat is [17].
++export function musicalPosition(meter: MeterMap, ticks: number): number[] {
++  const parts = meter
++    .format(Math.max(0, ticks))
++    .split('.')
++    .map((p) => Number(p));
++  while (parts.length > 1 && parts[parts.length - 1] === 1) parts.pop();
++  return parts;
++}

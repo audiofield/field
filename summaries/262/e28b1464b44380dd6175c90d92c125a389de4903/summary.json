@@ -1,0 +1,144 @@
+{
+ "version": 1,
+ "name": "Song package compatibility",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 262,
+  "title": "Anchor a package part to its bar: read its position through the tempo, and write a bar placement as one",
+  "head": "e28b1464b44380dd6175c90d92c125a389de4903",
+  "headRef": "tempo-anchor",
+  "base": "e5a31da659c0c69c40a72e3b01125098a21c9da6",
+  "baseRef": "freeverb",
+  "basePr": 261
+ },
+ "overview": {
+  "summary": [
+   "A clip placed at a musical bar keeps that musical start after a tempo edit. The package now stores <code>anchor: bar</code> and a one-based <code>bar</code> position beside its time value; time-anchored parts keep their moment, and audio is not stretched.",
+   "The converter writes those anchors for musical placements, and the reader uses them to calculate placement through the song’s tempo and meter. The change also shares musical-position formatting with recording and adjusts YAML flow-list spacing."
+  ],
+  "cards": [
+   {
+    "id": "timing",
+    "title": "Which value decides the start",
+    "html": "<ul class=\"tight\"><li><code>anchor: bar</code>: the musical <code>bar</code> wins over a stale <code>at</code>.</li><li>Time anchoring: the stored time remains authoritative.</li><li>A tempo change moves the musical start without stretching the audio.</li></ul>"
+   },
+   {
+    "id": "validation",
+    "title": "Review results",
+    "html": "<p>All 143 focused tests passed without skips, including native package/live rendering and the updated base’s hash boundary cases. Both earlier failures remain fixed: invalid meter positions warn on their part file and fall back to <code>at</code>; list spacing preserves scalar text.</p><p>The CLI build, typecheck, project-plan validation, and whitespace checks passed. The full suite and physical hardware were not exercised.</p>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "contract",
+   "title": "Define a part’s tempo anchor",
+   "kicker": "A musical start follows the grid while the audio keeps its duration.",
+   "intro": [
+    "The living model documents the two choices a package part can make. A bar position uses one-based bar, beat, and tick coordinates; the time field remains available to readers that only understand time."
+   ],
+   "checks": [
+    {
+     "kind": "context",
+     "text": "The reader still supports one plain time addition. This change implements bar anchoring within that existing time model."
+    }
+   ],
+   "files": [
+    {
+     "path": "docs/project-model.md",
+     "note": "Read the new anchor description beside the existing package extensions.",
+     "checks": []
+    }
+   ]
+  },
+  {
+   "id": "positions",
+   "title": "Share musical-position spelling",
+   "kicker": "Recording and conversion use the same compact array form.",
+   "intro": [
+    "The existing recording helper moves into the time module so a tick position can be written as <code>[bar, beat, tick]</code>, omitting trailing ones. Recording imports that helper without changing its placement logic."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "Read all helper callers and ran the landing and tempo tests; the extraction preserves the previous recording behavior."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/time/tempo.ts",
+     "note": "The helper uses the existing meter map to convert ticks into ordinal musical coordinates.",
+     "checks": []
+    },
+    {
+     "path": "src/commands/land.ts",
+     "note": "The local helper is removed and recording imports the shared function.",
+     "checks": []
+    }
+   ]
+  },
+  {
+   "id": "reader",
+   "title": "Read bar anchors through the grid",
+   "kicker": "A stored bar overrides a stale time position.",
+   "intro": [
+    "For a part anchored to its bar, the package reader converts the musical position through the song’s meter and tempo, then lowers the part through the existing arrangement path. An out-of-meter position now warns on its part file and falls back to the stored time, preserving the reader’s non-throwing boundary."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The added tempo test and native-backed focused suite pass: the musical start moves from 3 seconds to 6 seconds while the 4000-frame duration stays fixed."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/package/read.ts",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 510,
+       "text": "Reran the valid [2, 4] part through a 4/4-to-3/4 meter edit: check returns a warning on this part and keeps loading, using its stored at rather than throwing."
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.test.ts",
+     "note": "The timing regression checks a stale at value at two tempos; the new boundary case checks invalid-meter fallback and its file warning.",
+     "checks": []
+    }
+   ]
+  },
+  {
+   "id": "writer",
+   "title": "Keep musical placements during conversion",
+   "kicker": "Musical entries become bar anchors; absolute entries retain time anchoring.",
+   "intro": [
+    "Conversion adds the musical anchor and compact position to each musical audio placement. The YAML writer formats actual flow sequences without padding while preserving padded maps and scalar values that contain brackets."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The package conversion tests pass for musical and absolute placements, rates, offsets, and native output round trips."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 51,
+       "text": "A valid song titled Echo [ far ] now survives conversion unchanged. The new formatter replaces actual scalar-sequence nodes, leaving scalar text outside those nodes untouched."
+      }
+     ]
+    },
+    {
+     "path": "src/package/write.test.ts",
+     "note": "The anchor regression covers musical and sample placements; the formatter regression keeps bracket-like scalar text while checking unpadded flow lists and padded maps.",
+     "checks": []
+    }
+   ]
+  }
+ ]
+}
