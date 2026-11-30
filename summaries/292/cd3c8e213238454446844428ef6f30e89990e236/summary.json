@@ -1,0 +1,181 @@
+{
+ "version": 1,
+ "name": "Plugin parameter bindings",
+ "project": "plugin-hosting",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 292,
+  "title": "Keep the Field app's param_paths: on hosted inserts, and set a Name#<id> parameter by its id",
+  "head": "cd3c8e213238454446844428ef6f30e89990e236",
+  "headRef": "plugin-param-paths",
+  "base": "a97e5a01748d030a5eb91373dd4a7c11f74c551d",
+  "baseRef": "main"
+ },
+ "overview": {
+  "summary": [
+   "Hosted plugins are external audio effects inserted into a track. Field CLI reads the song packages the Field app writes, but its strict insert schema rejects the app’s <code>param_paths</code> map, which binds parameter keys to Audio Unit key paths.",
+   "This change preserves those maps and marks each bound parameter in the render recipe. The JUCE host cannot resolve key paths, so it uses a bound key’s <code>#&lt;id&gt;</code> when that id exists and skips the key otherwise. Unbound keys retain their normal validation, while an explicit id can survive a changed display name.",
+   "The review at <code>cd3c8e2</code> requests two fixes: inherited object properties must not count as bindings, and the new bound-parameter semantics need version guards against existing daemons. One additional suggestion keeps the exported live-session validator aligned with the new wire form."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Terms used on this page",
+    "html": "<ul class=\"tight\"><li><b>Parameter id:</b> the identifier the plugin host exposes for a knob; an Audio Unit exposes its numeric address.</li><li><b>Key path:</b> the Audio Unit parameter’s hierarchical identity, recorded by the app but unavailable through this host’s API.</li><li><b>Bound key:</b> a <code>params</code> key listed in <code>param_paths</code>.</li><li><b>Inventory:</b> the machine-local scan of installed plugins and their parameters.</li><li><b>Action key:</b> the hash of a render recipe used to find cached audio.</li></ul>"
+   },
+   {
+    "id": "validation",
+    "title": "Checks and runtime controls",
+    "html": "<ul class=\"tight\"><li><b>Build and checks:</b> the native build, TypeScript check, and project-plan check pass.</li><li><b>Focused tests:</b> 572 tests pass; all 46 plugin tests pass again after restoring temporary controls.</li><li><b>Regression sensitivity:</b> five new or changed tests fail against the exact base for the intended schema and parameter-resolution differences.</li><li><b>Audio controls:</b> the flagged cases change a requested +6 dB gain to unity, or let an old daemon apply +6 dB where the new recipe skips the key.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "contract",
+   "title": "Accept the app’s binding map",
+   "kicker": "The insert format keeps key-path metadata beside authored parameter values.",
+   "intro": [
+    "A hosted insert holds <code>params</code>, a map from parameter keys to values. The app adds <code>param_paths</code>, a map from those same keys to Audio Unit key paths, so a key’s identity can outlast a change in the plugin’s parameter addresses.",
+    "The schema accepts nonempty path strings and keeps this metadata on the insert. The existing package reader and writer already preserve hosted-insert fields; accepting the map lets that path complete instead of rejecting the song."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/schema/effects.ts",
+     "note": "Accepts the path map and places it beside params in the insert’s key order.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 148,
+       "text": "The package round-trip test passes with the map intact; the same test fails against the base schema with an unrecognized param_paths key."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "translation",
+   "title": "Mark bindings and validate ids",
+   "kicker": "The shared render recipe carries binding membership and omits path strings.",
+   "intro": [
+    "The render recipe is the input to the action key, the hash used to find cached audio. Bound parameters now remain in that recipe with <code>bound: true</code>; their path strings stay in the package because the current host cannot use them.",
+    "Validation reads the local inventory, the scan of installed plugins, when one exists. A bound key with a known id uses that id without comparing its display name; an unresolved bound key produces a warning. An unbound explicit id also tolerates a changed display name, but still reports a missing id as an error."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/audio/plugins.ts",
+     "note": "Extends the keyed parameter shape and marks entries whose keys appear in the path map.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 275,
+       "text": "An empty param_paths map still inherits Object.prototype.constructor. For a real plugin parameter named constructor, this lookup wrongly marks the unbound key bound and the daemon skips it, losing the requested +6 dB. Use own-property membership here and in validation."
+      },
+      {
+       "kind": "verify",
+       "text": "Traced the recipe through offline stem execution and live-session compilation: both preserve the bound marker, and the path strings do not enter their wire parameters."
+      }
+     ]
+    },
+    {
+     "path": "src/model/project.ts",
+     "note": "Warns about dangling bindings and distinguishes unresolved bound ids from invalid unbound keys.",
+     "checks": [
+      {
+       "kind": "context",
+       "line": 1259,
+       "text": "This lookup shares the inherited-property defect flagged in the recipe builder. With constructor as an unbound key, validation invents a binding and warns rather than applying the ordinary name lookup."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "daemon",
+   "title": "Apply known ids and skip unresolved bindings",
+   "kicker": "One native parameter applicator serves offline and live processing.",
+   "intro": [
+    "The daemon is the native process that hosts the plugin and produces audio. A parameter marked bound is one whose authored key has a key-path binding; the daemon cannot read that path, so it uses the suffix after the last <code>#</code> as an id. It skips a bound entry with no id or no matching parameter.",
+    "For unbound explicit ids, the display name becomes a label: the host sets the matching id even when its current display name differs. Value conversion, duplicate bare-name refusal, state restoration, and latency checks continue through the existing shared applicator."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "native/audiod/src/hosting.cpp",
+     "note": "Implements bound-key fallback and removes the name-mismatch refusal for explicit ids.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 368,
+       "text": "Render-plan version 12 and live-session version 5 are unchanged. The exact-base daemon accepts the same new-client plan and compiled live session but ignores bound: true: a bound bare Gain key applies +6 dB on that daemon and is skipped on this one. Bump both version guards so an existing daemon refuses the new semantics."
+      },
+      {
+       "kind": "verify",
+       "text": "The renamed-id audio test matches Gain: 6 sample for sample and measures +6 dB above the flat render; the base daemon fails on its former name guard."
+      }
+     ]
+    },
+    {
+     "path": "native/audiod/src/plan.cpp",
+     "note": "Validates an optional bound field on each plugin parameter as a boolean.",
+     "checks": [
+      {
+       "kind": "context",
+       "line": 291,
+       "text": "This validates the flag for new daemons; it does not prevent an existing daemon from accepting the unchanged protocol version and ignoring the field."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "tests-docs",
+   "title": "Pin the behavior in tests and documentation",
+   "kicker": "Regression tests and the hosting decisions explain the fallback and its limits.",
+   "intro": [
+    "The package tests cover preservation of the path map, warnings for unresolved or dangling bindings, and renamed parameter labels. The native fixture is a small plugin built with the project so parameter changes can be checked against real rendered audio.",
+    "The hosting plan records why the current host falls back to ids and what changes when key-path resolution becomes available. The track reference describes the behavior a song author sees. The plan stays in progress; its existing editor-session and platform work remains deferred."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/plugins.test.ts",
+     "note": "Exercises package round trips, bound-key warnings and spec markers, and renamed-id warning severity.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The three new or changed schema/diagnostic cases pass at this head and fail against the exact base for strict-schema or name-mismatch refusals."
+      }
+     ]
+    },
+    {
+     "path": "src/audio/plugin-hosting.test.ts",
+     "note": "Compares renamed-id audio and tests both known and unresolved bound ids.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The renamed-id and bound-key tests pass with the current daemon and fail with the exact-base daemon; the existing plugin tests also pass after the controls are restored."
+      }
+     ]
+    },
+    {
+     "path": "docs/projects/plugin-hosting/readme.md",
+     "note": "Records decisions 14 and 15 for key-path fallback and explicit-id display labels.",
+     "checks": [
+      {
+       "kind": "context",
+       "line": 304,
+       "text": "Decision 14 replaces the earlier skip-all approach because the app binds every parameter it writes; skipping all bindings would lose those knob edits."
+      }
+     ]
+    },
+    {
+     "path": "docs/tracks.md",
+     "note": "Explains param_paths, bound-key fallback, and renamed explicit-id labels for song authors."
+    }
+   ]
+  }
+ ]
+}
