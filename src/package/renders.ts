@@ -7,7 +7,7 @@ import { formatLabel, sharedAssetName } from '../labels.js';
 import type { LoadedProject } from '../model/project.js';
 import type { InputEntry } from '../schema/index.js';
 import { MeterMap, TempoMap } from '../time/tempo.js';
-import { plainTime, yamlNames } from './read.js';
+import { plainTime, playsCarried, yamlNames } from './read.js';
 import { flicksOf } from './flicks.js';
 import { documentText, generatedPlacement, sharedLength, sharedPlacement } from './write.js';
 
@@ -59,7 +59,9 @@ export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]):
         if (!isMap(doc.contents)) continue;
         const part = (doc.toJS() ?? {}) as Record<string, unknown>;
         const raw = part['entry'];
-        if (part['comp'] !== undefined || raw === null || typeof raw !== 'object') {
+        // A render this build didn't make, such as the one a part carries
+        // for notes field-cli can't render, stays as the part names it.
+        if (part['comp'] !== undefined || raw === null || typeof raw !== 'object' || playsCarried(track.data.instrument, part)) {
           if (typeof part['render'] === 'string') named.add(part['render']);
           continue;
         }

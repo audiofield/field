@@ -2,6 +2,8 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node
 import { basename, dirname, join, posix, relative, sep } from 'node:path';
 import { parseDocument } from 'yaml';
 import { readWavHeader } from '../audio/wav.js';
+import { isSuperColliderInstrument } from '../generators/supercollider.js';
+import { sha256FileSync } from '../hash.js';
 import { isSlug } from '../ids.js';
 import { sharedAssetName, SONG_OUTPUT_NAME } from '../labels.js';
 import { labelName } from '../schema/common.js';
@@ -90,7 +92,17 @@ export interface PackageSong {
   tracks: { path: string; data: Record<string, unknown>; origins?: PackageOrigins }[];
   assets: Record<string, unknown>[];
   markers: Record<string, unknown>[];
+  // The render each entry plays in place of its notes, by the gen node
+  // the entry mints, on a track whose instrument field-cli can't run.
+  carried: Map<string, CarriedRender>;
   diagnostics: PackageDiagnostic[];
+}
+
+// A render a part carries, which plays as committed content: its file in
+// the package, renders/<key>.wav, and that file's SHA-256.
+export interface CarriedRender {
+  file: string;
+  sha256: string;
 }
 
 type Yaml = Record<string, unknown>;
@@ -141,21 +153,27 @@ function isThere(abs: string): boolean {
 const PACKAGE_FILE = /^(song\.yaml|app\.yaml|(time|comps|markers|part-deletions)\/[^/]+\.yaml|tracks\/.+\.yaml|audio\/[^/]+\/audio\.yaml)$/;
 
 // The version a song package's files give: the larger of song.yaml's
-// and app.yaml's, as the app reads it. A directory is a package by its
-// name, songs/<name>.field/, so this is undefined for any other directory.
-// A package whose files give no version it can use, such as one whose
-// song.yaml isn't YAML, reads as the newest version, and the reader
-// reports what's wrong with the file.
+// and app.yaml's, as the app reads it, or undefined for a directory that
+// isn't a package. A directory named <name>.field is a package whatever
+// its files say, and one whose files give no version it can use, such as
+// one whose song.yaml isn't YAML, reads as the newest version, and the
+// reader reports what's wrong with the file. Another app can write the
+// same layout under an extension of its own, so a directory under any
+// other extension is a package when its files give version 5 or more. A
+// directory with no extension is never one.
 export function packageVersion(songDirAbs: string): number | undefined {
-  if (!basename(songDirAbs).endsWith(PACKAGE_EXTENSION)) return undefined;
+  const name = basename(songDirAbs);
+  const field = name.endsWith(PACKAGE_EXTENSION);
+  if (!field && posix.extname(name).length < 2) return undefined;
   const own = readYaml(join(songDirAbs, 'song.yaml'))?.['version'];
   const app = readYaml(join(songDirAbs, 'app.yaml'))?.['version'];
   const version = Math.max(typeof own === 'number' ? own : 0, typeof app === 'number' ? app : 0);
-  return version >= FIRST_PACKAGE_VERSION ? version : NEWEST_PACKAGE_VERSION;
+  if (version >= FIRST_PACKAGE_VERSION) return version;
+  return field ? NEWEST_PACKAGE_VERSION : undefined;
 }
 
-// A song package's folder name ends in this, as the model's
-// SESSION_EXTENSION says.
+// The extension the Field app names its song packages with, as the
+// model's SESSION_EXTENSION says.
 const PACKAGE_EXTENSION = '.field';
 
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
@@ -655,15 +673,51 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
   // other, at its `at`, and plays where a stretch plays that: nowhere in a
   // cut, and in doubled bars only the first time, since a generator
   // placed twice would need a second name, and its takes go by its name.
-  const trackGenerated = (trackId: string, rate: number, own: TrackTime | undefined): Yaml[] =>
+  //
+  // On a track whose instrument field-cli can't run, a part that plays
+  // notes plays the render it carries, and one that carries none plays
+  // nothing, muted, as no edit can make it play. Its entry needs no id of
+  // its own, as the app that wrote it doesn't name its renders, so one
+  // with none takes its part's name, which no other part on the track has.
+  const carried = new Map<string, CarriedRender>();
+  const trackGenerated = (trackId: string, rate: number, own: TrackTime | undefined, instrument: string | undefined): Yaml[] =>
     yamlNames(at(`tracks/${trackId}/parts`))
       .filter((id) => winners.get(id) === `tracks/${trackId}/parts/${id}.yaml`)
-      .map((id) => ({ file: `tracks/${trackId}/parts/${id}.yaml`, data: readYaml(at(`tracks/${trackId}/parts/${id}.yaml`)) ?? {} }))
+      .map((id) => ({ id, file: `tracks/${trackId}/parts/${id}.yaml`, data: readYaml(at(`tracks/${trackId}/parts/${id}.yaml`)) ?? {} }))
       .filter(({ data }) => data['comp'] === undefined && Object.keys(map(data['entry'])).length > 0)
-      .flatMap(({ file, data }) => {
-        const entry = map(data['entry']);
+      .flatMap(({ id, file, data }) => {
+        let entry = map(data['entry']);
+        let silent = false;
+        const playsRender = playsCarried(instrument, data);
+        if (playsRender) {
+          if (entry['id'] === undefined && isSlug(id)) entry = { id, ...entry };
+          const render = carriedRender(at, data);
+          if (render !== undefined) {
+            carried.set(entryGenName(trackId, entry), render);
+          } else {
+            warn(file, `plays notes through ${instrument}, which field-cli can't run, and carries no render of them in renders/, so it plays nothing`);
+            entry = { ...entry, mute: true };
+            silent = true;
+          }
+        }
         if (order === undefined) {
-          inputOrigins.set(entry, { kind: 'generated', file });
+          // The app that wrote a carried render places its part, so an
+          // entry that gives no place of its own plays where the part
+          // is: by its bar, when it's anchored to one the song's meter
+          // has, or else by its `at`, for its `duration`. field-cli's own
+          // entries leave out a place at the track's start.
+          if (playsRender && entry['at'] === undefined) {
+            const bar = data['anchor'] === 'bar' ? barPosition(data['bar']) : undefined;
+            const from = (bar !== undefined ? barFlicks(bar) : undefined) ?? (int(data['at']) ?? 0) - sourceStart;
+            const length = int(data['duration']);
+            entry = {
+              ...entry,
+              anchor: 'absolute',
+              at: framesOf(from, rate),
+              ...(length !== undefined ? { duration: framesOf(from + length, rate) - framesOf(from, rate) } : {}),
+            };
+          }
+          inputOrigins.set(entry, silent ? { kind: 'none', file, why: NO_CARRIED_RENDER } : { kind: 'generated', file });
           return [entry];
         }
         // The window on its source, in frames, as the time order plays it:
@@ -682,7 +736,7 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
           lead !== undefined ? (Number(lead.songStart) * FLICKS_PER_SECOND) / rate : (songFlicks(str(data['source']) ?? 's1', from)[0] ?? 0),
           own,
         );
-        const inferred = length === undefined ? renderFacts(at, trackId, data, rate, clock).flicks : undefined;
+        const inferred = length === undefined ? renderFacts(at, trackId, data, rate, clock, instrument).flicks : undefined;
         const end =
           length !== undefined ? framesOf(from + length, rate) : inferred !== undefined ? framesOf(from + inferred, rate) : Number.MAX_SAFE_INTEGER;
         // Stretches that follow on from each other, on the source and in the
@@ -706,7 +760,7 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
         }
         // The span its first piece skips counts the render's own frames,
         // as its offset into it does.
-        const fileRate = renderFacts(at, trackId, data, rate, clock).rate ?? rate;
+        const fileRate = renderFacts(at, trackId, data, rate, clock, instrument).rate ?? rate;
         const skipped = Math.round(((Number(first.sourceStart) - start) * fileRate) / rate) + (int(offset) ?? 0);
         // With no window of its own and nothing after it in the song, it
         // plays its whole render, whatever this build makes of it, so no
@@ -743,7 +797,7 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
     const inserts = channelInserts(at, `tracks/${id}`, false, warn, error, sends, insertOrigins);
     const lanes = lanesOf(id, id);
     const audioInputs = trackAudio(id, rate);
-    const generated = trackGenerated(id, rate, ownTime(record['time']));
+    const generated = trackGenerated(id, rate, ownTime(record['time']), str(record['instrument']));
     out.push({
       path,
       data: {
@@ -799,7 +853,7 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
   }
   markers.sort((a, b) => (a['at'] as number) - (b['at'] as number));
 
-  return { version, song, tracks: out, assets, markers, diagnostics };
+  return { version, song, tracks: out, assets, markers, carried, diagnostics };
 
   // The `audio:` inputs a track's parts make.
   function trackAudio(trackId: string, rate: number): Yaml[] {
@@ -1203,7 +1257,40 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
 // Why a part's clip has no one file an edit could write, each said after
 // the part's file.
 const SEVERAL_RECORDS = "sits on its source in a song whose time has several records, where a clip isn't one place on the source";
+const NO_CARRIED_RENDER = "plays notes through an instrument field-cli can't run, and carries no render of them";
 const LOOPED_PART = 'loops, so it plays as a clip for each repetition';
+
+// Whether a part plays notes through an instrument that isn't a
+// SuperCollider program, such as another app's sample kit, and so plays
+// the render it carries, as the app that wrote it rendered it, since
+// field-cli can't render it again.
+export function playsCarried(instrument: string | undefined, part: Yaml): boolean {
+  return instrument !== undefined && !isSuperColliderInstrument(instrument) && map(part['entry'])['notes'] !== undefined;
+}
+
+// The render a part carries under `render:`, when its file is in the
+// package's renders/.
+function carriedRender(at: (rel: string) => string, part: Yaml): CarriedRender | undefined {
+  const key = renderKey(part);
+  if (key === undefined) return undefined;
+  const file = `renders/${key}.wav`;
+  if (!existsSync(at(file))) return undefined;
+  return { file, sha256: sha256FileSync(at(file)) };
+}
+
+// A part's render key, which names a file in renders/ and nothing
+// outside it.
+function renderKey(part: Yaml): string | undefined {
+  const key = str(part['render']);
+  return key !== undefined && /^[A-Za-z0-9_-]+$/.test(key) ? key : undefined;
+}
+
+// The gen node a part's entry mints on its track, as generatorName names
+// it.
+function entryGenName(track: string, entry: Yaml): string {
+  const id = str(entry['id']);
+  return id !== undefined ? `${track}-${id}` : track;
+}
 const COVERED_PART = 'plays as more than one clip or as only part of one, where another part covers it or its comp switches takes';
 
 const isOne = (f: { numerator: bigint; denominator: bigint }) => f.numerator === f.denominator;
@@ -1268,7 +1355,8 @@ function ownTime(value: unknown): TrackTime | undefined {
 // recipe it was built from and may be older: a chosen variant's file, a
 // SuperCollider render's declared length, or a notes part's own length,
 // through the song's first tempo and meter, since the order isn't built
-// yet. Only where none of those says is the bounced render's length used.
+// yet. Only where none of those says is the bounced render's length used,
+// and a part that plays its carried render goes by that render alone.
 // For a part with no window of its own, it gives how long the part plays:
 // what's left of the render after the entry's read, in flicks.
 function renderFacts(
@@ -1277,10 +1365,11 @@ function renderFacts(
   part: Yaml,
   trackRate: number,
   clock: NotesClock,
+  instrument: string | undefined,
 ): { rate?: number; flicks?: number } {
   const entry = map(part['entry']);
-  const id = str(entry['id']);
-  const name = id !== undefined ? `${track}-${id}` : track;
+  const name = entryGenName(track, entry);
+  const recipe = !playsCarried(instrument, part);
   const header = (rel: string): { frames: number; rate: number } | undefined => {
     try {
       const h = readWavHeader(at(rel));
@@ -1299,7 +1388,7 @@ function renderFacts(
   const seconds = num(map(entry['supercollider'])['duration']);
   if (render === undefined && seconds !== undefined) render = { frames: Math.round(seconds * trackRate), rate: trackRate };
   const notes = str(entry['notes']);
-  if (render === undefined && notes !== undefined) {
+  if (recipe && render === undefined && notes !== undefined) {
     // A notes file with its own rate counts samples; one without counts
     // ticks, through the tempo where the part plays. Its render runs on
     // past the last note for the voices to release.
@@ -1311,7 +1400,7 @@ function renderFacts(
       render = { frames: Math.round((flicks * trackRate) / FLICKS_PER_SECOND), rate: trackRate };
     }
   }
-  if (render === undefined && entry['record'] !== undefined) {
+  if (recipe && render === undefined && entry['record'] !== undefined) {
     // A MIDI take's render starts where the take does, after the part's
     // start: by its ticks through the tempo where the part plays, or, for
     // a take in samples, by its start less its latency. So the part
@@ -1340,9 +1429,8 @@ function renderFacts(
       }
     }
   }
-  // A key names a file in renders/, and nothing outside it.
-  const key = str(part['render']);
-  if (render === undefined && key !== undefined && /^[A-Za-z0-9_-]+$/.test(key)) render = header(`renders/${key}.wav`);
+  const key = renderKey(part);
+  if (render === undefined && key !== undefined) render = header(`renders/${key}.wav`);
   if (render === undefined) return {};
   const read = (int(entry['source_offset']) ?? 0) - (int(entry['slip']) ?? 0);
   return { rate: render.rate, flicks: Math.round((Math.max(0, render.frames - read) * FLICKS_PER_SECOND) / render.rate) };
@@ -1447,7 +1535,9 @@ function timeOrder(
       const start = int(part['at']) ?? 0;
       // A generated part with no window of its own plays its whole render.
       const length =
-        sharedSpan(part, trackRate) ?? int(part['duration']) ?? (part['comp'] === undefined ? renderFacts(at, track, part, trackRate, bound).flicks : undefined);
+        sharedSpan(part, trackRate) ??
+        int(part['duration']) ??
+        (part['comp'] === undefined ? renderFacts(at, track, part, trackRate, bound, str(record['instrument'])).flicks : undefined);
       reach(str(part['source']) ?? 's1', start + (length ?? 0));
     }
   }
