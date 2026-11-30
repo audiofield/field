@@ -251,8 +251,9 @@ hold yet:
   on its receive, or that sends above +6 dB or below -96 dB, the app's
   range;
 - a tempo ramp, and a track's own `time:`;
-- an `audio:` placement that loops, that pans inside its track, that
-  overlaps another on its track, or that plays a shared asset.
+- an `audio:` placement that loops in `overlay` mode or over a file
+  at another rate, that pans inside its track, that overlaps another on
+  its track, or that plays a shared asset.
 
 Field keeps what only it has in keys and files the app reads past:
 
@@ -289,6 +290,9 @@ Field keeps what only it has in keys and files the app reads past:
 - A cable is a send insert at the end of the chain it taps, before
   the first insert for `pre` and after the last for `post`, with one
   receive for each lane that plays its track.
+- A looping `audio:` placement is a part with the app's `loop`,
+  `every` and `fade` in flicks, whose comp holds the rest of the file
+  from the placement's read, so a seam can crossfade into it.
 - An EQ holds `normalize: false`.
 - field-cli's own effects keep their kinds: `limit`, `plate`, `hall`,
   and `freeverb`, field-cli's Freeverb. `effect: reverb` is the Field

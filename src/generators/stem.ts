@@ -302,14 +302,26 @@ export function expandLoop(
     for (let at = start; at < windowEnd; at += interval) bounds.push(at);
   }
 
+  const slotEnd = (k: number) => (k === bounds.length - 1 ? windowEnd : bounds[k + 1]!);
+  // A truncate loop's seam crossfades as the Field app's does: the
+  // repetition before it reads on into its file for the loop's fade, or as
+  // much of it as half the next slot and the rest of the file allow, while
+  // the next fades in. With nothing left of the file to read on into, the
+  // seam dips out and back in; a fade of 0 joins the repetitions with none.
+  const seams = bounds.slice(0, -1).map((slotStart, k) => {
+    const nextSlot = slotEnd(k + 1) - slotEnd(k);
+    const rest = sourceFrames === undefined ? Infinity : sourceFrames - (readOffset + slotEnd(k) - slotStart);
+    return Math.max(0, Math.min(loop.fade, Math.floor(nextSlot / 2), rest));
+  });
   return bounds.map((slotStart, k) => {
     const last = k === bounds.length - 1;
-    const slotEnd = last ? windowEnd : bounds[k + 1]!;
-    // truncate cuts each repetition at its slot; overlay lets it ring to
-    // the window's edge — reads past the source's end are silence, so the
-    // voice ends where its content does, and overlapping voices sum like
-    // any overlapping windows.
-    const repDuration = loop.mode === 'overlay' ? windowEnd - slotStart : slotEnd - slotStart;
+    const into = k > 0 ? seams[k - 1]! : 0;
+    const out = last ? 0 : seams[k]!;
+    // truncate cuts each repetition at its slot, or just past it where it
+    // crossfades into the next; overlay lets it ring to the window's edge —
+    // reads past the source's end are silence, so the voice ends where its
+    // content does, and overlapping voices sum like any overlapping windows.
+    const repDuration = loop.mode === 'overlay' ? windowEnd - slotStart : slotEnd(k) - slotStart + out;
     return {
       start: slotStart,
       duration: repDuration,
@@ -319,12 +331,11 @@ export function expandLoop(
       // loops only became pannable when placement fields went uniform,
       // and a repetition carries whatever the hand-tiled equivalent would.
       ...(entry.pan !== 0 ? { pan: entry.pan } : {}),
-      // Whole-entry fades keep their meaning (first head, window tail);
-      // seams get the loop's click-guard. Overlay voices all end at the
-      // window edge, so the window fade covers whatever is cut there.
-      fade_in: k === 0 ? entry.fade_in : loop.fade,
-      fade_out:
-        loop.mode === 'overlay' ? entry.fade_out : last ? entry.fade_out : loop.fade,
+      // Whole-entry fades keep their meaning (first head, window tail).
+      // Overlay voices all end at the window edge, so the window fade
+      // covers whatever is cut there, and each head fades in by the loop's.
+      fade_in: k === 0 ? entry.fade_in : loop.mode === 'overlay' ? loop.fade : into > 0 ? into : loop.fade,
+      fade_out: loop.mode === 'overlay' || last ? entry.fade_out : out > 0 ? out : loop.fade,
     };
   });
 }

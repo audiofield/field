@@ -229,9 +229,15 @@ re-renders the receiver and whatever consumes it, never the sender.
 An entry's `loop:` map tiles its source to fill the window
 ([projects/clip-looping/readme.md](projects/clip-looping/readme.md)):
 repetitions expand into ordinary placement-plan entries — grid-locked
-via `loop.every`, cut or rung-out per `loop.mode`, seams click-guarded
-by `loop.fade` — so the renderer and action-key format don't know loops
-exist, and a loop hashes identically to its hand-tiled equivalent.
+via `loop.every`, cut or rung-out per `loop.mode` — so the renderer and
+action-key format don't know loops exist, and a loop hashes identically
+to its hand-tiled equivalent. A `truncate` loop's seam crossfades for
+`loop.fade`, as the Field app's loop does: the repetition before it
+reads on into its source for the fade, or as much of it as half the
+next slot and the rest of the source allow, while the next fades in.
+Where nothing of the source is left past the slot, the seam dips out
+and back in instead, and a `fade` of 0 joins the repetitions with no
+fade.
 
 ### `resample` — minted at rate edges
 

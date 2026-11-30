@@ -12,8 +12,9 @@ refusal to write, is built. Every song now moves to the package layout
 `field generate`, and `field choose` write a package in place (step 3).
 Sends read and write as cables (§9.9), and generated parts carry their
 entries and bounce their renders to `renders/` (§9.7). Songs of several
-segments read and write through the full time order (§9.10). Loops,
-time-stretched segments, and `field ui` are next. Every session on the author's devices, ten
+segments read and write through the full time order (§9.10), and
+loops crossfade in both programs and convert (§9.11). Time-stretched
+segments and `field ui` are next. Every session on the author's devices, ten
 at versions 16 and 17, passes `field check` and builds, and three tracks
 match the app's frame counts exactly (§8).
 
@@ -555,3 +556,24 @@ Not yet:
 - **A take recorded into an edited song** is refused before it's
   captured, and one armed before the edit is refused when it lands,
   until landing maps a take's position through the time order.
+
+### 9.11 A loop crossfades at each repeat, in both programs (DECIDED, 2026-11-29, Justin)
+
+field-cli's `truncate` loop dipped at each repeat, fading one repetition
+out and the next in, where the Field app's loop crossfades, reading the
+earlier repetition on into its file. A loop written from one program
+would have sounded different at every seam in the other. Both now play
+the app's rule: a seam crossfades for the loop's `fade`, capped at half
+the next repetition and the rest of the file, and a `fade` of 0 joins
+the repetitions with none. field-cli keeps its 480-sample default, and
+dips only where nothing of the file is left past a slot to crossfade
+into.
+
+So `field song convert` writes a looping placement as a part with the
+app's `loop: {every, fade}` in flicks, whose comp holds the rest of the
+file from the read. It refuses an `overlay` loop, which the app doesn't
+play, a loop over a file at another rate, and a musical `every` that a
+tempo change inside the window would move. Rejected: keeping field-cli's
+dip and refusing loops until the app could play one, which leaves every
+looped song unable to move; and writing the app's crossfade only into
+packages, which would make a song sound different once converted.

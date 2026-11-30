@@ -60,6 +60,13 @@ phrase tiles a section without hand-chained copies.
    out/in dip at each cut; in `overlay` mode each repetition's head fade
    (tails ring out naturally). Whole-clip `fade_in`/`fade_out` keep their
    meaning: the first repetition's head, the window's tail.
+   *Updated 2026-11-29 (Justin):* a `truncate` seam now crossfades as the
+   Field app's loop does, so a loop sounds the same in both and converts
+   into a song package as the app's own loop. The repetition before the
+   seam reads on into its source for `fade`, capped at half the next slot
+   and the rest of the source, while the next fades in. It dips only
+   where nothing of the source is left to read on into
+   (song-packages.md §9.11).
 6. **Looping is placement expansion, not a new render path.** `planTrack`
    expands a looped clip into the same resolved per-repetition entries
    equivalent hand-written clips would produce, so the render code and the
