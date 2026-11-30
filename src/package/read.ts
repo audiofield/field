@@ -7,8 +7,7 @@ import { SONG_OUTPUT_NAME } from '../labels.js';
 import { labelName } from '../schema/common.js';
 import { playedWindows, type Audio, type Comp, type Loop, type Pick, type Placement, type SongSpan } from './arrangement.js';
 import { cableName, SEND_GAIN } from './cable.js';
-import { timeHash } from './write.js';
-import { parseTimeRecord, songOrder, songPieces, type SongOrder, type TimeRecord } from './time.js';
+import { parseTimeRecord, songOrder, songPieces, timeHash, type SongOrder, type TimeRecord } from './time.js';
 import { PPQ, RELEASE_TAIL_SECONDS } from '../constants.js';
 import { CHANNEL_BANDS, eqInsert, MASTER_BANDS } from './eq.js';
 import { MeterMap, TempoMap, type MeterEvent } from '../time/tempo.js';
@@ -226,7 +225,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     : undefined;
   const derive = () =>
     order !== undefined ? songTimeOf(order, { tempo, meter }, warn) : { tempo: [{ at: 0, bpm: tempo }], meter: [{ at: 0, ...meter }] };
-  // Field's exact time, a tempo ramp the app plays as steady stretches,
+  // field-cli's exact time, a tempo ramp the app plays as steady stretches,
   // holds while the time records are the ones it was written beside; once
   // the app edits the time, the records say what plays.
   const exact = map(songFile['time']);
@@ -537,7 +536,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         name: id,
         ...(ownRate !== undefined && ownRate !== songRate ? { rate: ownRate } : {}),
         ...(record['instrument'] !== undefined ? { instrument: record['instrument'] } : {}),
-        // Field's own time on the track, which the app reads past.
+        // field-cli's own time on the track, which the app reads past.
         ...(record['time'] !== undefined ? { time: record['time'] } : {}),
         inserts,
         inputs: [...lanes, ...audioInputs, ...generated],
@@ -725,7 +724,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         warn(file, `is anchored to bar ${bar.join('.')}, which the song's meter doesn't have, so it plays at its \`at\``);
       }
       const onSong = atBar ?? (int(data['at']) ?? 0) - (order === undefined ? sourceStart : 0);
-      // Field's own pan inside the track, which the app plays without.
+      // field-cli's own pan inside the track, which the app plays without.
       if (num(data['pan']) !== undefined && num(data['pan']) !== 0) {
         panOf.set(id, { pan: num(data['pan'])!, law: data['pan_law'] === 'equal_power' ? 'equal_power' : undefined });
       }

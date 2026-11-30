@@ -9,6 +9,7 @@ import { MeterMap, musicalPosition, TempoMap } from '../time/tempo.js';
 import { cableName, SEND_GAIN } from './cable.js';
 import { CHANNEL_BANDS } from './eq.js';
 import { FLICKS_PER_SECOND, flicksOf } from './flicks.js';
+import { timeHash } from './time.js';
 
 // A song written as a song package (song-packages.md §9): the files the
 // Field app reads, holding everything the song's own layout held that the
@@ -546,7 +547,7 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
           ...(entry.mute ? { muted: true } : {}),
           ...(entry.fade_in !== 0 ? { fade_in: entry.fade_in } : {}),
           ...(entry.fade_out !== 0 ? { fade_out: entry.fade_out } : {}),
-          // Field's own pan inside the track, which the app plays without.
+          // field-cli's own pan inside the track, which the app plays without.
           ...(entry.pan !== 0 ? { pan: entry.pan, ...(entry.pan_law !== 'balance' ? { pan_law: entry.pan_law } : {}) } : {}),
           raised: { at: new Date(i).toISOString() },
         }),
@@ -602,12 +603,6 @@ export function generatedPlacement(
     at: start,
     ...(end !== undefined ? { duration: end - start } : {}),
   };
-}
-
-// What a package's time records hold, in id order, as the hash a song's
-// exact time is kept beside.
-export function timeHash(texts: string[]): string {
-  return createHash('sha256').update(texts.join('\0')).digest('hex');
 }
 
 function yaml(text: string): Record<string, unknown> {

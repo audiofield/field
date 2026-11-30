@@ -604,7 +604,7 @@ Rejected: pinning each take in its own row of `takes.yaml`, as a
 generation's variants pin theirs, which works today but leaves MIDI takes
 in a file the app won't read when it learns to play them.
 
-### 9.13 Field's own time beside the app's (2026-11-30)
+### 9.13 field-cli's own time beside the app's (2026-11-29)
 
 The app's time is stretches of steady tempo, so a song's tempo ramp is
 written as its stretches, each at its first tempo, and the song's exact
@@ -617,4 +617,3 @@ that the ramp no longer holds. A track's own `time:` is a key in its
 their times through it, and their parts are anchored to time, since a
 `bar` counts the song's bars. Rejected: refusing a ramp, which left any
 song with one unable to move to the app.
-
