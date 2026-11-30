@@ -1,0 +1,140 @@
+{
+ "version": 1,
+ "name": "Edit package clips",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 277,
+  "title": "Move, split, and trim a song package's clips in field ui, in the file each comes from",
+  "head": "e3c2d4e49f8dcc4238cdc95e76f3db31bba69df8",
+  "headRef": "ui-clips",
+  "base": "8a8910da434240191bdcf07f908ce13abb3c25e2",
+  "baseRef": "song-create",
+  "basePr": 274
+ },
+ "overview": {
+  "summary": [
+   "The timeline in <code>field ui</code> edits the files that make a song. A song package spreads those files across lanes, parts, and comps, so rewriting a track file cannot edit a package clip. This layer connects move, split, and trim gestures to the package file that owns each displayed clip.",
+   "The reader records an origin for each input. The editor uses that origin to run the existing gesture arithmetic on one entry, then writes the result in the owning file's units. A split creates a second lane or part file. A clip without one complete editable file is refused with a reason."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "The files behind a clip",
+    "html": "<ul class=\"tight\"><li><b>Lane:</b> a parent track's placement of a child track, including its level and playback window.</li><li><b>Part:</b> a placement of recorded audio or a generated entry.</li><li><b>Comp:</b> the source arrangement a recorded-audio part plays, including take selections.</li><li><b>Origin:</b> the reader's link from one displayed input to its owning package file.</li><li><b>Flick:</b> the package time unit; 705,600,000 flicks equal one second. The UI measures gestures in session audio frames.</li></ul>"
+   },
+   {
+    "id": "review",
+    "title": "Both review findings are fixed",
+    "html": "<p>The generated-part rate refusal and the audio take-selection handling are verified fixed. A slipped part now keeps selection ranges inside each half's actual played window, so splitting preserves the selected take across both halves.</p><p>At this head, type checking, 122 focused gesture and reader tests, and project-plan validation passed. The retained slipped-part and no-slip reproductions preserve the selected take, and the cross-rate generated-clip reproduction refuses the edit. No finding remains open.</p>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "origins",
+   "title": "Map each input to its file",
+   "kicker": "The reader decides which displayed clips can be edited.",
+   "intro": [
+    "An origin identifies the package file behind an input. A lane points to its lane file, and a generated part points to the file containing its <code>entry:</code>. Recorded audio is editable only when one part plays as one complete window; loops, take switches, and overlapping coverage can make that mapping ambiguous.",
+    "For an editable audio part, the origin also records the reader's placement in track frames. The shared grid uses the song's actual tempo and meter, including a retained tempo ramp, so a bar-anchored part can be written where the reader places it."
+   ],
+   "checks": [
+    {
+     "kind": "context",
+     "text": "Parts in songs with several time records are refused because a source position can play in several places or nowhere. Lane edits remain available."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/package/read.ts",
+     "note": "Records an origin for each input, classifies audio parts by their complete played window, and exposes the song grid used for bar placements."
+    },
+    {
+     "path": "src/package/arrangement.ts",
+     "note": "Exports the existing placement-length calculation so origin classification uses the same length as playback."
+    }
+   ]
+  },
+  {
+   "id": "edits",
+   "title": "Write gestures through package files",
+   "kicker": "Reuse the existing arithmetic, then serialize in each file's units.",
+   "intro": [
+    "A lane stores its window directly. A generated part stores an entry that the generator renders. An audio part places a comp, so its gesture runs on a temporary absolute entry and its changed edges are written back in flicks. Each split chooses a fresh file identity, and a generated split also assigns a new entry id for its render. The editor now refuses edits to both audio and generated parts on a track at another rate than the session.",
+    "The socket handlers resolve the current track and check its fingerprint before editing. They pass all changed files through the existing write-and-reload guard, which restores the files if the loader reports a new error. Audio-part edits move explicit take-selection ranges with a move and clip them to each split or trimmed window. Those clipping bounds include the part's slip, which shifts where its audio plays."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/ui-package.ts",
+     "note": "Implements package clip edits, refuses cross-rate generated parts, and updates explicit take-selection ranges with edited audio windows.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 76,
+       "text": "The retained reproduction with a 44.1 kHz generated notes track in a 48 kHz session refuses the edit. The focused UI tests cover split, move, and front-trim refusal while preserving the file."
+      },
+      {
+       "kind": "verify",
+       "line": 351,
+       "text": "The retained slipped-part reproduction now writes selection ranges of 0.5–1.5 seconds and 1.5–2.5 seconds for the two played halves, preserving the selected take throughout. The new UI regression also checks which take plays after a split, a move, and a front trim."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/ui.ts",
+     "note": "Routes package clip gestures to the package editor and writes all returned files through the stale-view and reload guards.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Read the gesture dispatch, track fingerprint comparison, serialized write queue, and restoration path to confirm package edits use the existing write guard."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "checks",
+   "title": "Cover round trips and describe limits",
+   "kicker": "Tests check written files and the loaded playback windows.",
+   "intro": [
+    "The clip-edit fixtures exercise lanes, audio parts placed by time or by bar, and generated notes parts. They check move, split, and both trims by reading the package back, and cover refusals for clips without a safe file mapping. Regression cases check selected audio parts over a newer competing take, including a slipped part, and generated parts on a track at another rate.",
+    "The living documentation explains which package files each gesture changes and which clips the UI refuses. The project plan records the implemented design while keeping the larger song-packages project in progress."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "At the reviewed head, pnpm typecheck passed; pnpm vitest run src/commands/ui.test.ts src/commands/ui-edits.test.ts src/package/read.test.ts src/package/edit.test.ts passed all 122 tests with matching native inputs and null audio output; project check reported valid plans."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/commands/ui.test.ts",
+     "note": "Adds package round-trip gesture tests, including slipped take-selection splits, moves, trims, and cross-rate generated-part refusal.",
+     "collapsed": true
+    },
+    {
+     "path": "src/package/edit.test.ts",
+     "note": "Updates the existing origin assertion to the structured lane-origin shape.",
+     "collapsed": true
+    },
+    {
+     "path": "docs/cli.md",
+     "note": "Explains that package gestures write the owning lane or part file.",
+     "collapsed": true
+    },
+    {
+     "path": "docs/project-model.md",
+     "note": "Lists supported edits and explains that take-selection ranges follow the played window, including slip.",
+     "collapsed": true
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Records the clip-edit design, slip-aware selection-range handling, and rate refusals.",
+     "collapsed": true
+    }
+   ]
+  }
+ ]
+}

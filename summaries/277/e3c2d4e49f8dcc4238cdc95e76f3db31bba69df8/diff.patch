@@ -1,0 +1,1470 @@
+diff --git a/docs/cli.md b/docs/cli.md
+index 6f601d7b..c836d296 100644
+--- a/docs/cli.md
++++ b/docs/cli.md
+@@ -338,6 +338,14 @@ as it picks up an edit you make in an editor. Solo is the exception: it
+ changes what you hear and writes nothing. Ctrl-c, or closing the window,
+ stops the transport and ends the session.
+ 
++In a song package, each gesture writes the package file the Field app
++keeps that thing in. A lane's level and window go in its lane file, a
++clip in its part's file, and an effect in its insert's file. Splitting a
++clip writes a second lane or part file beside the first. The window
++refuses, and says why, a clip that isn't exactly one file, such as a
++part that loops or that another part covers.
++[Song packages](project-model.md#song-packages) lists what it edits.
++
+ The window is a web client served by `field` itself from `ui/dist`,
+ which `./install.sh` and `field upgrade cli` build with the CLI. When the
+ build is missing, `field ui` refuses and names `field upgrade cli`, or on
+diff --git a/docs/project-model.md b/docs/project-model.md
+index f0abcb21..44771e46 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -365,8 +365,36 @@ stays as it was:
+   file, keeping each file's other keys and comments. An insert it adds
+   goes at the end of the chain, ahead of the lane's fader and pan, and
+   one it removes takes its file with it. A write that would add an error
+-  is put back. It doesn't yet move, split, or stretch a clip, or edit an
+-  EQ, a level insert, or a plugin in a package, and it says so.
++  is put back. It doesn't yet edit an EQ, a level insert, or a plugin in
++  a package, and it says so.
++- **`field ui`** moves, splits, and trims a package's clips in the file
++  each comes from (song-packages.md §9.14):
++  - A lane's window, its `at`, `duration`, `source_offset`, and fades,
++    in its lane file, spelled as the file spells it. A split's second
++    half is a lane file of its own, `<child>.2.yaml`, that says
++    `track: <child>` and keeps the first's level, pan, and place.
++  - An audio part's `at`, `duration`, and `source_offset` in flicks, and
++    its fades in samples. A part with `anchor: bar` lands on the nearest
++    tick, and its `bar` is set from where it lands, with its `at` kept in
++    step. A split's second half is a part of its own, with a new id,
++    placing the same comp and raised where the first is. The part's
++    `over` ranges, where it is chosen over the parts raised above it,
++    follow the window it plays, its `slip` included: a move moves them,
++    a split gives each half the ones inside it, and a trim keeps the
++    ones inside what's left.
++  - A generated part's `entry:`, edited as a track file's entry, and the
++    `at`, `duration`, and `bar` the Field app places its render with. A
++    split's second half is a part of its own whose entry has an `id` of
++    its own, so its render has a name of its own.
++
++  It refuses, naming why, a clip that isn't exactly one file: an audio
++  part that loops, one that another part covers or whose comp switches
++  takes under it, any part in a song whose time has several records, and
++  a lane the output plays a stray track in, which has no lane file. It
++  also refuses what it refuses in a track file: splitting or front-trimming
++  a looped clip or a track at another rate, and any edit to a part, audio
++  or generated, on a track at another rate than the session's. It doesn't split a
++  `generative:` or `record:` entry, whose takes go by its name.
+ 
+ `field fmt` leaves a package's files alone.
+ 
+diff --git a/docs/projects/song-packages/readme.md b/docs/projects/song-packages/readme.md
+index 28af7ff7..10d33026 100644
+--- a/docs/projects/song-packages/readme.md
++++ b/docs/projects/song-packages/readme.md
+@@ -14,12 +14,13 @@ Sends read and write as cables (§9.9), and generated parts carry their
+ entries and bounce their renders to `renders/` (§9.7). Songs of several
+ segments read and write through the full time order (§9.10), and
+ loops crossfade in both programs and convert (§9.11), and `field ui`
+-edits a package's mix. The reader reads field-cli's own keys for a
++edits a package's mix and moves, splits, and trims its clips (§9.14).
++The reader reads field-cli's own keys for a
+ track's own time, a pan inside a track, a tempo ramp, and a MIDI take
+ (§9.13). `field song create` makes a package, and bloom has moved (§9.4
+ step 2). Tests writing their songs as packages, then retiring the old
+-layout with `field song convert` (§9.12), clip edits in `field ui`, and
+-time-stretched segments are next. Every session on the author's devices, ten
++layout with `field song convert` (§9.12), and time-stretched segments
++are next. Every session on the author's devices, ten
+ at versions 16 and 17, passes `field check` and builds, and three tracks
+ match the app's frame counts exactly (§8).
+ 
+@@ -626,3 +627,81 @@ order exists, the reach that sets how far a source plays counts such a
+ part at the slowest tempo and in the longest bars its track holds, so a
+ cut inside its notes still cuts it. A kept tempo ramp places bar-anchored
+ parts as well as notes, in a song of one record as in one of several.
++
++### 9.14 field ui edits a package's clips (2026-11-29)
++
++With the old layout going (§9.12), `field ui` moves, splits, and trims
++a clip in the package file it comes from, so it keeps the clip edits it
++had on a track file. A clip is one of three files, and the reader
++records which in each track's origins, by the clip's place in its
++inputs, as it records each lane's file for the mix:
++
++- **A lane** holds field-cli's window on its child, `at`, `duration`,
++  `source_offset`, `slip`, fades, and `loop`, in the entry's own units.
++- **A generated part** holds its entry under `entry:`, which plays as
++  it stands in a song of one time record.
++- **An audio part** is a clip only where it plays as exactly one
++  clip, whole: one window, from the part's own start for its own
++  length. The reader records where it placed the part, in frames at its
++  track's rate. A part that loops, that another part covers, or whose
++  comp switches takes under it plays as several clips or as part of
++  one, and maps to nothing, with the reason.
++
++Each edit runs the arithmetic `field ui` already uses on a track file
++(`applyMove`, `applySplit`, `applyStretch`) on the clip as a one-entry
++track file would hold it, then writes the result back:
++
++- A lane's window keys go back into the lane file as the edit spelled
++  them, so `at: [2]` stays an array and a comment on the line stays.
++- An audio part runs as an absolute entry in frames, from where the
++  reader placed it, and each edge it changes goes back in flicks, so the
++  part reads back at the frame the edit put it on. Its fades stay in
++  samples. A part with `anchor: bar` lands on the nearest tick first, so
++  the arithmetic runs on the grid, and its `bar` is set from where it
++  lands, with `at` kept in step, as §9.8 says a moved bar part is.
++- A generated part's entry is edited as a track file's, and its `at`,
++  `duration`, and `bar` follow from the edited entry, as a build keeps
++  them in step (§9.7).
++
++A split writes its second half as a file of its own. For a lane, that's
++`<child>.<n>.yaml`, the next free `n`, saying `track: <child>`, with the
++first's level, pan, and place. For an audio part, it's a part under a
++fresh id that places the same comp, keeps the first's `raised`, so it
++plays over and under what the first does, and drops `relocated`, since
++it never moved. Each half keeps the `over` ranges inside the window it
++plays, which a part's `slip` moves as it moves the part's audio, since a range the first kept past the cut would choose it where it no
++longer plays, and the parts raised above it would play there instead of
++the second half; a move moves the ranges with the part, and a trim keeps
++those inside what's left. For a generated part, it's a part whose entry has an
++`id` of its own, `part-2` or the first's id and `-2`, because each
++generator entry needs a name for its render. A fresh part id is one no
++part, comp, or erasure in the song holds.
++
++The stale guard is the one the mix uses: a gesture carries the track's
++fingerprint, which covers its lane and part files and the origins, and
++a stale one refreshes the view instead of writing. As for the mix, a
++write that adds an error is put back.
++
++`field ui` refuses, naming why, rather than guess:
++
++- **A part in a song of several time records,** whose `at` is a
++  position on its source, which the song may play anywhere, more than
++  once, or nowhere. Lanes still edit there.
++- **An audio part that loops,** which plays as a clip for each
++  repetition.
++- **An audio part another part covers,** or whose comp switches takes
++  under it, which plays as more than one clip or as part of one.
++- **A lane the output plays a stray track in,** which has no lane file
++  to write.
++- **What a track file refuses:** splitting or front-trimming a looped
++  clip, or a lane placing a track at another rate.
++- **Any edit to a part on a track at another rate** than the session's,
++  audio or generated, whose frames, and a generated entry's samples and
++  render, the view's samples don't count.
++- **Splitting a `generative:` or `record:` entry,** whose takes go by
++  its name, so its second half would have none.
++
++Rejected: rewriting a part's comp to move or cut what it plays, which
++the app shows as a different take; and editing the part behind a clip
++that plays only some of it, which would move audio the gesture didn't
++touch.
+diff --git a/src/commands/ui-package.ts b/src/commands/ui-package.ts
+new file mode 100644
+index 00000000..91c5c44c
+--- /dev/null
++++ b/src/commands/ui-package.ts
+@@ -0,0 +1,405 @@
++import { randomUUID } from 'node:crypto';
++import { existsSync, readdirSync, readFileSync } from 'node:fs';
++import { basename, dirname, join } from 'node:path';
++import { type Document, isMap, isNode, isScalar, isSeq, parseDocument, Scalar, visit, type YAMLMap } from 'yaml';
++import { generatorName, mintsGenerator } from '../generators/stem.js';
++import type { LoadedFile, LoadedSong } from '../model/project.js';
++import { flicksOf, framesOf } from '../package/flicks.js';
++import { LANE_WINDOW, partGrid, yamlNames, type InputOrigin } from '../package/read.js';
++import { generatedPlacement } from '../package/write.js';
++import { inputEntrySchema, type InputEntry, type Track } from '../schema/index.js';
++import { MeterMap, musicalPosition, TempoMap } from '../time/tempo.js';
++import { applyMove, applySplit, applyStretch, type EditOutcome } from './ui-edits.js';
++
++// `field ui`'s clip edits on a song package (song-packages.md §9.14). A
++// clip there is one of three files: a lane holding field-cli's window on
++// its child, a generated part holding its entry, or an audio part placing
++// a comp. Each edit runs ui-edits.ts's own arithmetic on the clip as a
++// one-entry track file would hold it, then writes the result back into
++// the file it came from, in that file's units, and a split writes its
++// second half as a file of its own. A clip that isn't exactly one file is
++// refused, naming why, rather than guessed at.
++
++export type ClipGesture =
++  | { op: 'move'; delta: number }
++  | { op: 'split'; offset: number }
++  | { op: 'stretch'; edge: 'start' | 'end'; offset: number };
++
++// The files to write, by absolute path, each with its whole new text.
++export type ClipOutcome = { ok: true; files: Map<string, string> } | { ok: false; message: string; refresh?: boolean };
++
++export interface PackageClip {
++  songDir: string; // absolute
++  song: LoadedSong;
++  owner: LoadedFile<Track>;
++  index: number;
++  origin: InputOrigin | undefined;
++  // The owner's tempo and meter at the session's rate, which the view
++  // measured the gesture by.
++  clock: { tempo: TempoMap; meter: MeterMap };
++  rate: number; // the session's
++}
++
++const refuse = (message: string): ClipOutcome => ({ ok: false, message: `not written: ${message}` });
++
++export function editPackageClip(clip: PackageClip, gesture: ClipGesture): ClipOutcome {
++  const entry = clip.owner.data.inputs[clip.index];
++  if (entry === undefined) return { ok: false, message: `no input ${clip.index} — refreshed`, refresh: true };
++  const { origin } = clip;
++  if (origin === undefined) {
++    return refuse(
++      entry.track !== undefined
++        ? `${entry.track} plays on the output with no lane file of its own, which the UI doesn't write yet`
++        : `input ${clip.index} has no file of its own in the song package`,
++    );
++  }
++  if (origin.kind === 'none') return refuse(`${origin.file} ${origin.why}, and the UI edits a part only where it plays as one clip`);
++
++  // The edges that read the source again, a split's cut and a front trim,
++  // refuse what they refuse in a track file: a loop, which tiles from its
++  // window's start, and a source at another rate, whose samples the
++  // session's don't count.
++  const front = gesture.op === 'split' || (gesture.op === 'stretch' && gesture.edge === 'start');
++  const verb = gesture.op === 'split' ? 'split' : 'trimmed';
++  if (front && entry.loop !== undefined) {
++    return gesture.op === 'split'
++      ? { ok: false, message: 'a looped clip cannot be split — remove the loop first' }
++      : { ok: false, message: 'a looped clip cannot be trimmed at the front — remove the loop first' };
++  }
++  const placed = entry.track !== undefined ? clip.song.tracks.find((t) => t.data.name === entry.track) : undefined;
++  if (front && placed?.data.rate !== undefined && placed.data.rate !== clip.rate) {
++    return { ok: false, message: `a cross-rate track cannot be ${verb} yet` };
++  }
++  // A part's frames are its own track's, as a generated entry's samples
++  // and its render's are, which the view's samples count only at the
++  // session's rate.
++  if ((origin.kind === 'part' || origin.kind === 'generated') && clip.owner.data.rate !== undefined && clip.owner.data.rate !== clip.rate) {
++    return { ok: false, message: "a cross-rate track's clips cannot be moved, split, or trimmed yet" };
++  }
++  if (origin.kind === 'lane') return editLane(clip, entry, origin.file, gesture);
++  if (origin.kind === 'generated') return editGenerated(clip, entry, origin.file, gesture);
++  return editPart(clip, origin, gesture);
++}
++
++// The gesture on one entry of a track file's text.
++function run(raw: string, parsed: InputEntry, gesture: ClipGesture, { tempo, meter }: PackageClip['clock']): EditOutcome {
++  if (gesture.op === 'move') return applyMove(raw, 0, parsed, gesture.delta, tempo, meter);
++  if (gesture.op === 'split') return applySplit(raw, 0, parsed, gesture.offset, tempo, meter);
++  return applyStretch(raw, 0, parsed, gesture.edge, gesture.offset, tempo, meter);
++}
++
++// A one-entry track file holding `entry`, each of its keys the node it
++// was spelled as, so the edit keeps a musical array an array.
++function trackText(entry: YAMLMap): string {
++  const doc = parseDocument('inputs: []');
++  doc.addIn(['inputs'], entry);
++  return doc.toString();
++}
++
++// The entries an edit's text holds, as nodes.
++function editedEntries(text: string): YAMLMap[] {
++  const items = (parseDocument(text).get('inputs', true) as { items: unknown[] }).items;
++  return items.filter((item): item is YAMLMap => isMap(item));
++}
++
++// A key set from a node of another document: a scalar over a scalar takes
++// only its value, so a comment on the line stays, and anything else takes
++// the node, a list of scalars on one line as the app writes it.
++function setFrom(doc: Document, key: string, node: unknown): void {
++  const old = doc.get(key, true);
++  if (isScalar(old) && isScalar(node)) {
++    old.value = node.value;
++    return;
++  }
++  if (isSeq(node) && node.items.every(isScalar)) node.flow = true;
++  doc.set(key, isNode(node) ? node.clone() : node);
++}
++
++function setValue(doc: Document, key: string, value: unknown): void {
++  const old = doc.get(key, true);
++  if (isScalar(old) && (value === null || typeof value !== 'object')) old.value = value;
++  else {
++    const node = doc.createNode(value);
++    if (isSeq(node)) node.flow = true;
++    doc.set(key, node);
++  }
++}
++
++// A package file's text, as edit.ts writes one, with a list of scalars on
++// one line unpadded, `[9, 2]`, as the app writes it.
++function fileText(doc: Document): string {
++  const copy = doc.clone();
++  const lists = new Map<string, string>();
++  visit(copy, {
++    Seq(_, seq) {
++      if (seq.flow !== true || seq.items.length === 0 || !seq.items.every(isScalar)) return undefined;
++      const token = `list-${randomUUID()}`;
++      lists.set(token, `[${seq.items.map((item) => String((item as Scalar).value)).join(', ')}]`);
++      const scalar = new Scalar(token);
++      if (seq.comment != null) scalar.comment = seq.comment;
++      return scalar;
++    },
++  });
++  let text = copy.toString({ lineWidth: 0 });
++  for (const [token, list] of lists) text = text.replace(token, list);
++  return text;
++}
++
++// A lane: field-cli's window on its child, in the lane file's own keys,
++// beside the app's level and pan. A split's second half is a lane file of
++// its own, `<child>.<n>.yaml`, saying `track: <child>`, with the first's
++// level, pan, and place.
++function editLane(clip: PackageClip, entry: InputEntry, file: string, gesture: ClipGesture): ClipOutcome {
++  const path = join(clip.songDir, file);
++  const lane = parseDocument(readFileSync(path, 'utf8'));
++  const original = lane.clone();
++  const item = parseDocument(`track: ${entry.track}`).contents as YAMLMap;
++  for (const key of LANE_WINDOW) {
++    const node = lane.get(key, true);
++    if (node !== undefined) item.set(key, isNode(node) ? node.clone() : node);
++  }
++  const result = run(trackText(item), entry, gesture, clip.clock);
++  if (!result.ok) return result;
++  const [first, second] = editedEntries(result.text);
++  const window = (doc: Document, from: YAMLMap) => {
++    for (const key of LANE_WINDOW) {
++      const node = from.get(key, true);
++      if (node === undefined) doc.delete(key);
++      else setFrom(doc, key, node);
++    }
++  };
++  window(lane, first!);
++  const files = new Map([[path, fileText(lane)]]);
++  if (second !== undefined) {
++    window(original, second);
++    original.delete('track');
++    (original.contents as YAMLMap).items.unshift(original.createPair('track', entry.track));
++    const folder = dirname(path);
++    let n = 2;
++    while (existsSync(join(folder, `${entry.track}.${n}.yaml`))) n++;
++    files.set(join(folder, `${entry.track}.${n}.yaml`), fileText(original));
++  }
++  return { ok: true, files };
++}
++
++// A generated part: its entry, edited as a track file's, and the place
++// the Field app plays its render, from the edited entry, as a build keeps
++// it in step. A split's second half is a part of its own holding the rest
++// of the entry under an id of its own, since each generator entry needs a
++// name for its render. A generation or a recording goes by its name, and
++// its second half would have no takes, so neither splits.
++function editGenerated(clip: PackageClip, entry: InputEntry, file: string, gesture: ClipGesture): ClipOutcome {
++  if (gesture.op === 'split' && (entry.generative !== undefined || entry.record !== undefined)) {
++    return refuse(
++      `${file} holds a ${entry.generative !== undefined ? 'generative:' : 'record:'} entry, whose takes go by its name, ` +
++        'so its second half would have none',
++    );
++  }
++  const path = join(clip.songDir, file);
++  const part = parseDocument(readFileSync(path, 'utf8'));
++  const original = part.clone();
++  const node = part.get('entry', true);
++  if (!isMap(node)) return { ok: false, message: `no input ${clip.index} — refreshed`, refresh: true };
++  const result = run(trackText(node.clone() as YAMLMap), entry, gesture, clip.clock);
++  if (!result.ok) return result;
++  const [first, second] = editedEntries(result.text);
++  const place = (doc: Document, edited: YAMLMap): ClipOutcome | undefined => {
++    const parsed = tickEntry(edited, clip.clock.meter);
++    if (parsed === undefined) return refuse(`${file}'s edited entry doesn't resolve`);
++    doc.set('entry', edited);
++    const rate = clip.owner.data.rate ?? clip.song.song?.data.rate ?? clip.rate;
++    const time = clip.song.time;
++    const tempo = new TempoMap(clip.owner.data.time?.tempo ?? time?.tempo ?? [{ at: 0, bpm: 120 }], rate);
++    const meter = new MeterMap(clip.owner.data.time?.meter ?? time?.meter ?? [{ at: 0, numerator: 4, denominator: 4 }]);
++    const placement = generatedPlacement(parsed, tempo, meter, rate);
++    for (const key of ['anchor', 'bar', 'at', 'duration']) {
++      if (placement[key] === undefined) doc.delete(key);
++      else setValue(doc, key, placement[key]);
++    }
++    return undefined;
++  };
++  const refused = place(part, first!);
++  if (refused !== undefined) return refused;
++  const files = new Map([[path, fileText(part)]]);
++  if (second !== undefined) {
++    const ids = new Set(clip.owner.data.inputs.flatMap((e) => (e.id !== undefined ? [e.id] : [])));
++    const tracks = new Set(clip.song.tracks.map((t) => t.data.name));
++    const base = entry.id ?? 'part';
++    let n = 2;
++    while (ids.has(`${base}-${n}`) || tracks.has(`${clip.owner.data.name}-${base}-${n}`)) n++;
++    second.delete('id');
++    second.items.unshift(original.createPair('id', `${base}-${n}`));
++    const placedAgain = place(original, second);
++    if (placedAgain !== undefined) return placedAgain;
++    original.delete('relocated');
++    const name = generatorName({ ...entry, id: `${base}-${n}` }, clip.owner.data.name);
++    files.set(join(dirname(path), `${freshPartId(clip.songDir, name)}.yaml`), fileText(original));
++  }
++  return { ok: true, files };
++}
++
++// An entry as the model holds it, its musical arrays in ticks, for the
++// writer's placement of its render.
++function tickEntry(node: YAMLMap, meter: MeterMap): InputEntry | undefined {
++  const parsed = inputEntrySchema.safeParse(node.toJSON());
++  if (!parsed.success || !mintsGenerator(parsed.data as InputEntry)) return undefined;
++  const e = parsed.data;
++  try {
++    const at = Array.isArray(e.at) ? meter.positionTicks(e.at[0]!, e.at[1], e.at[2]) : e.at;
++    const duration = Array.isArray(e.duration) ? meter.spanTicks(at, e.duration) : e.duration;
++    return { ...e, at, duration, loop: undefined };
++  } catch {
++    return undefined;
++  }
++}
++
++// An audio part: its window on the song in flicks, where it reads its
++// comp from, and its fades in samples. The arithmetic runs on it as an
++// absolute entry in frames at its track's rate, from where the reader
++// placed it, and each changed edge is written back in flicks, so the part
++// reads back at the frame the edit put it on. A part placed by its bar
++// lands on the nearest tick, and its `bar` is set from where it lands,
++// with `at` kept in step, as song-packages.md §9.8 places such a part.
++function editPart(clip: PackageClip, origin: Extract<InputOrigin, { kind: 'part' }>, gesture: ClipGesture): ClipOutcome {
++  const path = join(clip.songDir, origin.file);
++  const part = parseDocument(readFileSync(path, 'utf8'));
++  const original = part.clone();
++  const data = (part.toJS() ?? {}) as Record<string, unknown>;
++  const rate = clip.rate;
++  const grid = partGrid(clip.songDir, clip.song.time!);
++  const int = (v: unknown) => (Number.isSafeInteger(v) ? (v as number) : 0);
++  const fadeIn = Math.max(0, int(data['fade_in']));
++  const fadeOut = Math.max(0, int(data['fade_out']));
++  const start = origin.at + origin.slip;
++
++  // A bar, as the grid counts it, and back to flicks on the song.
++  const barAt = (frames: number): number[] =>
++    musicalPosition(grid.meter, Math.round(grid.tempo.samplesToTicks(flicksOf(Math.max(0, frames), rate))));
++  const barFlicks = (bar: number[]) => Math.round(grid.tempo.ticksToSamples(grid.meter.positionTicks(bar[0]!, bar[1] ?? 1, bar[2] ?? 1)));
++  // Where an edge measured from the window's start lands, on a bar part's
++  // grid, measured the same way.
++  const snap = (offset: number) => (origin.bar ? framesOf(barFlicks(barAt(start + offset - origin.slip)), rate) + origin.slip - start : offset);
++  const snapped: ClipGesture =
++    gesture.op === 'move'
++      ? { op: 'move', delta: snap(gesture.delta) }
++      : gesture.op === 'split'
++        ? { op: 'split', offset: snap(gesture.offset) }
++        : gesture.edge === 'start'
++          ? { ...gesture, offset: snap(gesture.offset) }
++          : gesture;
++
++  const window = {
++    audio: 'part',
++    anchor: 'absolute',
++    at: start,
++    ...(origin.duration !== undefined ? { duration: origin.duration } : {}),
++    source_offset: origin.sourceOffset,
++    fade_in: fadeIn,
++    fade_out: fadeOut,
++  };
++  const parsed = inputEntrySchema.safeParse(window);
++  if (!parsed.success) return refuse(`${origin.file} reads its comp from before the comp starts`);
++  const item = parseDocument(JSON.stringify(window)).contents as YAMLMap;
++  const result = run(trackText(item), parsed.data as InputEntry, snapped, clip.clock);
++  if (!result.ok) return result;
++  const [first, second] = editedEntries(result.text).map((node) => node.toJSON() as Record<string, number | undefined>);
++
++  // Where the reader places the part now, in flicks on the song.
++  const bar = Array.isArray(data['bar']) ? (data['bar'] as number[]) : undefined;
++  const onSong = origin.bar && bar !== undefined ? barFlicks(bar) : int(data['at']) - grid.sourceStart;
++  // Where a half is placed, as flicks on the song, from its start to its
++  // end, open where it has no length.
++  const place = (doc: Document, edited: Record<string, number | undefined>): { from: number; end: number } => {
++    const at = (edited['at'] ?? 0) - origin.slip;
++    let from = onSong;
++    if (at !== origin.at) {
++      if (origin.bar) {
++        const landed = barAt(at);
++        from = barFlicks(landed);
++        setValue(doc, 'bar', landed);
++      } else {
++        from = flicksOf(at, rate);
++      }
++      if (from + grid.sourceStart === 0) doc.delete('at');
++      else setValue(doc, 'at', from + grid.sourceStart);
++    }
++    const duration = edited['duration'];
++    const length = duration === undefined ? undefined : flicksOf(framesOf(from, rate) + duration, rate) - from;
++    if (length === undefined) doc.delete('duration');
++    else setValue(doc, 'duration', length);
++    const read = edited['source_offset'] ?? 0;
++    if (read !== origin.sourceOffset) {
++      if (read === 0) doc.delete('source_offset');
++      else setValue(doc, 'source_offset', flicksOf(read, rate));
++    }
++    for (const [key, was] of [['fade_in', fadeIn], ['fade_out', fadeOut]] as const) {
++      const fade = edited[key] ?? 0;
++      if (fade === was) continue;
++      if (fade === 0) doc.delete(key);
++      else setValue(doc, key, fade);
++    }
++    return { from, end: length === undefined ? Infinity : from + length };
++  };
++  // The ranges where the part is chosen over the parts raised above it
++  // follow its window, on its source like its `at`: a move moves them, a
++  // split gives each half those inside its own window, and a trim keeps
++  // those inside what's left. A range the first half kept past the cut
++  // would choose it where it no longer plays, so the parts above it would
++  // play there instead of the second half.
++  // The ranges are where the part plays, its slip and all, so each half's
++  // are cut to its window moved by the slip, which no edit changes.
++  const ss = grid.sourceStart + int(data['slip']);
++  const placed = place(part, first!);
++  if (gesture.op === 'move') setOver(part, placed.from - onSong, -Infinity, Infinity);
++  else setOver(part, 0, placed.from + ss, placed.end + ss);
++  const files = new Map([[path, fileText(part)]]);
++  if (second !== undefined) {
++    // A part of its own, placing the same comp, raised where the first is,
++    // so it plays over and under what the first does.
++    const half = place(original, second);
++    setOver(original, 0, half.from + ss, half.end + ss);
++    original.delete('relocated');
++    files.set(join(dirname(path), `${freshPartId(clip.songDir, basename(path, '.yaml'))}.yaml`), fileText(original));
++  }
++  return { ok: true, files };
++}
++
++// A part's `over` ranges, each on its source in flicks, moved by `shift`
++// and cut to [lo, hi), each value set on its own node so the file keeps
++// its spelling, and a range left empty dropped.
++function setOver(doc: Document, shift: number, lo: number, hi: number): void {
++  const seq = doc.get('over', true);
++  if (!isSeq(seq)) return;
++  seq.items = seq.items.filter((item) => {
++    if (!isMap(item)) return true;
++    const from = item.get('from', true);
++    const to = item.get('to', true);
++    if (!isScalar(from) || !isScalar(to) || !Number.isSafeInteger(from.value) || !Number.isSafeInteger(to.value)) return true;
++    const a = Math.max(lo, (from.value as number) + shift);
++    const b = Math.min(hi, (to.value as number) + shift);
++    if (a >= b) return false;
++    from.value = a;
++    to.value = b;
++    return true;
++  });
++  if (seq.items.length === 0) doc.delete('over');
++}
++
++// A part id no part, comp, or erasure in the song holds: part ids are one
++// namespace across a song's tracks, an erasure names the id it erases, and
++// field-cli names a comp for its part.
++function freshPartId(songDir: string, base: string): string {
++  const taken = new Set(yamlNames(join(songDir, 'comps')));
++  const tracks = join(songDir, 'tracks');
++  for (const track of existsSync(tracks) ? readdirSync(tracks, { withFileTypes: true }) : []) {
++    if (track.isDirectory()) for (const id of yamlNames(join(tracks, track.name, 'parts'))) taken.add(id);
++  }
++  for (const id of yamlNames(join(songDir, 'part-deletions'))) {
++    const erased = (parseDocument(readFileSync(join(songDir, 'part-deletions', `${id}.yaml`), 'utf8')).toJS() ?? {}) as Record<string, unknown>;
++    if (typeof erased['part'] === 'string') taken.add(erased['part']);
++  }
++  if (!taken.has(base)) return base;
++  let n = 2;
++  while (taken.has(`${base}-${n}`)) n++;
++  return `${base}-${n}`;
++}
+diff --git a/src/commands/ui.test.ts b/src/commands/ui.test.ts
+index 25a273d4..9f3fed4b 100644
+--- a/src/commands/ui.test.ts
++++ b/src/commands/ui.test.ts
+@@ -1,12 +1,21 @@
+-import { mkdtempSync, rmSync } from 'node:fs';
++import { createHash } from 'node:crypto';
++import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+ import { createServer } from 'node:http';
+ import { tmpdir } from 'node:os';
+-import { join } from 'node:path';
+-import { describe, expect, it } from 'vitest';
++import { dirname, join } from 'node:path';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { AudiodClient } from '../audiod/client.js';
++import { writeWavFloat32 } from '../audio/wav.js';
++import { placedWindow } from '../generators/stem.js';
++import { loadProject } from '../model/project.js';
++import { check } from './check.js';
+ import { scaffoldSong } from './create.js';
+ import { init } from './init.js';
++import { TempoMap } from '../time/tempo.js';
++import { timeHash } from '../package/time.js';
+ import { runUi, staticFile } from './ui.js';
++import { editPackageClip, type ClipGesture } from './ui-package.js';
++import { ownerClock } from './ui-timeline.js';
+ 
+ // `field ui` serves the client's build output over loopback HTTP. A request
+ // path resolves inside that directory or not at all.
+@@ -49,3 +58,434 @@ describe('starting field ui', () => {
+     }
+   });
+ });
++
++// `field ui`'s clip edits on a song package: a lane's window, an audio
++// part placed at a time or by its bar, and a generated part, each written
++// back into the file the clip comes from (song-packages.md §9.14).
++
++describe('editing a clip in a song package', () => {
++  const RATE = 48000;
++  const FLICKS = 14700; // a frame at 48 kHz
++  const f = (frames: number) => frames * FLICKS;
++  const BEAT = 24000; // at 120 bpm
++  const BAR = 4 * BEAT;
++  let root: string;
++  let pkg: string;
++
++  beforeEach(() => {
++    root = mkdtempSync(join(tmpdir(), 'field-ui-clips-'));
++    init({ dir: root, name: 'album' });
++    pkg = join(root, 'songs', 'creek.field');
++    write('song.yaml', 'name: creek\nversion: 16\nrate: 48000\n');
++    write('app.yaml', 'version: 16\n');
++    write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 120\n');
++    write('tracks/master/track.yaml', 'name: master\n');
++  });
++
++  afterEach(() => {
++    rmSync(root, { recursive: true, force: true });
++  });
++
++  function write(rel: string, text: string): void {
++    mkdirSync(dirname(join(pkg, rel)), { recursive: true });
++    writeFileSync(join(pkg, rel), text);
++  }
++  const read = (rel: string) => readFileSync(join(pkg, rel), 'utf8');
++
++  // Eight seconds of audio, its comp placing all of it, and a part on
++  // `track` placing that comp.
++  function audioPart(track: string, id: string, part: string): void {
++    const file = join(pkg, 'audio', id, `${id}.wav`);
++    mkdirSync(dirname(file), { recursive: true });
++    writeWavFloat32(file, RATE, [Float32Array.from({ length: 8 * RATE }, (_, i) => (i % 100) / 100)]);
++    const bytes = readFileSync(file);
++    write(
++      `audio/${id}/audio.yaml`,
++      `type: take\nfile: ${id}.wav\nsha256: ${createHash('sha256').update(bytes).digest('hex')}\nbytes: ${bytes.length}\n` +
++        `sample_rate: 48000\nbit_depth: 32\nchannels: 1\nframes: ${8 * RATE}\n`,
++    );
++    write(`comps/${id}.yaml`, `inputs:\n  - audio: ${id}\n    duration: ${f(8 * RATE)}\n`);
++    write(`tracks/${track}/parts/${id}.yaml`, part);
++    write(`tracks/${track}/track.yaml`, `name: ${track}\n`);
++    write(`tracks/master/inputs/${track}.yaml`, 'position: 1\nnumber: 1\n');
++  }
++
++  const song = () => loadProject(root).songs.find((s) => s.name === 'creek')!;
++  // The gesture as field ui hands it over, its files written as field ui
++  // writes them.
++  function edit(track: string, index: number, gesture: ClipGesture) {
++    const loaded = song();
++    const owner = loaded.tracks.find((t) => t.data.name === track)!;
++    const result = editPackageClip(
++      {
++        songDir: pkg,
++        song: loaded,
++        owner,
++        index,
++        origin: loaded.package!.origins!.get(track)!.inputs[index],
++        clock: ownerClock(owner, loaded, RATE),
++        rate: RATE,
++      },
++      gesture,
++    );
++    if (result.ok) {
++      for (const [file, text] of result.files) {
++        mkdirSync(dirname(file), { recursive: true });
++        writeFileSync(file, text);
++      }
++    }
++    return result;
++  }
++  // Each clip of a kind on a track as the song reads back: where it
++  // starts, how long it plays, and where it reads its source from, in
++  // samples.
++  function clips(track: string, kind: 'track' | 'audio' | 'notes') {
++    const loaded = song();
++    const owner = loaded.tracks.find((t) => t.data.name === track)!;
++    const { tempo } = ownerClock(owner, loaded, RATE);
++    return owner.data.inputs
++      .filter((e) => e[kind] !== undefined)
++      .map((e) => {
++        const w = placedWindow(e, tempo);
++        return [w.start, w.duration, e.source_offset];
++      });
++  }
++  const clean = async () => {
++    const result = await check(root);
++    expect(result.diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
++  };
++
++  describe('a lane', () => {
++    beforeEach(() => {
++      write('tracks/bass/track.yaml', 'name: bass\n');
++      write('tracks/master/inputs/bass.yaml', 'position: 1\nnumber: 1\ngain_db: -3\nat: [2] # the verse\nduration: [2]\n');
++    });
++
++    it("moves its window, keeping the lane's spelling and comment", async () => {
++      expect(edit('master', 0, { op: 'move', delta: BAR }).ok).toBe(true);
++      expect(read('tracks/master/inputs/bass.yaml')).toBe('position: 1\nnumber: 1\ngain_db: -3\nat: [3] # the verse\nduration: [2]\n');
++      expect(clips('master', 'track')).toEqual([[2 * BAR, 2 * BAR, 0]]);
++      await clean();
++    });
++
++    it('splits into a second lane file naming its child, which reads on where the first stops', async () => {
++      expect(edit('master', 0, { op: 'split', offset: BAR }).ok).toBe(true);
++      expect(read('tracks/master/inputs/bass.yaml')).toBe('position: 1\nnumber: 1\ngain_db: -3\nat: [2] # the verse\nduration: [1]\n');
++      expect(read('tracks/master/inputs/bass.2.yaml')).toBe(
++        'track: bass\nposition: 1\nnumber: 1\ngain_db: -3\nat: [3] # the verse\nduration: [1]\nsource_offset: 96000\n',
++      );
++      expect(clips('master', 'track')).toEqual([
++        [BAR, BAR, 0],
++        [2 * BAR, BAR, BAR],
++      ]);
++      expect(song().tracks.find((t) => t.data.name === 'master')!.data.inputs.map((e) => e.gain_db)).toEqual([-3, -3]);
++      await clean();
++    });
++
++    it('trims its front and its end', async () => {
++      expect(edit('master', 0, { op: 'stretch', edge: 'start', offset: BEAT }).ok).toBe(true);
++      expect(clips('master', 'track')).toEqual([[BAR + BEAT, 2 * BAR - BEAT, BEAT]]);
++      expect(edit('master', 0, { op: 'stretch', edge: 'end', offset: BAR }).ok).toBe(true);
++      expect(clips('master', 'track')).toEqual([[BAR + BEAT, BAR, BEAT]]);
++      await clean();
++    });
++
++    it('refuses to split or front-trim a looped lane, or one placing a track at another rate', () => {
++      write('tracks/master/inputs/bass.yaml', 'position: 1\nat: [2]\nduration: [2]\nloop: { every: [1] }\n');
++      expect(edit('master', 0, { op: 'split', offset: BAR })).toEqual({ ok: false, message: 'a looped clip cannot be split — remove the loop first' });
++      expect(edit('master', 0, { op: 'stretch', edge: 'start', offset: BEAT })).toEqual({
++        ok: false,
++        message: 'a looped clip cannot be trimmed at the front — remove the loop first',
++      });
++      write('tracks/master/inputs/bass.yaml', 'position: 1\nat: [2]\nduration: [2]\n');
++      write('tracks/bass/track.yaml', 'name: bass\nrate: 44100\n');
++      expect(edit('master', 0, { op: 'split', offset: BAR })).toEqual({ ok: false, message: 'a cross-rate track cannot be split yet' });
++    });
++
++    it('refuses a lane the output plays a stray track in, which has no file', () => {
++      write('tracks/keys/track.yaml', 'name: keys\n');
++      expect(edit('master', 1, { op: 'move', delta: BAR })).toEqual({
++        ok: false,
++        message: "not written: keys plays on the output with no lane file of its own, which the UI doesn't write yet",
++      });
++    });
++  });
++
++  describe('an audio part at a time', () => {
++    beforeEach(() => {
++      audioPart(
++        'vox',
++        'take-1',
++        `comp: take-1\nat: ${f(BAR)}\nduration: ${f(2 * BAR)}\nsource_offset: ${f(BEAT)}\nfade_in: 480\nfade_out: 960\nraised: { at: 2026-11-04T14:30:00.000Z }\n`,
++      );
++    });
++
++    it('moves it in flicks', async () => {
++      expect(clips('vox', 'audio')).toEqual([[BAR, 2 * BAR, BEAT]]);
++      expect(edit('vox', 0, { op: 'move', delta: BEAT + 7 }).ok).toBe(true);
++      expect(read('tracks/vox/parts/take-1.yaml')).toContain(`at: ${f(BAR + BEAT + 7)}\nduration: ${f(2 * BAR)}\n`);
++      expect(clips('vox', 'audio')).toEqual([[BAR + BEAT + 7, 2 * BAR, BEAT]]);
++      await clean();
++    });
++
++    it('splits into a second part placing the same comp, raised where the first is', async () => {
++      expect(edit('vox', 0, { op: 'split', offset: BAR }).ok).toBe(true);
++      expect(read('tracks/vox/parts/take-1.yaml')).toBe(
++        `comp: take-1\nat: ${f(BAR)}\nduration: ${f(BAR)}\nsource_offset: ${f(BEAT)}\nfade_in: 480\nraised: { at: 2026-11-04T14:30:00.000Z }\n`,
++      );
++      expect(read('tracks/vox/parts/take-1-2.yaml')).toBe(
++        `comp: take-1\nat: ${f(2 * BAR)}\nduration: ${f(BAR)}\nsource_offset: ${f(BAR + BEAT)}\nfade_out: 960\nraised: { at: 2026-11-04T14:30:00.000Z }\n`,
++      );
++      expect(clips('vox', 'audio')).toEqual([
++        [BAR, BAR, BEAT],
++        [2 * BAR, BAR, BAR + BEAT],
++      ]);
++      await clean();
++    });
++
++    it('trims its front and its end', async () => {
++      expect(edit('vox', 0, { op: 'stretch', edge: 'start', offset: BEAT }).ok).toBe(true);
++      expect(clips('vox', 'audio')).toEqual([[BAR + BEAT, 2 * BAR - BEAT, 2 * BEAT]]);
++      expect(edit('vox', 0, { op: 'stretch', edge: 'end', offset: BAR }).ok).toBe(true);
++      expect(clips('vox', 'audio')).toEqual([[BAR + BEAT, BAR, 2 * BEAT]]);
++      // A trim under its fades is refused, as in a track file.
++      expect(edit('vox', 0, { op: 'stretch', edge: 'end', offset: 1000 })).toMatchObject({
++        ok: false,
++        message: expect.stringContaining('would outgrow'),
++      });
++      await clean();
++    });
++
++    it('refuses a part that loops, that another part covers, or that sits in a song of several time records', () => {
++      write('tracks/vox/parts/take-1.yaml', `comp: take-1\nduration: ${f(2 * BAR)}\nloop: { every: ${f(BAR)} }\n`);
++      expect(edit('vox', 0, { op: 'move', delta: BEAT })).toEqual({
++        ok: false,
++        message:
++          'not written: tracks/vox/parts/take-1.yaml loops, so it plays as a clip for each repetition, and the UI edits a part only where it plays as one clip',
++      });
++      write('tracks/vox/parts/take-1.yaml', `comp: take-1\nduration: ${f(2 * BAR)}\nraised: { at: 2026-11-04T14:30:00.000Z }\n`);
++      write('tracks/vox/parts/over.yaml', `comp: take-1\nat: ${f(BAR / 2)}\nduration: ${f(BAR / 2)}\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
++      expect(edit('vox', 0, { op: 'move', delta: BEAT })).toMatchObject({
++        ok: false,
++        message: expect.stringContaining(
++          'tracks/vox/parts/take-1.yaml plays as more than one clip or as only part of one, where another part covers it',
++        ),
++      });
++      // The part over it plays whole, so it edits.
++      expect(edit('vox', 1, { op: 'move', delta: BEAT }).ok).toBe(true);
++      rmSync(join(pkg, 'tracks/vox/parts/over.yaml'));
++      write('time/b.yaml', `source: s1\nrange: [${f(BAR)}]\nat: end\ntempo: 120\n`);
++      expect(edit('vox', 0, { op: 'move', delta: BEAT })).toMatchObject({
++        ok: false,
++        message: expect.stringContaining('sits on its source in a song whose time has several records'),
++      });
++    });
++
++    it('splits a part chosen over a newer one, each half chosen over it where it plays', async () => {
++      audioPart('vox', 'take-2', `comp: take-2\nat: ${f(BAR)}\nduration: ${f(2 * BAR)}\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
++      write(
++        'tracks/vox/parts/take-1.yaml',
++        `comp: take-1\nat: ${f(BAR)}\nduration: ${f(2 * BAR)}\nraised: { at: 2026-11-04T14:30:00.000Z }\nover:\n  - from: ${f(BAR)}\n    to: ${f(3 * BAR)}\n`,
++      );
++      const played = () => {
++        const loaded = song();
++        const owner = loaded.tracks.find((t) => t.data.name === 'vox')!;
++        const { tempo } = ownerClock(owner, loaded, RATE);
++        return owner.data.inputs.filter((e) => e.audio !== undefined).map((e) => [e.audio, placedWindow(e, tempo).start, placedWindow(e, tempo).duration]);
++      };
++      expect(played()).toEqual([['take-1', BAR, 2 * BAR]]);
++      expect(edit('vox', 0, { op: 'split', offset: BAR }).ok).toBe(true);
++      expect(read('tracks/vox/parts/take-1.yaml')).toContain(`over:\n  - from: ${f(BAR)}\n    to: ${f(2 * BAR)}\n`);
++      expect(read('tracks/vox/parts/take-1-2.yaml')).toContain(`over:\n  - from: ${f(2 * BAR)}\n    to: ${f(3 * BAR)}\n`);
++      expect(played()).toEqual([
++        ['take-1', BAR, BAR],
++        ['take-1', 2 * BAR, BAR],
++      ]);
++      // Moved, it is still chosen where it plays now.
++      expect(edit('vox', 1, { op: 'move', delta: -BEAT }).ok).toBe(true);
++      expect(read('tracks/vox/parts/take-1-2.yaml')).toContain(`over:\n  - from: ${f(2 * BAR - BEAT)}\n    to: ${f(3 * BAR - BEAT)}\n`);
++      await clean();
++    });
++
++    it('keeps a slipped part chosen where it plays, its slip and all, through a split, a move, and a trim', async () => {
++      // Slipped a beat, the part plays from a bar and a beat for two bars,
++      // and its range says so.
++      audioPart('vox', 'take-2', `comp: take-2\nat: ${f(BAR)}\nduration: ${f(3 * BAR)}\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
++      write(
++        'tracks/vox/parts/take-1.yaml',
++        `comp: take-1\nat: ${f(BAR)}\nduration: ${f(2 * BAR)}\nslip: ${f(BEAT)}\nraised: { at: 2026-11-04T14:30:00.000Z }\n` +
++          `over:\n  - from: ${f(BAR + BEAT)}\n    to: ${f(3 * BAR + BEAT)}\n`,
++      );
++      // The take heard in the middle of each of the twelve beats from bar
++      // 2, clear of the seams' crossfades.
++      const heard = () => {
++        const loaded = song();
++        const owner = loaded.tracks.find((t) => t.data.name === 'vox')!;
++        const { tempo } = ownerClock(owner, loaded, RATE);
++        const windows = owner.data.inputs.filter((e) => e.audio !== undefined).map((e) => ({ audio: e.audio, ...placedWindow(e, tempo) }));
++        return Array.from({ length: 12 }, (_, k) => {
++          const at = BAR + k * BEAT + BEAT / 2;
++          return windows.filter((w) => w.start <= at && at < w.start + w.duration!).map((w) => w.audio).join('+');
++        });
++      };
++      // The input that is take-1's clip starting at `start`.
++      const clip = (start: number) => {
++        const loaded = song();
++        const owner = loaded.tracks.find((t) => t.data.name === 'vox')!;
++        const { tempo } = ownerClock(owner, loaded, RATE);
++        return owner.data.inputs.findIndex((e) => e.audio === 'take-1' && placedWindow(e, tempo).start === start);
++      };
++      const take = (one: number[]) => Array.from({ length: 12 }, (_, k) => (one.includes(k) ? 'take-1' : 'take-2'));
++      const beats = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => from + i);
++      expect(heard()).toEqual(take(beats(1, 9)));
++      expect(edit('vox', clip(BAR + BEAT), { op: 'split', offset: BAR }).ok).toBe(true);
++      expect(read('tracks/vox/parts/take-1.yaml')).toContain(`over:\n  - from: ${f(BAR + BEAT)}\n    to: ${f(2 * BAR + BEAT)}\n`);
++      expect(read('tracks/vox/parts/take-1-2.yaml')).toContain(`over:\n  - from: ${f(2 * BAR + BEAT)}\n    to: ${f(3 * BAR + BEAT)}\n`);
++      expect(heard()).toEqual(take(beats(1, 9)));
++      // The second half moved a beat later is still chosen where it plays
++      // now, and the newer part plays in the beat it left.
++      expect(edit('vox', clip(2 * BAR + BEAT), { op: 'move', delta: BEAT }).ok).toBe(true);
++      expect(read('tracks/vox/parts/take-1-2.yaml')).toContain(`over:\n  - from: ${f(2 * BAR + 2 * BEAT)}\n    to: ${f(3 * BAR + 2 * BEAT)}\n`);
++      expect(heard()).toEqual(take([...beats(1, 5), ...beats(6, 10)]));
++      // The first half trimmed a beat at its front keeps its range where
++      // it still plays.
++      expect(edit('vox', clip(BAR + BEAT), { op: 'stretch', edge: 'start', offset: BEAT }).ok).toBe(true);
++      expect(read('tracks/vox/parts/take-1.yaml')).toContain(`over:\n  - from: ${f(BAR + 2 * BEAT)}\n    to: ${f(2 * BAR + BEAT)}\n`);
++      expect(heard()).toEqual(take([...beats(2, 5), ...beats(6, 10)]));
++      await clean();
++    });
++
++    it("refuses a part on a track at another rate than the session's", () => {
++      write('tracks/vox/track.yaml', 'name: vox\nrate: 44100\n');
++      expect(edit('vox', 0, { op: 'move', delta: BEAT })).toEqual({
++        ok: false,
++        message: "a cross-rate track's clips cannot be moved, split, or trimmed yet",
++      });
++    });
++  });
++
++  describe('an audio part anchored to its bar', () => {
++    beforeEach(() => {
++      audioPart(
++        'vox',
++        'take-1',
++        `comp: take-1\nanchor: bar\nbar: [2]\nat: ${f(BAR)}\nduration: ${f(2 * BAR)}\nraised: { at: 2026-11-04T14:30:00.000Z }\n`,
++      );
++    });
++
++    it('moves it to the tick it lands nearest, setting its bar and keeping its at in step', async () => {
++      expect(edit('vox', 0, { op: 'move', delta: BEAT + 7 }).ok).toBe(true);
++      expect(read('tracks/vox/parts/take-1.yaml')).toBe(
++        `comp: take-1\nanchor: bar\nbar: [2, 2]\nat: ${f(BAR + BEAT)}\nduration: ${f(2 * BAR)}\nraised: { at: 2026-11-04T14:30:00.000Z }\n`,
++      );
++      expect(clips('vox', 'audio')).toEqual([[BAR + BEAT, 2 * BAR, 0]]);
++      await clean();
++    });
++
++    it('moves it by the bars a kept tempo ramp plays, as the reader places it', async () => {
++      // A ramp from 120 to 60 over two bars, kept beside the one record it
++      // was written with.
++      const ramp = { tempo: [{ at: 0, bpm: 120, ramp: 'linear' }, { at: 7680, bpm: 60 }], meter: [{ at: 0, numerator: 4, denominator: 4 }] };
++      write('song.yaml', `name: creek\nversion: 16\nrate: 48000\ntime: ${JSON.stringify(ramp)}\ntime_sha256: ${timeHash([read('time/a.yaml')])}\n`);
++      const map = new TempoMap(ramp.tempo as ConstructorParameters<typeof TempoMap>[0], RATE);
++      const bar2 = Math.round(map.ticksToSamples(3840));
++      const beat2 = Math.round(map.ticksToSamples(4800));
++      expect(clips('vox', 'audio')[0]![0]).toBe(bar2);
++      expect(edit('vox', 0, { op: 'move', delta: beat2 - bar2 }).ok).toBe(true);
++      expect(read('tracks/vox/parts/take-1.yaml')).toContain('bar: [2, 2]\n');
++      expect(clips('vox', 'audio')[0]![0]).toBe(beat2);
++      await clean();
++    });
++
++    it('splits on the grid, the second half placed by its own bar', async () => {
++      expect(edit('vox', 0, { op: 'split', offset: BAR + 5 }).ok).toBe(true);
++      expect(read('tracks/vox/parts/take-1-2.yaml')).toBe(
++        `comp: take-1\nanchor: bar\nbar: [3]\nat: ${f(2 * BAR)}\nduration: ${f(BAR)}\nraised: { at: 2026-11-04T14:30:00.000Z }\nsource_offset: ${f(BAR)}\n`,
++      );
++      expect(clips('vox', 'audio')).toEqual([
++        [BAR, BAR, 0],
++        [2 * BAR, BAR, BAR],
++      ]);
++      await clean();
++    });
++
++    it('trims its front to the grid and its end anywhere', async () => {
++      expect(edit('vox', 0, { op: 'stretch', edge: 'start', offset: 2 * BEAT }).ok).toBe(true);
++      expect(read('tracks/vox/parts/take-1.yaml')).toContain('bar: [2, 3]\n');
++      expect(clips('vox', 'audio')).toEqual([[BAR + 2 * BEAT, 2 * BAR - 2 * BEAT, 2 * BEAT]]);
++      expect(edit('vox', 0, { op: 'stretch', edge: 'end', offset: BAR + 3 }).ok).toBe(true);
++      expect(clips('vox', 'audio')).toEqual([[BAR + 2 * BEAT, BAR + 3, 2 * BEAT]]);
++      await clean();
++    });
++  });
++
++  describe('a generated part', () => {
++    beforeEach(() => {
++      write('tracks/keys/track.yaml', 'name: keys\ninstrument: pad\n');
++      mkdirSync(join(root, 'shared/instruments'), { recursive: true });
++      writeFileSync(join(root, 'shared/instruments/pad.scd'), '// a voice\n');
++      write('tracks/master/inputs/keys.yaml', 'position: 1\n');
++      write('notes/riff.yaml', 'notes:\n  - {at: [1], length: [4], note: C3}\ncontrols: []\nbends: []\n');
++      write(
++        'tracks/keys/parts/keys.yaml',
++        `anchor: bar\nbar: [2]\nat: ${f(BAR)}\nduration: ${f(2 * BAR)}\nentry:\n  notes: riff\n  at: [2]\n  duration: [2]\n`,
++      );
++    });
++
++    it('moves its entry, and the place the app plays its render with it', async () => {
++      expect(edit('keys', 0, { op: 'move', delta: BAR }).ok).toBe(true);
++      expect(read('tracks/keys/parts/keys.yaml')).toBe(
++        `anchor: bar\nbar: [3]\nat: ${f(2 * BAR)}\nduration: ${f(2 * BAR)}\nentry:\n  notes: riff\n  at: [3]\n  duration: [2]\n`,
++      );
++      expect(clips('keys', 'notes')).toEqual([[2 * BAR, 2 * BAR, 0]]);
++      await clean();
++    });
++
++    it('splits into a second part whose entry has an id of its own', async () => {
++      expect(edit('keys', 0, { op: 'split', offset: BAR }).ok).toBe(true);
++      expect(read('tracks/keys/parts/keys-part-2.yaml')).toBe(
++        `anchor: bar\nbar: [3]\nat: ${f(2 * BAR)}\nduration: ${f(BAR)}\nentry:\n  id: part-2\n  notes: riff\n  at: [3]\n  duration: [1]\n  source_offset: ${BAR}\n`,
++      );
++      expect(clips('keys', 'notes')).toEqual([
++        [BAR, BAR, 0],
++        [2 * BAR, BAR, BAR],
++      ]);
++      await clean();
++    });
++
++    it('trims its front and its end', async () => {
++      expect(edit('keys', 0, { op: 'stretch', edge: 'start', offset: BEAT }).ok).toBe(true);
++      expect(clips('keys', 'notes')).toEqual([[BAR + BEAT, 2 * BAR - BEAT, BEAT]]);
++      expect(edit('keys', 0, { op: 'stretch', edge: 'end', offset: BAR }).ok).toBe(true);
++      expect(clips('keys', 'notes')).toEqual([[BAR + BEAT, BAR, BEAT]]);
++      expect(read('tracks/keys/parts/keys.yaml')).toContain(`bar: [2, 2]\nat: ${f(BAR + BEAT)}\nduration: ${f(BAR)}\n`);
++      await clean();
++    });
++
++    it("refuses a generated part on a track at another rate than the session's", () => {
++      write('tracks/keys/track.yaml', 'name: keys\ninstrument: pad\nrate: 44100\n');
++      for (const gesture of [
++        { op: 'split', offset: BAR },
++        { op: 'move', delta: BAR },
++        { op: 'stretch', edge: 'start', offset: BEAT },
++      ] as const) {
++        expect(edit('keys', 0, gesture)).toEqual({ ok: false, message: "a cross-rate track's clips cannot be moved, split, or trimmed yet" });
++      }
++      expect(read('tracks/keys/parts/keys.yaml')).toBe(
++        `anchor: bar\nbar: [2]\nat: ${f(BAR)}\nduration: ${f(2 * BAR)}\nentry:\n  notes: riff\n  at: [2]\n  duration: [2]\n`,
++      );
++    });
++
++    it('refuses to split a generation, whose second half would have no takes', () => {
++      write(
++        'tracks/keys/parts/keys.yaml',
++        `entry:\n  generative: { prompt: pad, duration_seconds: 4 }\n  anchor: absolute\n  duration: ${2 * BAR}\n`,
++      );
++      expect(edit('keys', 0, { op: 'split', offset: BAR })).toEqual({
++        ok: false,
++        message:
++          'not written: tracks/keys/parts/keys.yaml holds a generative: entry, whose takes go by its name, so its second half would have none',
++      });
++    });
++  });
++});
+diff --git a/src/commands/ui.ts b/src/commands/ui.ts
+index 3ffadf4f..7a0f55aa 100644
+--- a/src/commands/ui.ts
++++ b/src/commands/ui.ts
+@@ -1,5 +1,5 @@
+ import { randomBytes, randomUUID } from 'node:crypto';
+-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
++import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+ import { tmpdir } from 'node:os';
+ import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+ import { dirname, extname, join, normalize, sep } from 'node:path';
+@@ -32,6 +32,7 @@ import { ownerClock, projectTimeline } from './ui-timeline.js';
+ import { formatPosition, musicalContext, type MusicalContext } from './transport.js';
+ import { watchLiveSession } from './watch-live.js';
+ import { addPackageInsert, editPackageInsert, editPackageLane, packageChain, removePackageInsert } from '../package/edit.js';
++import { editPackageClip, type ClipGesture } from './ui-package.js';
+ import { packageHolding } from '../package/read.js';
+ import type { Insert } from '../schema/index.js';
+ 
+@@ -468,11 +469,11 @@ export async function runUi(root: string, songName: string, options: UiOptions =
+       socket.send(JSON.stringify({ type: 'error', message: `not written: ${added.message}` }));
+       return false;
+     }
++    // A song package's clips are written through its own files, by
++    // packageClip, never as a track file inside it.
+     const holding = packageHolding(absolute);
+     if (holding !== undefined) {
+-      socket.send(
+-        JSON.stringify({ type: 'error', message: "not written: the UI can't move, split, or stretch a clip in a song package from the Field app yet" }),
+-      );
++      socket.send(JSON.stringify({ type: 'error', message: 'not written: this file is in a song package, which the UI writes through its own files' }));
+       return false;
+     }
+     writeFileSync(absolute, text);
+@@ -571,13 +572,41 @@ export async function runUi(root: string, songName: string, options: UiOptions =
+     }
+     return { project, song, owner, origins, dir: join(root, song.dir) };
+   };
+-  // A clip in a song package is its parts and comps, which the UI can't
+-  // rewrite yet.
+-  const refusePackageClip = (socket: WebSocket): boolean => {
+-    if (mainFile().song.package === undefined) return false;
+-    socket.send(
+-      JSON.stringify({ type: 'error', message: "not written: the UI can't move, split, or stretch a clip in a song package from the Field app yet" }),
++  // A clip in a song package is a lane, a generated part, or an audio
++  // part, each in a file of its own (ui-package.ts), so a move, split, or
++  // stretch writes that file, and a split a second one beside it. True
++  // when the song is a package and the socket has its answer.
++  const packageClip = async (
++    socket: WebSocket,
++    msg: { file?: string | undefined; sha256: string; entry: number },
++    gesture: ClipGesture,
++  ): Promise<boolean> => {
++    const pkg = await packageTrack(socket, msg.file, msg.sha256);
++    if (pkg === undefined) return false;
++    if (pkg === null) return true;
++    const result = editPackageClip(
++      {
++        songDir: pkg.dir,
++        song: pkg.song,
++        owner: pkg.owner,
++        index: msg.entry,
++        origin: pkg.origins.inputs[msg.entry],
++        clock: localMaps(pkg),
++        rate: loaded.sample_rate,
++      },
++      gesture,
+     );
++    if (!result.ok) {
++      socket.send(JSON.stringify({ type: 'error', message: result.message }));
++      if (result.refresh) await pushSnapshot();
++      return true;
++    }
++    await packageWrite(socket, pkg.project, [...result.files.keys()], () => {
++      for (const [file, text] of result.files) {
++        mkdirSync(dirname(file), { recursive: true });
++        writeFileSync(file, text);
++      }
++    });
+     return true;
+   };
+ 
+@@ -585,7 +614,8 @@ export async function runUi(root: string, songName: string, options: UiOptions =
+     const pkg = await packageTrack(socket, msg.file, msg.sha256);
+     if (pkg === null) return;
+     if (pkg !== undefined) {
+-      const lane = pkg.origins.inputs[msg.entry];
++      const origin = pkg.origins.inputs[msg.entry];
++      const lane = origin?.kind === 'lane' ? origin.file : undefined;
+       if (lane === undefined) {
+         socket.send(
+           JSON.stringify({ type: 'error', message: "not written: in a song package, the UI sets a lane's level, pan, and mute, and not a clip's yet" }),
+@@ -616,7 +646,7 @@ export async function runUi(root: string, songName: string, options: UiOptions =
+   };
+ 
+   const handleMove = async (socket: WebSocket, msg: z.infer<typeof moveSchema>) => {
+-    if (refusePackageClip(socket)) return;
++    if (await packageClip(socket, msg, { op: 'move', delta: msg.delta })) return;
+     const resolved = await resolvePlacement(socket, msg);
+     if (resolved === null) return;
+     const { owner, absolute, raw } = resolved;
+@@ -641,7 +671,7 @@ export async function runUi(root: string, songName: string, options: UiOptions =
+   };
+ 
+   const handleSplit = async (socket: WebSocket, msg: z.infer<typeof splitSchema>) => {
+-    if (refusePackageClip(socket)) return;
++    if (await packageClip(socket, msg, { op: 'split', offset: msg.offset })) return;
+     const resolved = await resolvePlacement(socket, msg);
+     if (resolved === null) return;
+     const { owner, absolute, raw } = resolved;
+@@ -674,7 +704,7 @@ export async function runUi(root: string, songName: string, options: UiOptions =
+   };
+ 
+   const handleStretch = async (socket: WebSocket, msg: z.infer<typeof stretchSchema>) => {
+-    if (refusePackageClip(socket)) return;
++    if (await packageClip(socket, msg, { op: 'stretch', edge: msg.edge, offset: msg.offset })) return;
+     const resolved = await resolvePlacement(socket, msg);
+     if (resolved === null) return;
+     const { owner, absolute, raw } = resolved;
+diff --git a/src/package/arrangement.ts b/src/package/arrangement.ts
+index a7993788..e9dee283 100644
+--- a/src/package/arrangement.ts
++++ b/src/package/arrangement.ts
+@@ -122,7 +122,9 @@ function extent(comp: Comp, low: Lowering, seen: Set<string>): number {
+   return end;
+ }
+ 
+-function windowLength(p: Placement, low: Lowering, seen: Set<string> = new Set()): number | undefined {
++// A placement's length in frames: its own duration, or what it reaches of
++// its audio or its comp, or undefined where that isn't in the song.
++export function windowLength(p: Placement, low: Lowering, seen: Set<string> = new Set()): number | undefined {
+   if (p.duration !== undefined) return p.duration;
+   if ('audio' in p.child) return low.audio.get(p.child.audio)?.frames;
+   const comp = low.comps.get(p.child.comp);
+diff --git a/src/package/edit.test.ts b/src/package/edit.test.ts
+index 712287dd..53f9d142 100644
+--- a/src/package/edit.test.ts
++++ b/src/package/edit.test.ts
+@@ -111,7 +111,7 @@ describe('editing a song package', () => {
+     write('tracks/bass/inserts/insert-a.yaml', '# saved: 1234\neffect: freeverb\nposition: 1\nmix: 0.3\n');
+     const song = loadProject(root).songs[0]!;
+     const origins = song.package!.origins!;
+-    expect(origins.get('master')!.inputs).toEqual(['tracks/master/inputs/bass.yaml']);
++    expect(origins.get('master')!.inputs).toEqual([{ kind: 'lane', file: 'tracks/master/inputs/bass.yaml' }]);
+     expect(origins.get('bass')!.inserts).toEqual([{ file: 'tracks/bass/inserts/insert-a.yaml', kind: 'field', effect: 'freeverb' }]);
+ 
+     editPackageLane(pkg, 'tracks/master/inputs/bass.yaml', { gain_db: -6, pan: 0.25, mute: true });
+diff --git a/src/package/read.ts b/src/package/read.ts
+index 638b2597..228d2bc7 100644
+--- a/src/package/read.ts
++++ b/src/package/read.ts
+@@ -6,7 +6,17 @@ import { isSlug } from '../ids.js';
+ import { SONG_OUTPUT_NAME } from '../labels.js';
+ import { labelName } from '../schema/common.js';
+ import { trackSchema } from '../schema/index.js';
+-import { playedWindows, type Audio, type Comp, type Loop, type Pick, type Placement, type SongSpan } from './arrangement.js';
++import {
++  playedWindows,
++  windowLength,
++  type Audio,
++  type Comp,
++  type Loop,
++  type Pick,
++  type Placement,
++  type SongSpan,
++  type Window,
++} from './arrangement.js';
+ import { cableName, SEND_GAIN } from './cable.js';
+ import { parseTimeRecord, songOrder, songPieces, timeHash, type SongOrder, type TimeRecord } from './time.js';
+ import { PPQ, RELEASE_TAIL_SECONDS } from '../constants.js';
+@@ -36,22 +46,43 @@ export interface PackageDiagnostic {
+   severity?: 'warning';
+ }
+ 
+-// The song as Field's own files would hold it, before their schemas
+-// parse it.
+-// Where a track's lanes and inserts come from in the package, by their
+-// places in its inputs and inserts, so an edit to one writes the file the
+-// Field app reads it from. An entry with none, a clip a track's parts make
+-// or an insert the master section derives, has no one file to write.
++// Where a track's lanes, clips, and inserts come from in the package, by
++// their places in its inputs and inserts, so an edit to one writes the
++// file the Field app reads it from. An entry with none, such as a lane the
++// output plays a stray track in or an insert the master section derives,
++// has no one file to write.
+ export interface InsertOrigin {
+   file: string;
+   kind: 'field' | 'gain' | 'eq';
+   effect: string; // the app's own effect kind, for its range
+ }
++// A clip's origin. A lane holds field-cli's window on its child, and a
++// generated part holds its entry, so either is the entry. An audio part is
++// a clip only where it plays as exactly that one clip, whole, which it
++// gives in frames at its track's rate as the reader placed it: `at` on the
++// song before its slip, its window's length where it has one, and where
++// it reads its comp from. Any other part is `none`, saying why.
++export type InputOrigin =
++  | { kind: 'lane'; file: string }
++  | { kind: 'generated'; file: string }
++  | {
++      kind: 'part';
++      file: string;
++      bar: boolean; // placed by its `bar`, which an edit sets again
++      at: number;
++      duration?: number | undefined;
++      sourceOffset: number;
++      slip: number;
++    }
++  | { kind: 'none'; file: string; why: string };
+ export interface PackageOrigins {
+-  inputs: (string | undefined)[];
++  inputs: (InputOrigin | undefined)[];
+   inserts: (InsertOrigin | undefined)[];
+ }
+ 
++// The song as Field's own files would hold it, before their schemas
++// parse it.
++
+ export interface PackageSong {
+   version: number;
+   song: Record<string, unknown>;
+@@ -167,11 +198,34 @@ export function trackFingerprint(folderAbs: string): string {
+ }
+ 
+ export function songOrigin(songDirAbs: string): { source: string; start: number } {
+-  const plays = yamlNames(join(songDirAbs, 'time'))
+-    .map((id) => ({ id, data: readYaml(join(songDirAbs, 'time', `${id}.yaml`)) ?? {} }))
+-    .filter((a) => a.data['type'] === undefined || a.data['type'] === 'addition')
+-    .sort((a, b) => idOrder(a.id, b.id));
+-  return plays[0] !== undefined ? origin(plays[0].data) : { source: 's1', start: 0 };
++  const first = firstPlay(timeRecords(songDirAbs));
++  return first !== undefined ? origin(first.data) : { source: 's1', start: 0 };
++}
++
++// The grid a song of one plain addition places a part anchored to its bar
++// by: the song's own tempo and meter, which hold a kept tempo ramp, in
++// flicks from where the addition starts its source, and that start, which a
++// part's `at` counts from. The reader places such a part by the same maps.
++export function partGrid(
++  songDirAbs: string,
++  time: { tempo: ConstructorParameters<typeof TempoMap>[0]; meter: MeterEvent[] },
++): { sourceStart: number; tempo: TempoMap; meter: MeterMap } {
++  const first = firstPlay(timeRecords(songDirAbs));
++  return {
++    sourceStart: first !== undefined ? origin(first.data).start : 0,
++    tempo: new TempoMap(time.tempo, FLICKS_PER_SECOND),
++    meter: new MeterMap(time.meter),
++  };
++}
++
++function timeRecords(songDirAbs: string): { id: string; data: Yaml }[] {
++  return yamlNames(join(songDirAbs, 'time')).map((id) => ({ id, data: readYaml(join(songDirAbs, 'time', `${id}.yaml`)) ?? {} }));
++}
++
++// The addition that plays first, which the song's bars and a part's `at`
++// count from.
++function firstPlay(additions: { id: string; data: Yaml }[]): { id: string; data: Yaml } | undefined {
++  return additions.filter((a) => a.data['type'] === undefined || a.data['type'] === 'addition').sort((a, b) => idOrder(a.id, b.id))[0];
+ }
+ 
+ export function readPackage(songDirAbs: string, songDir: string, version: number): PackageSong {
+@@ -199,8 +253,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+   let sourceStart = 0;
+   let sourceEnd = Infinity;
+   if (additions.length > 0) {
+-    const plays = additions.filter((a) => a.data['type'] === undefined || a.data['type'] === 'addition');
+-    const first = [...plays].sort((a, b) => idOrder(a.id, b.id))[0];
++    const first = firstPlay(additions);
+     if (first !== undefined) {
+       const data = first.data;
+       tempo = fraction(data['tempo']) ?? 120;
+@@ -420,7 +473,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+       ...Object.fromEntries(LANE_WINDOW.filter((k) => file[k] !== undefined).map((k) => [k, file[k]])),
+     };
+   };
+-  const laneFiles = new Map<Yaml, string>();
++  const inputOrigins = new Map<Yaml, InputOrigin>();
+   const insertOrigins = new Map<Yaml, InsertOrigin>();
+   // A parent's lanes, in the order the app sorts them: position, then
+   // number, then the child's id.
+@@ -441,10 +494,18 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+       )
+       .map(({ child, file, name }) => {
+         const entry = lane(parent, child, file);
+-        laneFiles.set(entry, `tracks/${folder}/inputs/${name}.yaml`);
++        inputOrigins.set(entry, { kind: 'lane', file: `tracks/${folder}/inputs/${name}.yaml` });
+         return entry;
+       });
+ 
++  // A clip a part places in a song of several time records, where the
++  // part's `at` is a position on its source, which the song may play
++  // anywhere, or more than once, or nowhere.
++  const onSource = (file: string, entry: Yaml): Yaml => {
++    inputOrigins.set(entry, { kind: 'none', file, why: SEVERAL_RECORDS });
++    return entry;
++  };
++
+   // field-cli's own entries, a render, notes, or a generated take, as
+   // parts that hold the entry as the track file wrote it and no comp, so
+   // the Field app skips them until it plays their renders. The entry
+@@ -461,7 +522,10 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+       .filter(({ data }) => data['comp'] === undefined && Object.keys(map(data['entry'])).length > 0)
+       .flatMap(({ file, data }) => {
+         const entry = map(data['entry']);
+-        if (order === undefined) return [entry];
++        if (order === undefined) {
++          inputOrigins.set(entry, { kind: 'generated', file });
++          return [entry];
++        }
+         // The window on its source, in frames, as the time order plays it:
+         // its first piece, read from where that piece starts in it.
+         const from = int(data['at']) ?? 0;
+@@ -495,7 +559,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+         // are still its own.
+         if (first === undefined) {
+           warn(file, "sits where the song's time cuts, so it plays nowhere");
+-          return [{ ...rest, anchor: 'absolute', at: 0, ...(offset !== undefined ? { source_offset: offset } : {}), mute: true }];
++          return [onSource(file, { ...rest, anchor: 'absolute', at: 0, ...(offset !== undefined ? { source_offset: offset } : {}), mute: true })];
+         }
+         const whole = first.sourceStart === BigInt(start) && (end === Number.MAX_SAFE_INTEGER || first.sourceEnd === BigInt(end));
+         if (pieces.length > 1 || !whole) {
+@@ -511,13 +575,13 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+         const last = framesOf(Number(order.length), rate);
+         const open = length === undefined && pieces.length === 1 && Number(first.songEnd) >= last;
+         return [
+-          {
++          onSource(file, {
+             ...rest,
+             anchor: 'absolute',
+             at: Number(first.songStart),
+             ...(open ? {} : { duration: Number(first.songEnd - first.songStart) }),
+             ...(skipped !== 0 ? { source_offset: skipped } : {}),
+-          },
++          }),
+         ];
+       });
+ 
+@@ -575,7 +639,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+   if (version >= RECEIVES_VERSION) wireCables(out, sendsOf, at, outputId, warn);
+   for (const t of out) {
+     t.origins = {
+-      inputs: (t.data['inputs'] as Yaml[]).map((e) => laneFiles.get(e)),
++      inputs: (t.data['inputs'] as Yaml[]).map((e) => inputOrigins.get(e)),
+       inserts: (t.data['inserts'] as Yaml[]).map((i) => insertOrigins.get(i)),
+     };
+   }
+@@ -703,7 +767,15 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+     const spansOf = (p: Placement): SongSpan[] =>
+       order !== undefined ? spansOn(sourceOf.get(p.id) ?? 's1', rate) : [{ shift: 0, lo: 0, hi: songEndFrames }];
+     const panOf = new Map<string, { pan: number; law: 'equal_power' | undefined }>();
+-    const parts: { raised: [number, string, string]; p: Placement; over: Pick[]; fades: [number, number] }[] = [];
++    const parts: {
++      raised: [number, string, string];
++      p: Placement;
++      over: Pick[];
++      fades: [number, number];
++      file: string;
++      bar: boolean;
++      loops: boolean;
++    }[] = [];
+     for (const id of yamlNames(at(`tracks/${trackId}/parts`))) {
+       if (winners.get(id) !== `tracks/${trackId}/parts/${id}.yaml`) continue;
+       const file = `tracks/${trackId}/parts/${id}.yaml`;
+@@ -742,6 +814,9 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+       const raised = map(data['raised']);
+       const stamp = Date.parse(String(raised['at']));
+       parts.push({
++        file,
++        bar: atBar !== undefined,
++        loops: data['loop'] !== undefined,
+         raised: [Number.isFinite(stamp) ? stamp : -Infinity, str(raised['device']) ?? '', id],
+         p: {
+           id,
+@@ -820,12 +895,27 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+       if (audioRecords.has(id) && !pinned.has(id)) continue;
+       warn(`tracks/${trackId}`, `places "${id}", which isn't in the song yet — it plays nothing there`);
+     }
++    // A part is a clip where it plays as exactly one, whole: from its own
++    // start for its own length, with no other part over any of it and no
++    // pick in its comp switching takes under it.
++    const low = { comps: compPlacements, audio, missing: new Set<string>(), capped: new Set<string>() };
++    const windowsOf = new Map<string, number>();
++    for (const w of windows) windowsOf.set(w.part, (windowsOf.get(w.part) ?? 0) + 1);
++    const partOf = new Map(parts.map((part) => [part.p.id, part]));
++    const originOf = (w: Window): InputOrigin => {
++      const { p, file, bar, loops } = partOf.get(w.part)!;
++      if (order !== undefined) return { kind: 'none', file, why: SEVERAL_RECORDS };
++      if (loops) return { kind: 'none', file, why: LOOPED_PART };
++      const whole = windowsOf.get(w.part) === 1 && w.at === p.at + p.slip && w.duration === windowLength(p, low);
++      if (!whole) return { kind: 'none', file, why: COVERED_PART };
++      return { kind: 'part', file, bar, at: p.at, ...(p.duration !== undefined ? { duration: p.duration } : {}), sourceOffset: p.sourceOffset, slip: p.slip };
++    };
+     return windows
+       .filter((w) => pinned.has(w.audio))
+       .map((w) => {
+         const rec = audioRecords.get(w.audio)!;
+         const offset = convertFrames(w.fileOffset, rate, rec.rate);
+-        return {
++        const entry = {
+           audio: w.audio,
+           anchor: 'absolute',
+           ...(w.at !== 0 ? { at: w.at } : {}),
+@@ -836,10 +926,18 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+           ...(w.fadeOut > 0 ? { fade_out: w.fadeOut } : {}),
+           ...(panOf.has(w.part) ? { pan: panOf.get(w.part)!.pan, ...(panOf.get(w.part)!.law ? { pan_law: 'equal_power' } : {}) } : {}),
+         };
++        inputOrigins.set(entry, originOf(w));
++        return entry;
+       });
+   }
+ }
+ 
++// Why a part's clip has no one file an edit could write, each said after
++// the part's file.
++const SEVERAL_RECORDS = "sits on its source in a song whose time has several records, where a clip isn't one place on the source";
++const LOOPED_PART = 'loops, so it plays as a clip for each repetition';
++const COVERED_PART = 'plays as more than one clip or as only part of one, where another part covers it or its comp switches takes';
++
+ const isOne = (f: { numerator: bigint; denominator: bigint }) => f.numerator === f.denominator;
+ 
+ // Pieces of a source, in song order, with each that starts where the one
+@@ -1200,7 +1298,7 @@ const NOT_YET = 'which this Field does not play yet — the song plays without i
+ 
+ // The keys of Field's own window on a placed child, which a lane file
+ // holds beside the app's level, pan, and mute.
+-const LANE_WINDOW = ['anchor', 'at', 'duration', 'source_offset', 'slip', 'fade_in', 'fade_out', 'loop'];
++export const LANE_WINDOW = ['anchor', 'at', 'duration', 'source_offset', 'slip', 'fade_in', 'fade_out', 'loop'];
+ 
+ // Field's own effects, which a package holds under their own kinds,
+ // beside their place in the chain. The app's `reverb` is another
