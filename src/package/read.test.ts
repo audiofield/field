@@ -475,8 +475,8 @@ describe('reading a song package', () => {
       rmSync(join(pkg, 'markers/after.yaml'));
       // A notes part plays its whole render where nothing follows it, so a
       // stale bounce can't crop it; with something after it, its window is
-      // its own length, or, left out, where its last note ends: a bar and
-      // a half.
+      // its own length, or, left out, where its last note ends, a bar and a
+      // half.
       write('notes/riff.yaml', 'notes:\n  - {at: [1], length: [1], note: C3}\n  - {at: [2], length: [0, 2], note: D3}\ncontrols: []\nbends: []\n');
       write(
         'tracks/track-2/parts/track-2.yaml',
@@ -484,8 +484,12 @@ describe('reading a song package', () => {
       );
       write('tracks/track-2/track.yaml', 'name: track-2\ninstrument: pad\n');
       expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, undefined]]);
-      write('markers/after.yaml', `start: { source: s1, position: ${f(8 * BAR)} }\n`);
-      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, BAR + BAR / 2]]);
+      // And on past the last note for the voices' 4 s release.
+      write('markers/after.yaml', `start: { source: s1, position: ${f(12 * BAR)} }\n`);
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, BAR + BAR / 2 + 4 * 48000]]);
+      // A notes file with its own rate counts samples: 48000 is 1 s.
+      write('notes/riff.yaml', 'sample_rate: 48000\nlength: 48000\nnotes: []\ncontrols: []\nbends: []\n');
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, 48000 + 4 * 48000]]);
       rmSync(join(pkg, 'markers/after.yaml'));
       write('tracks/track-2/track.yaml', 'name: track-2\n');
       // Wholly in the cut, it plays nothing and still claims its takes.

@@ -8,7 +8,7 @@ import { labelName } from '../schema/common.js';
 import { playedWindows, type Audio, type Comp, type Loop, type Pick, type Placement, type SongSpan } from './arrangement.js';
 import { cableName, SEND_GAIN } from './cable.js';
 import { parseTimeRecord, songOrder, songPieces, type SongOrder, type TimeRecord } from './time.js';
-import { PPQ } from '../constants.js';
+import { PPQ, RELEASE_TAIL_SECONDS } from '../constants.js';
 import { CHANNEL_BANDS, eqInsert, MASTER_BANDS } from './eq.js';
 import { MeterMap, TempoMap, type MeterEvent } from '../time/tempo.js';
 import { convertFrames, FLICKS_PER_SECOND, framesOf } from './flicks.js';
@@ -215,6 +215,13 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       return undefined;
     }
   };
+  // A notes part's length as song time from where it starts in the song,
+  // through the song's own tempo and meter there.
+  const notesClockAt = (songStart: number): NotesClock => {
+    const from = songBars!.tempo.samplesToTicks(songStart);
+    const held = [...songTime.meter].reverse().find((e) => e.at <= from) ?? songTime.meter[0]!;
+    return { meter: held, flicksOf: (ticks) => songBars!.tempo.ticksToSamples(from + ticks) - songStart };
+  };
   // Where each source plays, as spans of song frames at a rate.
   const spanCache = new Map<string, SongSpan[]>();
   const spansOn = (onSource: string, rate: number): SongSpan[] => {
@@ -398,7 +405,8 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         const start = framesOf(from, rate);
         // With no window of its own, it reaches as far as its render does by
         // its current recipe, where the package says how far that is.
-        const inferred = length === undefined ? renderFacts(at, trackId, data, rate, { tempo, meter }).flicks : undefined;
+        const clock = notesClockAt(songFlicks(str(data['source']) ?? 's1', from)[0] ?? 0);
+        const inferred = length === undefined ? renderFacts(at, trackId, data, rate, clock).flicks : undefined;
         const end =
           length !== undefined ? framesOf(from + length, rate) : inferred !== undefined ? framesOf(from + inferred, rate) : Number.MAX_SAFE_INTEGER;
         const pieces = songPieces(order, str(data['source']) ?? 's1', BigInt(start), BigInt(end), { rate }).filter((piece) =>
@@ -418,7 +426,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         }
         // The span its first piece skips counts the render's own frames,
         // as its offset into it does.
-        const fileRate = renderFacts(at, trackId, data, rate, { tempo, meter }).rate ?? rate;
+        const fileRate = renderFacts(at, trackId, data, rate, clock).rate ?? rate;
         const skipped = Math.round(((Number(first.sourceStart) - start) * fileRate) / rate) + (int(offset) ?? 0);
         // With no window of its own and nothing after it in the song, it
         // plays its whole render, whatever this build makes of it, so no
@@ -756,7 +764,7 @@ function renderFacts(
   track: string,
   part: Yaml,
   trackRate: number,
-  first: { tempo: number; meter: { numerator: number; denominator: number } },
+  clock: NotesClock,
 ): { rate?: number; flicks?: number } {
   const entry = map(part['entry']);
   const id = str(entry['id']);
@@ -780,8 +788,16 @@ function renderFacts(
   if (render === undefined && seconds !== undefined) render = { frames: Math.round(seconds * trackRate), rate: trackRate };
   const notes = str(entry['notes']);
   if (render === undefined && notes !== undefined) {
-    const ticks = notesTicks(readYaml(at(`notes/${notes}.yaml`)) ?? {}, first.meter);
-    if (ticks !== undefined) render = { frames: Math.round((ticks * 60 * trackRate) / (first.tempo * PPQ)), rate: trackRate };
+    // A notes file with its own rate counts samples; one without counts
+    // ticks, through the tempo where the part plays. Its render runs on
+    // past the last note for the voices to release.
+    const file = readYaml(at(`notes/${notes}.yaml`)) ?? {};
+    const own = num(file['sample_rate']);
+    const length = notesTicks(file, clock.meter);
+    if (length !== undefined) {
+      const flicks = (own !== undefined && own > 0 ? (length * FLICKS_PER_SECOND) / own : clock.flicksOf(length)) + RELEASE_TAIL_SECONDS * FLICKS_PER_SECOND;
+      render = { frames: Math.round((flicks * trackRate) / FLICKS_PER_SECOND), rate: trackRate };
+    }
   }
   // A key names a file in renders/, and nothing outside it.
   const key = str(part['render']);
@@ -789,6 +805,13 @@ function renderFacts(
   if (render === undefined) return {};
   const read = (int(entry['source_offset']) ?? 0) - (int(entry['slip']) ?? 0);
   return { rate: render.rate, flicks: Math.round((Math.max(0, render.frames - read) * FLICKS_PER_SECOND) / render.rate) };
+}
+
+// How a notes part's musical length becomes song time: the meter its
+// bars count in, and its ticks as flicks from where the part starts.
+interface NotesClock {
+  meter: { numerator: number; denominator: number };
+  flicksOf: (ticks: number) => number;
 }
 
 // A notes file's length in ticks: its `length`, or, left out, where its
@@ -831,6 +854,10 @@ function timeOrder(
   first: { tempo: number; meter: { numerator: number; denominator: number } },
   warn: Report,
 ): SongOrder {
+  // Before the order exists, a notes part's length counts at the slowest
+  // tempo any record holds, so its reach is never short of where it plays.
+  const slowest = Math.min(first.tempo, ...additions.map((a) => fraction(a.data['tempo']) ?? first.tempo));
+  const bound: NotesClock = { meter: first.meter, flicksOf: (ticks) => (ticks * 60 * FLICKS_PER_SECOND) / (slowest * PPQ) };
   const records: TimeRecord[] = [];
   for (const { id, data } of additions) {
     const record = parseTimeRecord(id, data);
@@ -854,7 +881,7 @@ function timeOrder(
       // A generated part with no window of its own plays its whole render.
       const own = num(readYaml(at(`tracks/${track}/track.yaml`))?.['rate']);
       const trackRate = own !== undefined && RATES.has(own) ? own : songRate;
-      const length = int(part['duration']) ?? (part['comp'] === undefined ? renderFacts(at, track, part, trackRate, first).flicks : undefined);
+      const length = int(part['duration']) ?? (part['comp'] === undefined ? renderFacts(at, track, part, trackRate, bound).flicks : undefined);
       reach(str(part['source']) ?? 's1', start + (length ?? 0));
     }
   }
