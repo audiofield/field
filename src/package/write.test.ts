@@ -594,6 +594,44 @@ describe('field song convert', () => {
     expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
   });
 
+  it("keeps a track's own time, a clip's pan inside its track, and a tempo ramp in keys the app reads past", async () => {
+    await source('riff', 48000, (i) => Math.sin(i / 20) * 0.5);
+    createTrack(root, 'creek', 'seven');
+    createTrack(root, 'creek', 'keys');
+    writeFileSync(
+      join(root, 'songs/creek/song.yaml'),
+      ['name: creek', 'time:', '  tempo:', '    - at: 0', '      bpm: 120', '      ramp: linear', '    - at: 7680', '      bpm: 90', '  meter:', '    - at: 0', '      numerator: 4', '      denominator: 4', ''].join('\n'),
+    );
+    trackFile('creek', 'seven', ['time:', '  meter:', '    - at: 0', '      numerator: 7', '      denominator: 8', 'inputs:', '  - audio: riff', '    at: [2]']);
+    trackFile('creek', 'keys', ['inputs:', '  - audio: riff', '    anchor: absolute', '    pan: -0.5']);
+    trackFile('creek', 'master', ['inputs:', '  - track: seven', '  - track: keys']);
+    // A marker at 10 s, so the song reaches past the change at bar 3.
+    writeFileSync(join(root, 'songs/creek/markers.yaml'), 'markers:\n  - at: 480000\n');
+    expect((await check(root)).diagnostics).toEqual([]);
+    const time = loadProject(root).songs[0]!.time;
+    const before = tracks();
+    const seven = before.get('seven')!;
+    const sevenAt = new TempoMap(time!.tempo, 48000).ticksToSamples(seven.inputs[0]!.at);
+
+    convertSong(root, 'creek');
+    const after = tracks();
+    // The track keeps its 7/8, and its clip plays where it did.
+    expect(after.get('seven')!.time).toEqual(seven.time);
+    expect(after.get('seven')!.inputs.map((e) => e.at)).toEqual([Math.round(sevenAt)]);
+    // The pan rides the part.
+    expect(after.get('keys')!.inputs.map((e) => e.pan)).toEqual([-0.5]);
+    // The ramp holds while the time records are as they were written.
+    expect(loadProject(root).songs[0]!.time).toEqual(time);
+    expect((await check(root)).diagnostics).toEqual([]);
+    // Once the app edits the time, its records say what plays.
+    const record = join(root, 'songs/creek.field/time/a-0002.yaml');
+    writeFileSync(record, readFileSync(record, 'utf8').replace('tempo: 90', 'tempo: 100'));
+    expect(loadProject(root).songs[0]!.time!.tempo.map((e) => e.bpm)).toEqual([120, 100]);
+    expect((await check(root)).diagnostics.map((d) => d.message)).toContain(
+      "keeps a tempo ramp for time records the app has since changed, so the song plays the records' steady tempos",
+    );
+  });
+
   it("writes a cable as the app's send and one receive for each lane that plays the sender, and reads it back", async () => {
     await source('riff', 48000, (i) => Math.sin(i / 20) * 0.5);
     createTrack(root, 'creek', 'keys');

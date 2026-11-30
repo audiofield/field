@@ -251,10 +251,9 @@ hold yet:
 - a cable to or from the output, with one end, with a level or a window
   on its receive, or that sends above +6 dB or below -96 dB, the app's
   range;
-- a tempo ramp, and a track's own `time:`;
 - an `audio:` placement that loops in `overlay` mode or over a file
-  at another rate, that pans inside its track, that overlaps another on
-  its track, or that plays a shared asset.
+  at another rate, that overlaps another on its track, or that plays a
+  shared asset.
 
 Field keeps what only it has in keys and files the app reads past:
 
@@ -306,6 +305,16 @@ Field keeps what only it has in keys and files the app reads past:
 - A looping `audio:` placement is a part with the app's `loop`,
   `every` and `fade` in flicks, whose comp holds the rest of the file
   from the placement's read, so a seam can crossfade into it.
+- A track's own `time:` is a key in its `track.yaml`, and its musical
+  placements are placed through it; their parts anchor to their time,
+  since their bars are the track's, not the song's.
+- A placement's `pan` and `pan_law` inside its track are keys on its
+  part, which the app plays unpanned.
+- A tempo ramp, which the app plays as a stretch at its first tempo,
+  keeps the song's exact `time:` in `song.yaml` beside `time_sha256`, a
+  hash of the time records it was written with. While the records are
+  unchanged, field-cli plays that exact time; once the app edits them,
+  it plays what they say, and `field check` warns that the ramp is gone.
 - An EQ holds `normalize: false`.
 - field-cli's own effects keep their kinds: `limit`, `plate`, `hall`,
   and `freeverb`, field-cli's Freeverb. `effect: reverb` is the Field

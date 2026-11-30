@@ -7,6 +7,7 @@ import { SONG_OUTPUT_NAME } from '../labels.js';
 import { labelName } from '../schema/common.js';
 import { playedWindows, type Audio, type Comp, type Loop, type Pick, type Placement, type SongSpan } from './arrangement.js';
 import { cableName, SEND_GAIN } from './cable.js';
+import { timeHash } from './write.js';
 import { parseTimeRecord, songOrder, songPieces, type SongOrder, type TimeRecord } from './time.js';
 import { PPQ, RELEASE_TAIL_SECONDS } from '../constants.js';
 import { CHANNEL_BANDS, eqInsert, MASTER_BANDS } from './eq.js';
@@ -223,8 +224,27 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   const order = additions.length > 1 || additions.some((a) => a.data['type'] === 'removal' || a.data['replaces'] !== undefined)
     ? timeOrder(at, additions, songRate, { tempo, meter }, warn)
     : undefined;
-  const songTime =
+  const derive = () =>
     order !== undefined ? songTimeOf(order, { tempo, meter }, warn) : { tempo: [{ at: 0, bpm: tempo }], meter: [{ at: 0, ...meter }] };
+  // Field's exact time, a tempo ramp the app plays as steady stretches,
+  // holds while the time records are the ones it was written beside; once
+  // the app edits the time, the records say what plays.
+  const exact = map(songFile['time']);
+  const records = yamlNames(at('time')).map((id) => {
+    try {
+      return readFileSync(at(`time/${id}.yaml`), 'utf8');
+    } catch {
+      return '';
+    }
+  });
+  const kept =
+    Array.isArray(exact['tempo']) && Array.isArray(exact['meter']) && songFile['time_sha256'] === timeHash(records)
+      ? (exact as { tempo: { at: number; bpm: number }[]; meter: MeterEvent[] })
+      : undefined;
+  if (kept === undefined && songFile['time_sha256'] !== undefined) {
+    warn('song.yaml', "keeps a tempo ramp for time records the app has since changed, so the song plays the records' steady tempos");
+  }
+  const songTime = kept ?? derive();
 
   // A position on the source, in flicks, as the song positions it plays
   // at: outside the addition's range it plays nowhere, and in doubled bars
@@ -517,6 +537,8 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         name: id,
         ...(ownRate !== undefined && ownRate !== songRate ? { rate: ownRate } : {}),
         ...(record['instrument'] !== undefined ? { instrument: record['instrument'] } : {}),
+        // Field's own time on the track, which the app reads past.
+        ...(record['time'] !== undefined ? { time: record['time'] } : {}),
         inserts,
         inputs: [...lanes, ...audioInputs, ...generated],
       },
@@ -670,6 +692,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     const sourceOf = new Map<string, string>();
     const spansOf = (p: Placement): SongSpan[] =>
       order !== undefined ? spansOn(sourceOf.get(p.id) ?? 's1', rate) : [{ shift: 0, lo: 0, hi: songEndFrames }];
+    const panOf = new Map<string, { pan: number; law: 'equal_power' | undefined }>();
     const parts: { raised: [number, string, string]; p: Placement; over: Pick[]; fades: [number, number] }[] = [];
     for (const id of yamlNames(at(`tracks/${trackId}/parts`))) {
       if (winners.get(id) !== `tracks/${trackId}/parts/${id}.yaml`) continue;
@@ -702,6 +725,10 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         warn(file, `is anchored to bar ${bar.join('.')}, which the song's meter doesn't have, so it plays at its \`at\``);
       }
       const onSong = atBar ?? (int(data['at']) ?? 0) - (order === undefined ? sourceStart : 0);
+      // Field's own pan inside the track, which the app plays without.
+      if (num(data['pan']) !== undefined && num(data['pan']) !== 0) {
+        panOf.set(id, { pan: num(data['pan'])!, law: data['pan_law'] === 'equal_power' ? 'equal_power' : undefined });
+      }
       const raised = map(data['raised']);
       const stamp = Date.parse(String(raised['at']));
       parts.push({
@@ -797,6 +824,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
           ...(w.gainDb !== 0 ? { gain_db: w.gainDb } : {}),
           ...(w.fadeIn > 0 ? { fade_in: w.fadeIn } : {}),
           ...(w.fadeOut > 0 ? { fade_out: w.fadeOut } : {}),
+          ...(panOf.has(w.part) ? { pan: panOf.get(w.part)!.pan, ...(panOf.get(w.part)!.law ? { pan_law: 'equal_power' } : {}) } : {}),
         };
       });
   }

@@ -129,9 +129,7 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
   const songRate = song.song?.data.rate ?? projectRate;
   const time = song.time;
   if (time === undefined) throw new Unwritable(`${song.dir} has no time: to write`);
-  if (time.tempo.some((e) => e.ramp !== undefined)) {
-    refuse(`${song.dir}/song.yaml`, "ramps its tempo, which Field doesn't write as segments yet");
-  }
+
 
   const songData = song.song!.data;
   files.set(
@@ -147,7 +145,12 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
       ...(songData.loop !== undefined ? { loop: songData.loop } : {}),
     }),
   );
-  for (const [path, record] of timeRecords(time)) files.set(path, yamlText(record));
+  const records = timeRecords(time);
+  for (const [path, record] of records) files.set(path, yamlText(record));
+  if (time.tempo.some((e) => e.ramp !== undefined)) {
+    const song = yaml(files.get('song.yaml')!);
+    files.set('song.yaml', yamlText({ ...song, time, time_sha256: timeHash(records.map(([path]) => files.get(path)!)) }));
+  }
 
   const assets = new Map((song.assets?.data.assets ?? []).map((a) => [a.name, a]));
   const written = new Set<string>();
@@ -177,8 +180,11 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
     const rate = track.rate ?? songRate;
     // A musical window projects at the rate the track renders at, as the
     // graph projects it.
-    const tempoMap = new TempoMap(time.tempo, rate);
-    const meterMap = new MeterMap(time.meter);
+    const tempoMap = new TempoMap(track.time?.tempo ?? time.tempo, rate);
+    const meterMap = new MeterMap(track.time?.meter ?? time.meter);
+    // A track with its own time counts its own bars, which the app would
+    // read against the song's, so its parts anchor to their time.
+    const songBars = track.time === undefined;
     files.set(
       `${folder}/track.yaml`,
       yamlText({
@@ -186,9 +192,9 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
         ...(!isOutput && lanes.length > 0 ? { type: 'group' } : {}),
         ...(track.rate !== undefined && !isOutput ? { rate: track.rate } : {}),
         ...(track.instrument !== undefined ? { instrument: track.instrument } : {}),
+        ...(track.time !== undefined ? { time: track.time } : {}),
       }),
     );
-    if (track.time !== undefined) refuse(file.path, "has a local time:, which Field doesn't write yet");
 
     let eqs = 0;
     track.inserts.forEach((insert, i) => {
@@ -307,7 +313,7 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
         files.set(
           `${folder}/parts/${claim(generatorName(entry, track.name))}.yaml`,
           yamlText({
-            ...generatedPlacement(entry, tempoMap, meterMap, rate),
+            ...generatedPlacement(entry, tempoMap, meterMap, rate, songBars),
             ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
             ...(entry.mute ? { muted: true } : {}),
             entry: (written as { toJSON(): unknown } | undefined)?.toJSON() ?? entry,
@@ -322,7 +328,6 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
       // records without one, so it has nothing to write.
       if (entry.record !== undefined) {
         if (isOutput) return refuse(what, 'records on the output, where a package places only tracks — record onto a track of its own');
-        if (entry.pan !== 0) return refuse(what, "pans inside its track, which a package can't hold");
         const node = generatorName(entry, track.name);
         const record = song.recordTakes.get(node)?.data;
         // A MIDI take plays through the track's instrument, which the app
@@ -356,7 +361,7 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
           files.set(
             `${folder}/parts/${claim(node)}.yaml`,
             yamlText({
-              ...generatedPlacement(entry, tempoMap, meterMap, rate),
+              ...generatedPlacement(entry, tempoMap, meterMap, rate, songBars),
               ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
               ...(entry.mute ? { muted: true } : {}),
               entry: (writtenFile.getIn(['inputs', i]) as { toJSON(): unknown } | undefined)?.toJSON() ?? entry,
@@ -432,13 +437,14 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
           yamlText({
             source: 's1',
             comp: id,
-            ...(entry.anchor === 'musical' ? { anchor: 'bar', bar: musicalPosition(meterMap, entry.at) } : {}),
+            ...(entry.anchor === 'musical' && songBars ? { anchor: 'bar', bar: musicalPosition(meterMap, entry.at) } : {}),
             ...(start !== 0 ? { at: flicks(start) } : {}),
             duration: flicks(length),
             ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
             ...(entry.mute ? { muted: true } : {}),
             ...(entry.fade_in !== 0 ? { fade_in: entry.fade_in } : {}),
             ...(entry.fade_out !== 0 ? { fade_out: entry.fade_out } : {}),
+            ...(entry.pan !== 0 ? { pan: entry.pan, ...(entry.pan_law !== 'balance' ? { pan_law: entry.pan_law } : {}) } : {}),
             raised: { at: new Date(i).toISOString() },
           }),
         );
@@ -451,7 +457,6 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
       if (asset === undefined) return refuse(what, `plays "${entry.audio}", which isn't in the song's ledger`);
       const from = fileFrom(asset);
       if (from === undefined) return refuse(what, `plays ${asset.file}, outside audio/, where the package keeps audio`);
-      if (entry.pan !== 0) return refuse(what, "pans inside its track, which a package can't hold");
       const loop = entry.loop?.enabled ? entry.loop : undefined;
       if (loop?.mode === 'overlay') return refuse(what, "loops in overlay mode, which the Field app doesn't play");
       const toSamples = (t: number) => (entry.anchor === 'absolute' ? t : tempoMap.ticksToSamples(t));
@@ -533,7 +538,7 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
           comp: id,
           // A musical placement keeps its bar through a tempo change, so its
           // part is anchored to it, with `at` kept in step (§9.8).
-          ...(entry.anchor === 'musical' ? { anchor: 'bar', bar: musicalPosition(meterMap, entry.at) } : {}),
+          ...(entry.anchor === 'musical' && songBars ? { anchor: 'bar', bar: musicalPosition(meterMap, entry.at) } : {}),
           ...(start !== 0 ? { at: flicks(start) } : {}),
           duration: flicks(length),
           ...(every !== undefined ? { loop: { every: flicks(every), ...(loop!.fade !== 0 ? { fade: flicks(loop!.fade) } : {}) } } : {}),
@@ -541,6 +546,8 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
           ...(entry.mute ? { muted: true } : {}),
           ...(entry.fade_in !== 0 ? { fade_in: entry.fade_in } : {}),
           ...(entry.fade_out !== 0 ? { fade_out: entry.fade_out } : {}),
+          // Field's own pan inside the track, which the app plays without.
+          ...(entry.pan !== 0 ? { pan: entry.pan, ...(entry.pan_law !== 'balance' ? { pan_law: entry.pan_law } : {}) } : {}),
           raised: { at: new Date(i).toISOString() },
         }),
       );
@@ -580,15 +587,31 @@ export function importRecordText(asset: Asset, track?: string): string {
 // Where the Field app places a generated part's render: at the entry's
 // start, for its window when it has one, in flicks, and for a musical
 // entry anchored to its bar, so a tempo change moves it there too.
-export function generatedPlacement(entry: InputEntry, tempoMap: TempoMap, meterMap: MeterMap, rate: number): Record<string, unknown> {
+export function generatedPlacement(
+  entry: InputEntry,
+  tempoMap: TempoMap,
+  meterMap: MeterMap,
+  rate: number,
+  songBars = true,
+): Record<string, unknown> {
   const toSamples = (t: number) => (entry.anchor === 'absolute' ? t : tempoMap.ticksToSamples(t));
   const start = flicksOf(Math.round(toSamples(entry.at)), rate);
   const end = entry.duration !== undefined ? flicksOf(Math.round(toSamples(entry.at + entry.duration)), rate) : undefined;
   return {
-    ...(entry.anchor === 'musical' ? { anchor: 'bar', bar: musicalPosition(meterMap, entry.at) } : {}),
+    ...(entry.anchor === 'musical' && songBars ? { anchor: 'bar', bar: musicalPosition(meterMap, entry.at) } : {}),
     at: start,
     ...(end !== undefined ? { duration: end - start } : {}),
   };
+}
+
+// What a package's time records hold, in id order, as the hash a song's
+// exact time is kept beside.
+export function timeHash(texts: string[]): string {
+  return createHash('sha256').update(texts.join('\0')).digest('hex');
+}
+
+function yaml(text: string): Record<string, unknown> {
+  return (parseDocument(text).toJS() ?? {}) as Record<string, unknown>;
 }
 
 // The song's time as the app's segments: one plain addition of s1 for

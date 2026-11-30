@@ -603,3 +603,18 @@ song read-only.
 Rejected: pinning each take in its own row of `takes.yaml`, as a
 generation's variants pin theirs, which works today but leaves MIDI takes
 in a file the app won't read when it learns to play them.
+
+### 9.13 Field's own time beside the app's (2026-11-30)
+
+The app's time is stretches of steady tempo, so a song's tempo ramp is
+written as its stretches, each at its first tempo, and the song's exact
+`time:` rides `song.yaml` beside `time_sha256`, the hash of the time
+records it was written with. field-cli plays the exact time while those
+records are unchanged. When the app edits the time, by doubling bars or
+changing tempo, the records are the song's time, and `field check` warns
+that the ramp no longer holds. A track's own `time:` is a key in its
+`track.yaml`, which the app reads past; its placements are written at
+their times through it, and their parts are anchored to time, since a
+`bar` counts the song's bars. Rejected: refusing a ramp, which left any
+song with one unable to move to the app.
+
