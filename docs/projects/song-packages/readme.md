@@ -528,8 +528,10 @@ Not yet:
   on its source.
 - **A generated part in bars played twice** plays only the first time,
   with a warning, because a generator placed twice would need a second
-  name, and its takes are found by its name. One in a cut plays nowhere,
-  and the bounce leaves its `at` on its source as it was.
+  name, and its takes are found by its name. For the same reason, one
+  whose window crosses a cut or a repeat plays up to the first edit, read
+  from where its first piece starts. One in a cut plays nowhere, and the
+  bounce leaves its `at` on its source as it was.
 - **A tempo or meter change past everything the song places** plays
   nothing in the app, whose last addition reaches only as far as the
   furthest part or marker on its source, so it doesn't survive a round

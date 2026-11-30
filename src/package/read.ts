@@ -390,20 +390,34 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       .flatMap(({ file, data }) => {
         const entry = map(data['entry']);
         if (order === undefined) return [entry];
-        const places = songFlicks(str(data['source']) ?? 's1', int(data['at']) ?? 0);
-        if (places.length === 0) {
+        // The window on its source, in frames, as the time order plays it:
+        // its first piece, read from where that piece starts in it.
+        const from = int(data['at']) ?? 0;
+        const length = int(data['duration']);
+        const start = framesOf(from, rate);
+        const end = length !== undefined ? framesOf(from + length, rate) : Number.MAX_SAFE_INTEGER;
+        const pieces = songPieces(order, str(data['source']) ?? 's1', BigInt(start), BigInt(end), { rate }).filter((piece) =>
+          isOne(order.stretches[piece.stretch]!.speed),
+        );
+        const first = pieces[0];
+        if (first === undefined) {
           warn(file, "sits where the song's time cuts, so it plays nowhere");
           return [];
         }
-        if (places.length > 1) warn(file, 'sits in bars the song plays more than once, which this Field plays only the first time');
-        const { anchor: _anchor, at: _at, duration: _duration, ...rest } = entry;
-        const length = int(data['duration']);
+        const whole = first.sourceStart === BigInt(start) && (length === undefined || first.sourceEnd === BigInt(end));
+        if (pieces.length > 1 || !whole) {
+          warn(file, "crosses where the song's time cuts or repeats it, which this Field plays only up to the first edit");
+        }
+        const { anchor: _anchor, at: _at, duration: _duration, source_offset: offset, ...rest } = entry;
+        const skipped = Number(first.sourceStart) - start + (int(offset) ?? 0);
+        const open = length === undefined && pieces.length === 1 && first.sourceEnd >= BigInt(end);
         return [
           {
             ...rest,
             anchor: 'absolute',
-            at: framesOf(places[0]!, rate),
-            ...(length !== undefined ? { duration: framesOf(places[0]! + length, rate) - framesOf(places[0]!, rate) } : {}),
+            at: Number(first.songStart),
+            ...(open ? {} : { duration: Number(first.songEnd - first.songStart) }),
+            ...(skipped !== 0 ? { source_offset: skipped } : {}),
           },
         ];
       });

@@ -395,6 +395,28 @@ describe('reading a song package', () => {
       );
     });
 
+    it("plays a generated window up to a cut it crosses, and none of what the cut took", async () => {
+      write('tracks/track-2/track.yaml', 'name: track-2\n');
+      lane('master', 'track-2', 'position: 2\n');
+      // Half a bar to three and a half, across a cut of bar 2.
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `at: ${f(BAR / 2)}\nduration: ${f(3 * BAR)}\nentry:\n  supercollider: { source: tone.scd, seed: 1, duration: 1 }\n  anchor: absolute\n  at: ${BAR / 2}\n  duration: ${3 * BAR}\n`,
+      );
+      write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(BAR)}, ${f(2 * BAR)}]\n`);
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration, e.source_offset])).toEqual([[BAR / 2, BAR / 2, 0]]);
+      expect(await messages()).toContain(
+        "songs/creek.field/tracks/track-2/parts/track-2.yaml: warning: crosses where the song's time cuts or repeats it, which this Field plays only up to the first edit",
+      );
+      // One that starts inside the cut plays from where the cut ends,
+      // reading on into its render from there.
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `at: ${f(BAR + BAR / 2)}\nduration: ${f(BAR)}\nentry:\n  supercollider: { source: tone.scd, seed: 1, duration: 1 }\n  anchor: absolute\n  at: ${BAR + BAR / 2}\n  duration: ${BAR}\n`,
+      );
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration, e.source_offset])).toEqual([[BAR, BAR / 2, BAR / 2]]);
+    });
+
     it('closes up the bars a removal cuts', () => {
       write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(BAR)}, ${f(2 * BAR)}]\n`);
       expect(placed()).toEqual([
