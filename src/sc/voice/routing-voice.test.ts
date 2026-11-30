@@ -1,14 +1,15 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { copyFileSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AudiodClient, daemonBinary } from '../../audiod/client.js';
-import { scaffoldSong, createTrack } from '../../commands/create.js';
+import { createSong } from '../../commands/create.js';
 import { init } from '../../commands/init.js';
 import { sclangCommand } from '../../generators/supercollider.js';
+import { writeCompactSong } from '../../testing/compact-song.js';
 import { removeTempProject } from '../../testing/temp.js';
 import { routeVoices, type Routing } from './routing.js';
 import { fieldOutPluginDir, VoiceHost } from './host.js';
@@ -38,6 +39,9 @@ const fieldOut = fieldOutPluginDir();
 const bloomPad = join(dirname(fileURLToPath(import.meta.url)), '../../../examples/bloom/shared/instruments/pad.scd');
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// A track that records on the pad voice.
+const VOICE = ['instrument: pad', 'inputs:', '  - record:'];
 
 describe.skipIf(!binary || !sclang || !fieldOut || process.platform === 'win32')(
   'voices through the effects, end to end',
@@ -73,10 +77,8 @@ describe.skipIf(!binary || !sclang || !fieldOut || process.platform === 'win32')
       process.env['FIELD_AUDIOD_NULL'] = '1';
       init({ dir: root, name: 'routing-voice' });
       copyFileSync(bloomPad, join(root, 'shared/instruments/pad.scd'));
-      scaffoldSong(root, 'creek');
-      createTrack(root, 'creek', 'bass');
-      writeFileSync(join(root, 'songs/creek/tracks/bass.yaml'), 'name: bass\ninstrument: pad\ninputs:\n  - record:\n');
-      writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: bass\n');
+      createSong(root, 'creek');
+      writeCompactSong(root, 'creek', { tracks: { bass: VOICE } });
     });
     afterEach(async () => {
       for (const source of published.splice(0)) source.kill('SIGKILL');
@@ -132,9 +134,7 @@ describe.skipIf(!binary || !sclang || !fieldOut || process.platform === 'win32')
       const [first, second] = [`Voice Source One ${process.pid}`, `Voice Source Two ${process.pid}`];
       const one = await publish(first);
       const two = await publish(second);
-      createTrack(root, 'creek', 'lead');
-      writeFileSync(join(root, 'songs/creek/tracks/lead.yaml'), 'name: lead\ninstrument: pad\ninputs:\n  - record:\n');
-      writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: bass\n  - track: lead\n');
+      writeCompactSong(root, 'creek', { tracks: { bass: VOICE, lead: VOICE } });
 
       const program = join(root, 'shared/instruments/pad.scd');
       routing = (await routeVoices(

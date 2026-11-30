@@ -6,9 +6,10 @@ import { parse } from 'yaml';
 import { AudiodClient, daemonBinary } from '../audiod/client.js';
 import { sclangCommand } from '../generators/supercollider.js';
 import { notesFileOrder, notesFileSchema } from '../schema/notes.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 import { removeTempProject } from '../testing/temp.js';
 import { canonicalText } from '../yaml/emit.js';
-import { scaffoldSong, createTrack } from './create.js';
+import { createSong } from './create.js';
 import { init } from './init.js';
 import { scNotes, scVoice } from './sc.js';
 
@@ -50,6 +51,9 @@ setInterval(() => {}, 1000);
 process.on('SIGTERM', () => process.exit(0));
 `;
 
+// The track field sc voice plays: juno, recording.
+const KEYS = ['instrument: juno', 'inputs:', '  - record:'];
+
 describe.skipIf(!binary || process.platform === 'win32')('field sc voice', () => {
   let root: string;
   let log: string;
@@ -71,9 +75,8 @@ describe.skipIf(!binary || process.platform === 'win32')('field sc voice', () =>
     copyFileSync(join(shelf, 'juno.scd'), join(root, 'shared/instruments/juno.scd'));
     copyFileSync(join(shelf, 'juno.knobs.yaml'), join(root, 'shared/instruments/juno.knobs.yaml'));
     writeFileSync(join(root, 'shared/instruments/pad.scd'), '// a voice\n');
-    scaffoldSong(root, 'creek');
-    createTrack(root, 'creek', 'keys');
-    writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'name: keys\ninstrument: juno\ninputs:\n  - record:\n');
+    createSong(root, 'creek');
+    writeCompactSong(root, 'creek', { tracks: { keys: KEYS } });
   });
   afterEach(async () => {
     try {
@@ -153,7 +156,7 @@ describe.skipIf(!binary || process.platform === 'win32')('field sc voice', () =>
   });
 
   it('names itself when a target does not resolve', async () => {
-    createTrack(root, 'creek', 'drums');
+    writeCompactSong(root, 'creek', { tracks: { keys: KEYS, drums: 'inputs: []\n' } });
     await expect(scVoice(['creek/track:drums'], { source: [] }, { cwd: root, env, print: () => {} })).rejects.toThrow(
       /^field sc voice creek\/track:drums: no instrument there/,
     );

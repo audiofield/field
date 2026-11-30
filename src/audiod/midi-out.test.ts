@@ -1,14 +1,15 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, type TestContext } from 'vitest';
 import { writeWavFloat32 } from '../audio/wav.js';
-import { scaffoldSong, createTrack } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { init } from '../commands/init.js';
 import { compileSession } from '../graph/live.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 import { removeTempProject } from '../testing/temp.js';
 import { AudiodClient, daemonBinary } from './client.js';
 import { midiTakeLineSchema, okResponseSchema, type MidiOut, type MidiTakeLine } from './protocol.js';
@@ -57,17 +58,16 @@ async function waitFor(predicate: () => boolean | Promise<boolean>, ms: number, 
   }
 }
 
-// Twelve silent bars, the bed a schedule plays against.
+// Twelve silent bars, the bed a schedule plays against, with the song's
+// own lines after its length, such as a `rate:`.
+function bed(root: string, song: string[] = []): void {
+  writeCompactSong(root, 'bed', { song: ['length: [12]', ...song], tracks: { voice: 'inputs: []\n' } });
+}
+
 function scaffold(root: string): void {
   init({ dir: root, name: 'midi-out' });
-  scaffoldSong(root, 'bed');
-  createTrack(root, 'bed', 'voice');
-  writeFileSync(join(root, 'songs/bed/tracks/voice.yaml'), 'name: voice\ninputs: []\n');
-  writeFileSync(join(root, 'songs/bed/tracks/master.yaml'), 'name: master\ninputs:\n  - track: voice\n');
-  writeFileSync(
-    join(root, 'songs/bed/song.yaml'),
-    'name: bed\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: 0\n      numerator: 4\n      denominator: 4\nlength: [12]\n',
-  );
+  createSong(root, 'bed');
+  bed(root);
 }
 
 interface Line {
@@ -299,8 +299,7 @@ describe.skipIf(!binary)('MIDI outputs through the daemon', () => {
 
   it('sends every event of a session the daemon converts to the device rate, with no lead', { timeout: 30_000 }, async (ctx) => {
     const rate = 44100;
-    const songYaml = join(root, 'songs/bed/song.yaml');
-    writeFileSync(songYaml, `${readFileSync(songYaml, 'utf8')}rate: ${rate}\n`);
+    bed(root, [`rate: ${rate}`]);
     await client.session((await compileSession(root, 'bed')).session);
     const every = 1000;
     const events = Array.from({ length: 400 }, (_, i) => ({ sample: i * every, midi: [ON, PITCH, 100] }));
@@ -318,8 +317,7 @@ describe.skipIf(!binary)('MIDI outputs through the daemon', () => {
 
   it('ends the notes on a locate within a converted session\'s slack', { timeout: 30_000 }, async (ctx) => {
     const rate = 44100;
-    const songYaml = join(root, 'songs/bed/song.yaml');
-    writeFileSync(songYaml, `${readFileSync(songYaml, 'utf8')}rate: ${rate}\n`);
+    bed(root, [`rate: ${rate}`]);
     await client.session((await compileSession(root, 'bed')).session);
     const source = name('near');
     await open(ctx, { name: 'seq:near', source, rate, lead: 0, events: [{ sample: 0, midi: [ON, PITCH, 100] }, { sample: 8 * rate, midi: [OFF, PITCH, 0] }] });
