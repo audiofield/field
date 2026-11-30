@@ -33,5 +33,7 @@ describe.skipIf(!binary)('streaming DSP block-size invariance', () => {
   it('stretches a sound to its length divided by the speed, aligned, at the pitch it should have', async () => {
     const { stdout } = await execFileAsync(binary!, ['stretch']);
     expect(stdout).toContain('stretch-check: ok');
-  });
+    // Eight speeds both ways take about a second and a half here, and a
+    // loaded or slower runner several times that.
+  }, 30_000);
 });
