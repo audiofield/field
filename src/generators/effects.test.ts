@@ -1,13 +1,13 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels, queryDeps } from '../commands/build.js';
-import { scaffoldSong } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
-import { loadProject } from '../model/project.js';
+import { compactSong, writeCompactSong } from '../testing/compact-song.js';
 
 // Effect contracts end to end: chains as wrapper tracks placing wrapper
 // tracks — the shape every effect sound folded into (nested-tracks.md
@@ -16,17 +16,9 @@ import { loadProject } from '../model/project.js';
 
 let root: string;
 
-// One file per track (project-layout.md §1.3, §4): a wrapper is one
-// input and an insert chain.
-const writeWrappers = (wrappers: Record<string, string[]>) => {
-  mkdirSync(join(root, 'songs/creek/tracks'), { recursive: true });
-  for (const [name, lines] of Object.entries(wrappers)) {
-    writeFileSync(
-      join(root, `songs/creek/tracks/${name}.yaml`),
-      [`name: ${name}`, ...lines, ''].join('\n'),
-    );
-  }
-};
+// A wrapper is a track of one input and an insert chain; the wrappers
+// are the song's tracks, written as its package.
+const writeWrappers = (wrappers: Record<string, string[]>) => writeCompactSong(root, 'creek', { tracks: wrappers });
 
 const eqWrapper = (input: string, gain: number, extra: string[] = []) => [
   'inserts:',
@@ -43,7 +35,7 @@ const eqWrapper = (input: string, gain: number, extra: string[] = []) => [
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'field-effects-'));
   init({ dir: root, name: 'test-album' });
-  scaffoldSong(root, 'creek');
+  createSong(root, 'creek');
   const src = join(root, '..', `field-effects-src-${Math.random()}.wav`);
   // One second of 1 kHz sine at 0.1 — sits right on the test EQ's bell.
   const tone = new Float32Array(48000);
@@ -66,16 +58,14 @@ function rmsOf(path: string): number {
 
 describe('effect chains', () => {
   it('builds asset → eq → reverb with real DSP, cached per link', async () => {
-    writeWrappers({
-      'tone-eq': eqWrapper('audio: tone', -6),
-      'tone-verb': [
-        'inserts:',
-        '  - effect: freeverb',
-        '    decay: 0.5',
-        'inputs:',
-        '  - track: tone-eq',
-      ],
-    });
+    const verbWrapper = [
+      'inserts:',
+      '  - effect: freeverb',
+      '    decay: 0.5',
+      'inputs:',
+      '  - track: tone-eq',
+    ];
+    writeWrappers({ 'tone-eq': eqWrapper('audio: tone', -6), 'tone-verb': verbWrapper });
 
     expect(queryDeps(root, 'deps(//songs/creek/track:tone-verb)')).toEqual([
       '//songs/creek/asset:tone',
@@ -92,8 +82,7 @@ describe('effect chains', () => {
 
     // An insert edit upstream cascades: the eq wrapper and the reverb
     // wrapper rebuild, the asset stays an asset.
-    const path = join(root, 'songs/creek/tracks/tone-eq.yaml');
-    writeFileSync(path, readFileSync(path, 'utf8').replace('gain_db: -6', 'gain_db: -9'));
+    writeWrappers({ 'tone-eq': eqWrapper('audio: tone', -9), 'tone-verb': verbWrapper });
     const after = await buildLabels(root, ['//songs/creek/track:tone-verb']);
     expect(after.filter((o) => !o.cached).map((o) => o.label)).toEqual([
       '//songs/creek/track:tone-eq',
@@ -137,12 +126,15 @@ describe('effect chains', () => {
   });
 
   it('diagnoses cycles and unknown references', () => {
-    writeWrappers({
-      a: ['inputs:', '  - track: b'],
-      b: ['inputs:', '  - track: a'],
-      c: ['inputs:', '  - audio: ghost'],
+    // A package holds neither, so the song is read in memory.
+    const { project } = compactSong(root, 'creek', {
+      tracks: {
+        a: ['inputs:', '  - track: b'],
+        b: ['inputs:', '  - track: a'],
+        c: ['inputs:', '  - audio: ghost'],
+      },
     });
-    const messages = loadProject(root).diagnostics.map((d) => d.message);
+    const messages = project.diagnostics.map((d) => d.message);
     expect(messages).toContain('track containment cycle: a → b → a');
     expect(messages.some((m) => m.includes('references unknown audio "ghost"'))).toBe(true);
   });

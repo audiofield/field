@@ -1,13 +1,14 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels } from '../commands/build.js';
-import { scaffoldSong, createTrack } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import type { GeneratorRunner } from '../graph/build.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 
 // Inserts in their two remaining homes (effects.md §5): track chains that
 // bake into the stem, and the mix master chain applied after the master
@@ -15,18 +16,20 @@ import type { GeneratorRunner } from '../graph/build.js';
 
 let root: string;
 
-const trackYaml = (extra: string[]) =>
-  [
-    'name: drums',
-    ...extra,
-    'inputs:',
-    '  - id: c1',
-    '    audio: tone',
-    '    anchor: absolute',
-    '    at: 0',
-    '    duration: 48000',
-    '',
-  ].join('\n');
+const trackYaml = (extra: string[]) => [
+  ...extra,
+  'inputs:',
+  '  - id: c1',
+  '    audio: tone',
+  '    anchor: absolute',
+  '    at: 0',
+  '    duration: 48000',
+];
+
+// The song: drums with these lines ahead of its inputs, and the output
+// as these lines spell it, or placing drums at 0 if none.
+const writeSong = (drums: string[], master?: string[]) =>
+  writeCompactSong(root, 'creek', { tracks: { drums: trackYaml(drums), ...(master !== undefined ? { master } : {}) } });
 
 const eqInsert = (gain: number) => [
   'inserts:',
@@ -41,15 +44,14 @@ const eqInsert = (gain: number) => [
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'field-inserts-'));
   init({ dir: root, name: 'test-album' });
-  scaffoldSong(root, 'creek');
-  createTrack(root, 'creek', 'drums');
+  createSong(root, 'creek');
   const src = join(root, '..', `field-inserts-src-${Math.random()}.wav`);
   const tone = new Float32Array(48000);
   for (let i = 0; i < tone.length; i++) tone[i] = 0.1 * Math.sin((2 * Math.PI * 1000 * i) / 48000);
   writeWavFloat32(src, 48000, [tone]);
   await importAsset(root, 'creek', src, 'tone');
   rmSync(src);
-  writeFileSync(join(root, 'songs/creek/tracks/drums.yaml'), trackYaml([]));
+  writeSong([]);
 });
 
 afterEach(() => {
@@ -74,7 +76,7 @@ describe('track inserts', () => {
     expect(runs).toEqual(['drums']);
 
     // Adding an insert is a content edit: the stem re-renders.
-    writeFileSync(join(root, 'songs/creek/tracks/drums.yaml'), trackYaml(eqInsert(-6)));
+    writeSong(eqInsert(-6));
     await buildLabels(root, ['//songs/creek/track:drums'], runner);
     expect(runs).toEqual(['drums', 'drums']);
 
@@ -82,23 +84,13 @@ describe('track inserts', () => {
     // consumes this track (nested-tracks.md §1.13), so it re-sums the
     // parent and leaves this stem alone — which is the pre-fader property
     // surviving the retirement of the thing that used to carry it.
-    writeFileSync(
-      join(root, 'songs/creek/tracks/master.yaml'),
-      [
-        'name: master',
-        'inputs:',
-        '  - track: drums',
-        '    at: 0',
-        '    gain_db: -6',
-        '',
-      ].join('\n'),
-    );
+    writeSong(eqInsert(-6), ['inputs:', '  - track: drums', '    at: 0', '    gain_db: -6']);
     await buildLabels(root, ['//songs/creek/track:drums'], runner);
     expect(runs).toEqual(['drums', 'drums']);
   });
 
   it('apply real DSP after clip summing', async () => {
-    writeFileSync(join(root, 'songs/creek/tracks/drums.yaml'), trackYaml(eqInsert(-6)));
+    writeSong(eqInsert(-6));
     const outcomes = await buildLabels(root, ['//songs/creek/track:drums']);
     const stem = outcomes.find((o) => o.label.endsWith(':drums'))!;
     // −6 dB bell right on the tone ≈ half amplitude; the dry tone RMS is
@@ -107,10 +99,7 @@ describe('track inserts', () => {
   });
 
   it('a reverb insert grows the stem by its tail', async () => {
-    writeFileSync(
-      join(root, 'songs/creek/tracks/drums.yaml'),
-      trackYaml(['inserts:', '  - effect: freeverb', '    decay: 0.5']),
-    );
+    writeSong(['inserts:', '  - effect: freeverb', '    decay: 0.5']);
     const outcomes = await buildLabels(root, ['//songs/creek/track:drums']);
     const stem = outcomes.find((o) => o.label.endsWith(':drums'))!;
     expect(readWav(stem.outputPath!).channels[0]!.length).toBe(48000 + 24000);
@@ -123,10 +112,9 @@ describe("the output track's chain (what the master chain became)", () => {
     // gain drives its child into the parent's inserts, which is the same
     // stage (nested-tracks.md §1.13) and the reason no separate field
     // survived the retirement.
-    writeFileSync(
-      join(root, 'songs/creek/tracks/master.yaml'),
+    writeSong(
+      [],
       [
-        'name: master',
         'inserts:',
         '  - effect: limit',
         '    ceiling_db: -3',
@@ -134,8 +122,7 @@ describe("the output track's chain (what the master chain became)", () => {
         '  - track: drums',
         '    at: 0',
         '    gain_db: 24 # drive the sum well past full scale',
-        '',
-      ].join('\n'),
+      ],
     );
     const outcomes = await buildLabels(root, ['//songs/creek/track:master']);
     const out = outcomes.find((o) => o.label.endsWith('track:master'))!;
@@ -151,21 +138,12 @@ describe("the output track's chain (what the master chain became)", () => {
       runs.push(node.label.name);
       writeFileSync(outputPath, 'out');
     };
-    const path = join(root, 'songs/creek/tracks/master.yaml');
-    writeFileSync(
-      path,
-      ['name: master', 'inputs:', '  - track: drums', '    at: 0', ''].join('\n'),
-    );
+    const master = ['inputs:', '  - track: drums', '    at: 0'];
+    writeSong([], master);
     await buildLabels(root, ['//songs/creek/track:master'], runner);
     expect(runs).toEqual(['drums', 'master']);
 
-    writeFileSync(
-      path,
-      readFileSync(path, 'utf8').replace(
-        'name: master\n',
-        'name: master\ninserts:\n  - effect: limit\n    ceiling_db: -1\n',
-      ),
-    );
+    writeSong([], ['inserts:', '  - effect: limit', '    ceiling_db: -1', ...master]);
     await buildLabels(root, ['//songs/creek/track:master'], runner);
     expect(runs).toEqual(['drums', 'master', 'master']);
   });

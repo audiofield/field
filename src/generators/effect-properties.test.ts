@@ -1,12 +1,13 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels } from '../commands/build.js';
-import { scaffoldSong } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 
 // Properties of the three shipped effects, measured from rendered output
 // (render-pipeline.md §2.3, chunk 1).
@@ -45,40 +46,33 @@ const PROBE_SECONDS = 2;
 const WINDOW_SECONDS = 1;
 
 let root: string;
+// The wrapper tracks a test has written, which each write keeps in the
+// song's package beside the new one.
+let sounds: Record<string, string[]>;
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-effect-props-'));
   init({ dir: root, name: 'test-album' });
-  scaffoldSong(root, 'creek');
+  createSong(root, 'creek');
+  sounds = {};
 });
 
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-// One file per wrapper track (project-layout.md §1.3, §4). The effect
+// One wrapper track per sound (project-layout.md §1.3, §4). The effect
 // sounds these properties were written against folded into tracks with
 // one input and one insert (nested-tracks.md §18, decision 12); the
 // fixtures keep the sound-shaped [type, source, ...params] spelling and
 // this translates it, so every assertion still goes through the build
-// rules — write a file, build the label, read the WAV.
+// rules — write the song, build the label, read the WAV.
 function writeSound(name: string, lines: string[]): void {
   const type = lines[0]!.replace('type: ', '');
   const source = lines[1]!.replace('source: ', '');
   const params = lines.slice(2).map((line) => `    ${line}`);
-  mkdirSync(join(root, 'songs/creek/tracks'), { recursive: true });
-  writeFileSync(
-    join(root, `songs/creek/tracks/${name}.yaml`),
-    [
-      `name: ${name}`,
-      'inserts:',
-      `  - effect: ${type}`,
-      ...params,
-      'inputs:',
-      `  - audio: ${source}`,
-      '',
-    ].join('\n'),
-  );
+  sounds[name] = ['inserts:', `  - effect: ${type}`, ...params, 'inputs:', `  - audio: ${source}`];
+  writeCompactSong(root, 'creek', { tracks: sounds });
 }
 
 async function importSource(name: string, ...channels: Float32Array[]): Promise<void> {

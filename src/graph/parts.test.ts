@@ -1,14 +1,17 @@
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseDocument } from 'yaml';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MidiTake } from '../audiod/protocol.js';
 import { buildLabels, explainLabel } from '../commands/build.js';
 import { check } from '../commands/check.js';
-import { scaffoldSong, createTrack } from '../commands/create.js';
+import { createSong, createTrack, scaffoldSong } from '../commands/create.js';
 import { fmt } from '../commands/fmt.js';
 import { init } from '../commands/init.js';
 import { landMidiTake } from '../commands/land.js';
+import { formatDiagnostic } from '../model/project.js';
+import { compactSong, writeCompactSong, type CompactTexts } from '../testing/compact-song.js';
 import type { GeneratorRunner } from './build.js';
 
 // Parts in the build (sequencer.md §2.1–§2.4): a `notes:` entry places a
@@ -38,17 +41,82 @@ const RIFF = [
   '',
 ].join('\n');
 
+// 120 bpm 4/4 at 48 kHz: a beat is 24000 samples, a bar 96000.
+const SONG = [
+  'time:',
+  '  tempo:',
+  '    - at: 0',
+  '      bpm: 120',
+  '  meter:',
+  '    - at: 0',
+  '      numerator: 4',
+  '      denominator: 4',
+  '',
+].join('\n');
+
+// The song the tests change, which each change writes as the package.
+let song: string;
+let tracks: Record<string, string[]>;
+let parts: Record<string, string>;
+const texts = (): CompactTexts => ({
+  song,
+  tracks,
+  files: Object.fromEntries(Object.entries(parts).map(([name, text]) => [`notes/${name}.yaml`, text])),
+});
+const write = () => writeCompactSong(root, 'creek', texts());
+// Each diagnostic of the song as it stands, read in memory, so a song
+// with errors needn't be written.
+const messages = () => compactSong(root, 'creek', texts()).project.diagnostics.map(formatDiagnostic);
+
 function writeTrack(name: string, lines: string[]): void {
-  writeFileSync(join(root, 'songs/creek/tracks', `${name}.yaml`), [`name: ${name}`, ...lines, ''].join('\n'));
+  tracks[name] = lines;
 }
 function writePart(name: string, text: string): void {
+  parts[name] = text;
+}
+function editSong(from: string, to: string): void {
+  expect(song).toContain(from);
+  song = song.replace(from, to);
+}
+function editPart(name: string, from: string, to: string): void {
+  expect(parts[name]).toContain(from);
+  parts[name] = parts[name]!.replace(from, to);
+}
+// The song in the one-file-per-track layout, songs/creek/, for what a
+// package can't hold: it replaces the package, with keys placing the riff
+// at bar 17 as beforeEach places it, and oldTrack, oldPart, and oldEdit
+// change its files.
+function oldLayout(): void {
+  rmSync(join(root, 'songs/creek.field'), { recursive: true, force: true });
+  scaffoldSong(root, 'creek');
+  createTrack(root, 'creek', 'keys');
+  mkdirSync(join(root, 'songs/creek/notes'));
+  oldPart('riff', RIFF);
+  oldTrack('keys', ['instrument: pad', 'inputs:', '  - notes: riff', '    at: [17]']);
+}
+function oldTrack(name: string, lines: string[]): void {
+  writeFileSync(join(root, 'songs/creek/tracks', `${name}.yaml`), [`name: ${name}`, ...lines, ''].join('\n'));
+}
+function oldPart(name: string, text: string): void {
   writeFileSync(join(root, 'songs/creek/notes', `${name}.yaml`), text);
 }
-function edit(path: string, from: string, to: string): void {
+function oldEdit(path: string, from: string, to: string): void {
   const file = join(root, path);
   const text = readFileSync(file, 'utf8');
   expect(text).toContain(from);
   writeFileSync(file, text.replace(from, to));
+}
+
+// Writes the song with keys' part looping. The writer doesn't write a
+// generated part's loop yet, but a package's part holds its entry as the
+// track file wrote it, and the reader plays that entry's loop, so the
+// loop goes into the entry the written part holds.
+function writeLooped(loop: Record<string, unknown>): void {
+  write();
+  const file = join(root, 'songs/creek.field/tracks/keys/parts/keys.yaml');
+  const doc = parseDocument(readFileSync(file, 'utf8'));
+  doc.setIn(['entry', 'loop'], loop);
+  writeFileSync(file, doc.toString());
 }
 const parameters = async (label: string) => (await explainLabel(root, label)).parameters as Record<string, unknown>;
 const events = async (label: string) => (await parameters(label))['events'] as { notes: { at: number; length: number }[] };
@@ -58,12 +126,14 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-parts-'));
   runs = [];
   init({ dir: root, name: 'parts' });
-  scaffoldSong(root, 'creek'); // 120 bpm 4/4 at 48 kHz: a beat is 24000 samples, a bar 96000
-  createTrack(root, 'creek', 'keys');
+  createSong(root, 'creek');
   writeFileSync(join(root, 'shared/instruments/pad.scd'), VOICE);
-  mkdirSync(join(root, 'songs/creek/notes'));
+  song = SONG;
+  tracks = {};
+  parts = {};
   writePart('riff', RIFF);
   writeTrack('keys', ['instrument: pad', 'inputs:', '  - notes: riff', '    at: [17]']);
+  write();
 });
 
 afterEach(() => {
@@ -76,7 +146,7 @@ describe('a placed part', () => {
     const e = await explainLabel(root, '//songs/creek/gen:keys');
     expect(e.rule).toBe('voice-render');
     expect(e.inputs.map((i) => i.label)).toEqual([
-      'songs/creek/notes/riff.yaml',
+      'songs/creek.field/notes/riff.yaml',
       'shared/instruments/pad.scd',
       'sc/voice-render.scd',
       'sc/voice-load.scd',
@@ -105,11 +175,13 @@ describe('a placed part', () => {
 
   it('renders again when a note, the tempo, or the instrument changes, and keeps every note on its beat', async () => {
     await buildLabels(root, ['//songs/creek/gen:keys'], runner);
-    edit('songs/creek/notes/riff.yaml', 'note: G3', 'note: A3');
+    editPart('riff', 'note: G3', 'note: A3');
+    write();
     await buildLabels(root, ['//songs/creek/gen:keys'], runner);
     expect(runs).toHaveLength(2);
 
-    edit('songs/creek/song.yaml', 'bpm: 120', 'bpm: 60');
+    editSong('bpm: 120', 'bpm: 60');
+    write();
     await buildLabels(root, ['//songs/creek/gen:keys'], runner);
     expect(runs).toHaveLength(3);
     // At 60 bpm a beat is a second: the second note is on beat 2 still,
@@ -136,6 +208,7 @@ describe('a placed part', () => {
       '    notes: riff',
       '    at: [17]',
     ]);
+    write();
     const a = await explainLabel(root, '//songs/creek/gen:keys-a');
     const b = await explainLabel(root, '//songs/creek/gen:keys-b');
     expect(b.actionKey).toBe(a.actionKey);
@@ -145,7 +218,8 @@ describe('a placed part', () => {
   });
 
   it('repeats at the part\'s length when its loop omits every, from one render in a steady song', async () => {
-    writeTrack('keys', ['instrument: pad', 'inputs:', '  - notes: riff', '    at: [1]', '    duration: [8]', '    loop: {}']);
+    writeTrack('keys', ['instrument: pad', 'inputs:', '  - notes: riff', '    at: [1]', '    duration: [8]']);
+    writeLooped({});
     expect((await check(root)).diagnostics).toEqual([]);
     expect(await inputs('//songs/creek/track:keys')).toEqual(['//songs/creek/gen:keys']);
     const stem = await parameters('//songs/creek/track:keys');
@@ -155,19 +229,24 @@ describe('a placed part', () => {
   it('is one render for a whole loop at a tempo where a bar is not a whole number of samples', async () => {
     const sixteenths = Array.from({ length: 16 }, (_, i) => `  - {at: ${i * 240}, length: 240, note: C3}`);
     writePart('steps', ['length: [1]', 'notes:', ...sixteenths, 'controls: []', 'bends: []', ''].join('\n'));
-    edit('songs/creek/song.yaml', 'bpm: 120', 'bpm: 133');
-    writeTrack('keys', ['instrument: pad', 'inputs:', '  - notes: steps', '    at: [1]', '    duration: [32]', '    loop: {}']);
+    editSong('bpm: 120', 'bpm: 133');
+    writeTrack('keys', ['instrument: pad', 'inputs:', '  - notes: steps', '    at: [1]', '    duration: [32]']);
+    writeLooped({});
     expect((await check(root)).diagnostics).toEqual([]);
     expect(await inputs('//songs/creek/track:keys')).toEqual(['//songs/creek/gen:keys']);
     expect(((await parameters('//songs/creek/track:keys'))['clips'] as unknown[]).length).toBe(32);
   });
 
   it('resolves each repetition of its loop where the repetition starts, so a tempo change reaches the later ones', async () => {
-    writePart('beat', ['length: [1]', 'notes:', '  - {at: [1, 2], length: [0, 1], note: C3}', 'controls: []', 'bends: []', ''].join('\n'));
+    // A package's part across a tempo change plays at the samples it
+    // starts at, and the writer can't write a generated part's loop yet,
+    // so this loop stays in the one-file-per-track layout.
+    oldLayout();
+    oldPart('beat', ['length: [1]', 'notes:', '  - {at: [1, 2], length: [0, 1], note: C3}', 'controls: []', 'bends: []', ''].join('\n'));
     createTrack(root, 'creek', 'pads');
-    writeTrack('keys', ['instrument: pad', 'inputs:', '  - notes: beat', '    at: [1]', '    duration: [3]', '    loop: {}']);
-    writeTrack('pads', ['instrument: pad', 'inputs:', '  - notes: beat', '    at: [2]']);
-    edit('songs/creek/song.yaml', '      bpm: 120\n', '      bpm: 120\n    - at: 3840\n      bpm: 60\n');
+    oldTrack('keys', ['instrument: pad', 'inputs:', '  - notes: beat', '    at: [1]', '    duration: [3]', '    loop: {}']);
+    oldTrack('pads', ['instrument: pad', 'inputs:', '  - notes: beat', '    at: [2]']);
+    oldEdit('songs/creek/song.yaml', '      bpm: 120\n', '      bpm: 120\n    - at: 3840\n      bpm: 60\n');
     expect((await check(root)).diagnostics).toEqual([]);
     // Beat 2 is half a second into bar 1, at 120 bpm, and a second into
     // bars 2 and 3, at 60.
@@ -189,61 +268,60 @@ describe('a placed part', () => {
     expect(runs.sort()).toEqual(['keys', 'keys', 'keys-2']);
   });
 
-  it('needs ids on two notes entries in one track, as any two generators do', async () => {
+  it('needs ids on two notes entries in one track, as any two generators do', () => {
     writeTrack('keys', ['instrument: pad', 'inputs:', '  - notes: riff', '  - notes: riff', '    at: [17]']);
-    expect((await check(root)).diagnostics.map((d) => d.message)).toContain(
+    expect(compactSong(root, 'creek', texts()).project.diagnostics.map((d) => d.message)).toContain(
       'two generator entries share the name "keys" — give each an id so its render has a name of its own (nested-tracks.md §18)',
     );
   });
 });
 
 describe('field check on parts', () => {
-  it('refuses a notes entry with no instrument, a missing part, a note name that is not one, and an instrument on record:', async () => {
-    createTrack(root, 'creek', 'pads');
-    createTrack(root, 'creek', 'vox');
+  it('refuses a notes entry with no instrument, a missing part, a note name that is not one, and an instrument on record:', () => {
     writeTrack('pads', ['inputs:', '  - notes: riff']);
     writeTrack('keys', ['instrument: pad', 'inputs:', '  - notes: riff', '  - id: two', '    notes: ghost']);
     writePart('bad', 'notes:\n  - {at: [1], length: [0, 1], note: H2}\n');
     writeTrack('vox', ['inputs:', '  - record:', '      instrument: pad']);
-    const messages = (await check(root)).diagnostics.map((d) => `${d.file}: ${d.message}`);
-    expect(messages).toEqual(
+    expect(messages()).toEqual(
       expect.arrayContaining([
-        'songs/creek/tracks/pads.yaml: input 1 ("riff") places notes, and pads has no instrument to play them — give the track one with `instrument: <name>`',
-        'songs/creek/tracks/keys.yaml: input "two" places the part "ghost", and there is no songs/creek/notes/ghost.yaml',
-        'songs/creek/notes/bad.yaml: "H2" is not a note name: a note is a MIDI number from 0 to 127 or a name in scientific pitch, where C4 is 60 at notes.0.note',
-        "songs/creek/tracks/vox.yaml: the instrument is the track's: move `instrument: pad` up beside the track's `name:`, and leave `- record:` bare (sequencer.md §3.4) at inputs.0.record",
+        'songs/creek.field/tracks/pads.yaml: input 1 ("riff") places notes, and pads has no instrument to play them — give the track one with `instrument: <name>`',
+        'songs/creek.field/tracks/keys.yaml: input "two" places the part "ghost", and there is no songs/creek.field/notes/ghost.yaml',
+        'songs/creek.field/notes/bad.yaml: "H2" is not a note name: a note is a MIDI number from 0 to 127 or a name in scientific pitch, where C4 is 60 at notes.0.note',
+        "songs/creek.field/tracks/vox.yaml: the instrument is the track's: move `instrument: pad` up beside the track's `name:`, and leave `- record:` bare (sequencer.md §3.4) at inputs.0.record",
       ]),
     );
   });
 
-  it('refuses a position the placing track\'s meter does not have', async () => {
+  it('refuses a position the placing track\'s meter does not have', () => {
     writePart('riff', 'notes:\n  - {at: [1, 5], length: [0, 1], note: C3}\n');
-    expect((await check(root)).diagnostics.map((d) => d.message)).toEqual([
-      'input 1 ("riff") places songs/creek/notes/riff.yaml, which does not resolve there: notes.0.at: beat 5 out of range for 4/4 in bar 1',
+    expect(messages()).toEqual([
+      'songs/creek.field/tracks/keys.yaml: input 1 ("riff") places songs/creek.field/notes/riff.yaml, which does not resolve there: notes.0.at: beat 5 out of range for 4/4 in bar 1',
     ]);
   });
 
-  it('refuses a loop repetition that lands where the part does not resolve', async () => {
+  it('refuses a loop repetition that lands where the part does not resolve', () => {
     writePart('riff', 'length: [1]\nnotes:\n  - {at: [1, 4], length: [0, 1], note: C3}\n');
     writeTrack('keys', ['instrument: pad', 'inputs:', '  - notes: riff', '    at: [1]', '    duration: [3]', '    loop: {every: [1]}']);
-    edit('songs/creek/song.yaml', '      denominator: 4\n', '      denominator: 4\n    - at: 3840\n      numerator: 3\n      denominator: 4\n');
-    expect((await check(root)).diagnostics.map((d) => d.message)).toEqual([
-      'input 1 ("riff") places songs/creek/notes/riff.yaml, which does not resolve at repetition 2 of its loop: notes.0.at: beat 4 out of range for 3/4 in bar 1',
+    editSong('      denominator: 4\n', '      denominator: 4\n    - at: 3840\n      numerator: 3\n      denominator: 4\n');
+    expect(messages()).toEqual([
+      'songs/creek.field/tracks/keys.yaml: input 1 ("riff") places songs/creek.field/notes/riff.yaml, which does not resolve at repetition 2 of its loop: notes.0.at: beat 4 out of range for 3/4 in bar 1',
     ]);
   });
 
-  it('refuses a generator named as a loop repetition\'s render', async () => {
-    createTrack(root, 'creek', 'keys-2');
+  it('refuses a generator named as a loop repetition\'s render', () => {
     writeTrack('keys', ['instrument: pad', 'inputs:', '  - notes: riff', '    at: [1]', '    duration: [4]', '    loop: {}']);
     writeTrack('keys-2', ['instrument: pad', 'inputs:', '  - notes: riff']);
-    edit('songs/creek/song.yaml', '      bpm: 120\n', '      bpm: 120\n    - at: 7680\n      bpm: 60\n');
-    expect((await check(root)).diagnostics.map((d) => `${d.file}: ${d.message}`)).toEqual([
-      'songs/creek/tracks/keys.yaml: repetition 2 of input 1 ("riff") renders as "keys-2", which the generator in songs/creek/tracks/keys-2.yaml also names — rename a track or change an id so each render has a name of its own',
+    editSong('      bpm: 120\n', '      bpm: 120\n    - at: 7680\n      bpm: 60\n');
+    expect(messages()).toEqual([
+      'songs/creek.field/tracks/keys.yaml: repetition 2 of input 1 ("riff") renders as "keys-2", which the generator in songs/creek.field/tracks/keys-2.yaml also names — rename a track or change an id so each render has a name of its own',
     ]);
   });
 
   it('formats a part one row per note, keeping its spellings', async () => {
-    writePart('riff', 'notes:\n  - at: [1]\n    note: C3\n    length: [0, 1]\n  - {length: 480, at: 960, note: 62}\n');
+    // field fmt formats the one-file-per-track layout, whose notes files
+    // a package's aren't.
+    oldLayout();
+    oldPart('riff', 'notes:\n  - at: [1]\n    note: C3\n    length: [0, 1]\n  - {length: 480, at: 960, note: 62}\n');
     expect((await check(root)).unformatted).toEqual(['songs/creek/notes/riff.yaml']);
     expect(fmt(root).formatted).toEqual(['songs/creek/notes/riff.yaml']);
     expect(readFileSync(join(root, 'songs/creek/notes/riff.yaml'), 'utf8')).toBe(
@@ -255,7 +333,10 @@ describe('field check on parts', () => {
 
 describe('a take copied into a part', () => {
   it('has the take\'s action key when it is placed at the take\'s position', async () => {
-    writeTrack('keys', ['instrument: pad', 'inputs:', '  - record:']);
+    // A song package can't hold a MIDI record entry yet, so field-cli
+    // lands no MIDI take into one.
+    oldLayout();
+    oldTrack('keys', ['instrument: pad', 'inputs:', '  - record:']);
     const id = 'take-20261015-143012';
     const dir = join(root, '.field', 'recording', id);
     mkdirSync(dir, { recursive: true });
@@ -287,7 +368,7 @@ describe('a take copied into a part', () => {
     expect(landed.row.musical_position).toEqual([10, 2]);
 
     copyFileSync(join(root, 'songs/creek', landed.file), join(root, 'songs/creek/notes/keys-verse.yaml'));
-    writeTrack('keys', [
+    oldTrack('keys', [
       'instrument: pad',
       'inputs:',
       '  - record:',
