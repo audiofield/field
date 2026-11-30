@@ -1,0 +1,908 @@
+diff --git a/docs/project-model.md b/docs/project-model.md
+index 3c3801b8..77efb3e6 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -228,8 +228,9 @@ Every song is moving to the package layout (song-packages.md §9). Today
+ where it is. The command refuses, naming each one, what a package can't
+ hold yet:
+ 
+-- a `record:`, `generative:`, `supercollider:`, or `notes:` entry,
+-  and the parts in `notes/`;
++- a `record:` entry;
++- a `supercollider:`, `generative:`, or `notes:` entry that loops, or
++  that sits on the output, where a package places only tracks;
+ - a cable to or from the output, with one end, with a level or a window
+   on its receive, or that sends above +6 dB or below -96 dB, the app's
+   range;
+@@ -250,6 +251,21 @@ Field keeps what only it has in keys and files the app reads past:
+   Field app plays, is kept in step. A placement in samples is a part
+   anchored to its time, the default, and stays put when the tempo
+   changes. Both programs follow the same rule (song-packages.md §9.8).
++- A `supercollider:`, `generative:`, or `notes:` entry is a part with
++  no `comp`, named for its generator, that holds the entry as the track
++  file wrote it under `entry:`, beside the `at`, `duration`, gain, and
++  mute the Field app places a render with, and a musical entry's
++  `anchor: bar` and `bar`. The entry places itself, so its musical window
++  still follows the tempo. The parts in `notes/` and
++  each generation's `audio/<name>/variants.yaml` keep their places.
++- **`field build`**, and each pass of `field build --watch`, records in
++  each generated part the key of its render, as `render: <key>`, and
++  writes the render to the package's `renders/<key>.wav`, so the Field
++  app can play it by its key (song-packages.md §9.7). A render's key is its action key, the name
++  `field push` uploads it under, and a chosen variant's, which is a
++  committed file, is its SHA-256. A build replaces the render when the
++  key changes, keeps the part's `at` and `duration` in step with the
++  song's tempo, and removes a render no part names.
+ - A cable is a send insert at the end of the chain it taps, before
+   the first insert for `pre` and after the last for `post`, with one
+   receive for each lane that plays its track.
+@@ -285,9 +301,16 @@ stays as it was:
+   play, so its part begins at the song's start. A MIDI take is refused
+   until a package can hold one.
+ 
+-`field choose`, `field generate`, and edits in `field ui` don't write a
+-package yet. They refuse one and name it, and
+-`field fmt` leaves its files alone.
++- **`field generate`** writes a generation's takes in
++  `audio/<name>/`, as in a song directory. A new request makes a track
++  with a lane at the end of the output's, whose one part holds the
++  `generative:` entry, at the song's start.
++- **`field choose`** picks a generation's take in its
++  `variants.yaml`. A record entry's take can't be chosen in a package,
++  since a package can't hold a `record:` entry yet.
++
++Edits in `field ui` don't write a package yet. They refuse one and name
++it, and `field fmt` leaves its files alone.
+ 
+ ## Tracks
+ 
+diff --git a/docs/projects/song-packages/readme.md b/docs/projects/song-packages/readme.md
+index e3ee7a39..3e30e2d6 100644
+--- a/docs/projects/song-packages/readme.md
++++ b/docs/projects/song-packages/readme.md
+@@ -8,9 +8,11 @@ priority: now
+ **Status:** Layer 1 of §6, the reader for songs of one segment and the
+ refusal to write, is built. Every song now moves to the package layout
+ (§9): the writer and `field song convert` are built (§9.4 step 1), and
+-`field track create`, `field import`, `field insert`, and `field record`
+-write a package in place (step 3). `field choose`, `field generate`, and
+-`field ui` are next. Every session on the author's devices, ten
++`field track create`, `field import`, `field insert`, `field record`,
++`field generate`, and `field choose` write a package in place (step 3).
++Sends read and write as cables (§9.9), and generated parts carry their
++entries and bounce their renders to `renders/` (§9.7). The full time
++order of §6 step 2, loops, and `field ui` are next. Every session on the author's devices, ten
+ at versions 16 and 17, passes `field check` and builds, and three tracks
+ match the app's frame counts exactly (§8).
+ 
+@@ -307,7 +309,7 @@ goes where those rules let the app open the song and play the rest:
+ | A track placed twice in one parent | A second lane file, `<child>.2.yaml`, saying `track: <child>` | Treats it as a lane that waits, and keeps it |
+ | An `audio:` placement | An import, a comp, and a part, with `fade_in` and `fade_out` on the part | Plays it, without the fades |
+ | A `record:` entry's takes | Takes in `audio/`, one comp holding them, picks for the chosen take | Shows them in the take view and plays the pick |
+-| A MIDI take, a `notes:` part, a `generative:` or `supercollider:` entry | A part holding the entry's key and no `comp`; notes in `notes/`, variants in `audio/<name>/variants.yaml` | Skips the part, so the track plays nothing there |
++| A MIDI take, a `notes:` part, a `generative:` or `supercollider:` entry | A part with no `comp` holding the entry under `entry:` and its render's key under `render:` (§9.7); notes in `notes/`, variants in `audio/<name>/variants.yaml` | Skips the part until it plays renders by their keys |
+ | A cable | A `send` insert on the sender, at the end of the chain it taps, and a receive on the receiver for each lane that plays the sender (§9.9) | Plays it at the same level and tap |
+ | The song's `length` and `loop` | Keys in `song.yaml` | Ignores them |
+ | A tempo or meter change | One plain addition per stretch, in id order | Plays each stretch at its tempo; a ramp plays as its first tempo |
+@@ -379,6 +381,13 @@ render. The Field app plays the render for that key:
+   import, no extra track, and nothing in the take view. Each change to
+   a generated track commits a new render through Git LFS.
+ 
++field-cli writes both when `field build` builds a package song. A
++rule's render is keyed by its action key, which the remote names it by.
++A chosen generative variant is a committed file with no action, so its
++key is its SHA-256, and only `renders/` carries it to the phone. A MIDI
++take still can't be written to a package, so its part waits for the
++layer that writes one.
++
+ Later, the Field app could ask a desktop running field-cli on the same
+ network to render a key it lacks, so a song plays on the phone with no
+ remote and no committed render. Rejected: placing a bounce as an import
+diff --git a/src/commands/build.ts b/src/commands/build.ts
+index 2f48e2b8..26561dd2 100644
+--- a/src/commands/build.ts
++++ b/src/commands/build.ts
+@@ -15,6 +15,7 @@ import { RemoteReads, projectCache } from '../remote/cache.js';
+ import { RemoteClient } from '../remote/client.js';
+ import { defaultCredentialStore, resolveToken, type CredentialStore } from '../remote/credentials.js';
+ import { resolveProjectRemote } from '../remote/origin.js';
++import { bounceRenders } from '../package/renders.js';
+ 
+ // The project's remote as a read-through cache, or undefined when there
+ // is none (remote.md §5 decisions 3 and 4): reads are on whenever the
+@@ -106,7 +107,9 @@ export async function buildLabels(
+   const { project, graph, warnings } = loadValid(root);
+   for (const line of warnings) onWarning?.(line);
+   const nodes = patterns.flatMap((p) => expandPattern(graph, parsePattern(p)));
+-  return build(project, graph, nodes, runner, signal, remote);
++  const outcomes = await build(project, graph, nodes, runner, signal, remote);
++  bounceRenders(project, outcomes);
++  return outcomes;
+ }
+ 
+ export function queryDeps(root: string, query: string): string[] {
+diff --git a/src/commands/convert.ts b/src/commands/convert.ts
+index ae03c2df..24aa23b5 100644
+--- a/src/commands/convert.ts
++++ b/src/commands/convert.ts
+@@ -45,9 +45,10 @@ export function convertSong(root: string, name: string): { dir: string; version:
+     writeFileSync(join(staging, path), text);
+   }
+   // Audio keeps its place: each import's audio.yaml names its file from
+-  // the folder it already sits in.
++  // the folder it already sits in. Notes and each generation's variants
++  // keep theirs too, where the package's generated parts find them.
+   const source = join(root, song.dir);
+-  for (const carried of ['audio', 'artwork.jpg']) {
++  for (const carried of ['audio', 'notes', 'artwork.jpg']) {
+     const from = join(source, carried);
+     if (existsSync(from)) cpSync(from, join(staging, carried), { recursive: true });
+   }
+diff --git a/src/commands/generate.test.ts b/src/commands/generate.test.ts
+index bfbd92a6..b90aec72 100644
+--- a/src/commands/generate.test.ts
++++ b/src/commands/generate.test.ts
+@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
+ import { fileURLToPath } from 'node:url';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { check } from './check.js';
++import { convertSong } from './convert.js';
+ import { createSong } from './create.js';
+ import { chooseVariant, generateVariants } from './generate.js';
+ import { importAsset } from './import.js';
+@@ -512,6 +513,24 @@ describe('field generate: what lands on disk', () => {
+ // requests ship without audio, and whoever clones generates their own
+ // takes into them. The request stops being flags on a command line and
+ // becomes the file — which is also why nothing here passes --text.
++describe('field generate and field choose in a song package', () => {
++  itSpawnsAWorker('scaffolds a new request as a package track whose part holds the entry, and chooses in place', async () => {
++    convertSong(root, 'creek');
++    const pkg = join(root, 'songs/creek.field');
++    const result = await generateVariants(root, 'line', { song: 'creek', text: 'the water knows the way', seed: 7, variants: 2 });
++    expect(result.files).toEqual([join('songs', 'creek.field', 'audio', 'line', '1.wav'), join('songs', 'creek.field', 'audio', 'line', '2.wav')]);
++    expect(result.recipePath).toBe('songs/creek.field/tracks/line/parts/line.yaml');
++    expect(readFileSync(join(pkg, 'tracks/line/parts/line.yaml'), 'utf8')).toBe(
++      'at: 0\nentry:\n  generative:\n    text: the water knows the way\n',
++    );
++    expect(existsSync(join(pkg, 'tracks/master/inputs/line.yaml'))).toBe(true);
++    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
++
++    await chooseVariant(root, 'line', { song: 'creek', variant: 2 });
++    expect(takesOf('line').chosen).toBe(2);
++  });
++});
++
+ describe('field generate: filling a leaf that shipped without takes', () => {
+   const TAKELESS =
+     'name: topline\ninputs:\n  - generative:\n      text: the water knows the way\n';
+diff --git a/src/commands/generate.ts b/src/commands/generate.ts
+index 7715e32e..c033169e 100644
+--- a/src/commands/generate.ts
++++ b/src/commands/generate.ts
+@@ -41,7 +41,9 @@ import {
+ } from '../schema/index.js';
+ import { barTicks, TempoMap } from '../time/tempo.js';
+ import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
+-import { refusePackageWrite } from '../package/read.js';
++import { addPackageTrack } from '../package/edit.js';
++import { packageVersion } from '../package/read.js';
++import { yamlText } from '../package/write.js';
+ 
+ const execFileAsync = promisify(execFile);
+ 
+@@ -377,7 +379,10 @@ export async function generateVariants(
+     throw new Error(`no such song "${options.song}"`);
+   }
+   const songDir = songDirOf(root, options.song);
+-  refusePackageWrite(songDir, 'field generate');
++  // A package keeps a generation's takes where a song directory does,
++  // and a new request's track as a folder with the entry as its part.
++  const inPackage = packageVersion(songDir) !== undefined;
++  const scaffold = inPackage ? join(songDir, 'tracks', name) : join(songDir, 'tracks', `${name}.yaml`);
+   const outputDir = join(songDir, 'audio', name);
+   // Where the request comes from: a generative entry minting this name
+   // if one exists (§18 step 3), the flags otherwise — the create path,
+@@ -446,10 +451,10 @@ export async function generateVariants(
+     // of that name would be overwritten, another track's generator would
+     // collide in gen:, and an existing takes directory would be written
+     // into by the renameSync below.
+-    if (existsSync(join(songDir, 'tracks', `${name}.yaml`))) {
++    if (existsSync(scaffold)) {
+       throw new Error(
+         `"${name}" is already a track in ${request.song} — a new request scaffolds ` +
+-          `tracks/${name}.yaml, and that file exists; add a generative: entry to it ` +
++          `${projectPath(songDir, scaffold)}, and it exists; add a generative: entry to it ` +
+           `yourself, or pick a new name`,
+       );
+     }
+@@ -626,17 +631,25 @@ export async function generateVariants(
+           ],
+         };
+         trackSchema.parse(raw);
+-        const doc = new Document(raw);
+-        mkdirSync(join(songDir, 'tracks'), { recursive: true });
+-        canonicalizeDocument(doc, trackOrder);
+-        writeFileSync(join(songDir, 'tracks', `${name}.yaml`), stringifyDocument(doc));
++        if (inPackage) {
++          // The track, with a lane at the end of the output's, and the
++          // entry as its one part (song-packages.md §9.7).
++          addPackageTrack(songDir, name);
++          mkdirSync(join(scaffold, 'parts'), { recursive: true });
++          writeFileSync(join(scaffold, 'parts', `${name}.yaml`), yamlText({ at: 0, entry: raw.inputs[0] }));
++        } else {
++          const doc = new Document(raw);
++          mkdirSync(join(songDir, 'tracks'), { recursive: true });
++          canonicalizeDocument(doc, trackOrder);
++          writeFileSync(scaffold, stringifyDocument(doc));
++        }
+       }
+ 
+       return {
+         recipePath:
+           entryFill !== undefined
+             ? entryFill.trackPath
+-            : projectPath(root, join(songDir, 'tracks', `${name}.yaml`)),
++            : projectPath(root, inPackage ? join(scaffold, 'parts', `${name}.yaml`) : scaffold),
+         files,
+         seeds: response.seeds,
+         model: response.model,
+@@ -687,7 +700,6 @@ export async function chooseVariant(
+   if (!isSlug(name)) throw new Error(`name "${name}" must be a lowercase-slug`);
+   if (!isSlug(options.song)) throw new Error(`song "${options.song}" must be a lowercase-slug`);
+   const songDir = songDirOf(root, options.song);
+-  refusePackageWrite(songDir, 'field choose');
+   if (!existsSync(join(songDir, 'song.yaml'))) {
+     throw new Error(`song "${options.song}" does not exist`);
+   }
+diff --git a/src/commands/watch.test.ts b/src/commands/watch.test.ts
+index e8a156be..0def4277 100644
+--- a/src/commands/watch.test.ts
++++ b/src/commands/watch.test.ts
+@@ -1,10 +1,11 @@
+-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
++import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+ import { tmpdir } from 'node:os';
+ import { join, sep } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import type { BuildOutcome, GeneratorRunner } from '../graph/build.js';
+ import { sha256Text } from '../hash.js';
+ import { TAKES_FILENAME } from '../schema/index.js';
++import { convertSong } from './convert.js';
+ import { createSong } from './create.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+@@ -127,6 +128,26 @@ afterEach(() => {
+ });
+ 
+ describe('watchBuild', { timeout: 20_000 }, () => {
++  it("bounces a song package's generated renders on each pass, and settles", async () => {
++    writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
++    writeFileSync(
++      join(root, 'songs/creek/tracks/tone.yaml'),
++      'name: tone\ninputs:\n  - supercollider:\n      source: tone.scd\n      seed: 1\n      duration: 1\n',
++    );
++    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: tone\n');
++    for (const name of ['pad-eq']) rmSync(join(root, 'songs/creek/tracks', `${name}.yaml`), { force: true });
++    convertSong(root, 'creek');
++    const { events, abort, done } = startWatch(['//songs/creek/track:master']);
++    await until(() => events.find((e) => e.kind === 'outcomes'));
++    await quiet(events);
++    abort.abort();
++    await done;
++    const pkg = join(root, 'songs/creek.field');
++    const renders = readdirSync(join(pkg, 'renders'));
++    expect(renders).toHaveLength(1);
++    expect(readFileSync(join(pkg, 'tracks/tone/parts/tone.yaml'), 'utf8').split('\n')[0]).toBe(`render: ${renders[0]!.slice(0, -4)}`);
++  });
++
+   it('baselines, then reports the label whose output hash moved', async () => {
+     const { events, abort, done } = startWatch(['//songs/creek/track:pad-eq']);
+     const first = await until(() => events.find((e) => e.kind === 'outcomes'));
+diff --git a/src/commands/watch.ts b/src/commands/watch.ts
+index 02bb930a..56fe5a42 100644
+--- a/src/commands/watch.ts
++++ b/src/commands/watch.ts
+@@ -4,6 +4,7 @@ import { parsePattern } from '../labels.js';
+ import { diagnosticErrors, formatDiagnostic, loadProject } from '../model/project.js';
+ import { build, type BuildOutcome, type GeneratorRunner } from '../graph/build.js';
+ import { buildGraph, expandPattern } from '../graph/graph.js';
++import { bounceRenders } from '../package/renders.js';
+ 
+ // field build --watch (watch.md §2): rebuild the given labels every time
+ // the project changes, and say which outputs audibly moved. The loop body
+@@ -120,6 +121,12 @@ export async function watchBuild(
+         // review).
+         if (options.signal?.aborted) return;
+         if (stale) continue; // a mid-build change: report nothing, go again
++        // A song package carries its generated renders, as a build does.
++        try {
++          bounceRenders(project, outcomes);
++        } catch (err) {
++          hooks.onError?.(err instanceof Error ? err : new Error(String(err)), 'build');
++        }
+         const changed = outcomes.filter((o) => {
+           const prev = lastGood.get(o.label);
+           return prev !== undefined ? prev !== o.sha256 : fullBaseline;
+diff --git a/src/graph/build.ts b/src/graph/build.ts
+index 34a3b54c..8067367c 100644
+--- a/src/graph/build.ts
++++ b/src/graph/build.ts
+@@ -41,6 +41,10 @@ export interface BuildOutcome {
+   // server had it" and "this machine had it" are different claims —
+   // the same honesty that separated `cached` from `committed`.
+   fetched?: boolean;
++  // A rule's action key, which names its output in the action cache and
++  // on the remote: what a song package's generated part records, so the
++  // Field app can find the render (song-packages.md §9.7).
++  key?: string;
+   sha256: string;
+ }
+ 
+@@ -365,7 +369,7 @@ async function buildNode(
+   const cached = readAction(project, key);
+   if (cached) {
+     const sha256 = cached.outputs[0]!.sha256;
+-    return { label: formatLabel(node.label), cached: true, outputPath: materialize(sha256), sha256 };
++    return { label: formatLabel(node.label), cached: true, outputPath: materialize(sha256), key, sha256 };
+   }
+   // A local miss asks the remote before running the rule (remote.md
+   // §3.4). Reads only: a build never uploads.
+@@ -378,6 +382,7 @@ async function buildNode(
+         cached: true,
+         fetched: true,
+         outputPath: materialize(sha256),
++        key,
+         sha256,
+       };
+     }
+@@ -449,7 +454,7 @@ async function buildNode(
+   // CAS write and here just re-runs the rule next time.
+   writeAction(project, key, { rule: node.spec.type, outputs: [{ sha256, bytes }] });
+ 
+-  return { label: formatLabel(node.label), cached: false, outputPath: materialize(sha256), sha256 };
++  return { label: formatLabel(node.label), cached: false, outputPath: materialize(sha256), key, sha256 };
+ }
+ 
+ // Build nodes in dependency order (deps() returns dependencies first).
+diff --git a/src/model/project.ts b/src/model/project.ts
+index 4f6e9837..d5430b11 100644
+--- a/src/model/project.ts
++++ b/src/model/project.ts
+@@ -427,6 +427,7 @@ function loadProjectFiles(root: string): LoadedProject {
+     const version = packageVersion(dir);
+     if (version !== undefined) {
+       loadPackageSong(project, song, dir, version);
++      loadGenerated(project, song, dir);
+       project.songs.push(song);
+       continue;
+     }
+@@ -468,38 +469,7 @@ function loadProjectFiles(root: string): LoadedProject {
+         | undefined;
+       if (track) song.tracks.push(track);
+     }
+-    // Stitch each generative entry's takes in by gen node name. Two
+-    // entries minting one name is a collision diagnosed in the check
+-    // pass; loading the same file twice here is merely idempotent.
+-    for (const track of song.tracks) {
+-      for (const entry of track.data.inputs) {
+-        if (entry.generative !== undefined) {
+-          const name = generatorName(entry, track.data.name);
+-          const takes = loadEntryTakes(project, dir, name);
+-          if (takes) song.genTakes.set(name, takes);
+-        } else if (entry.record !== undefined) {
+-          const name = generatorName(entry, track.data.name);
+-          const takes = loadRecordTakes(project, dir, name);
+-          if (takes) song.recordTakes.set(name, takes);
+-        }
+-      }
+-    }
+-    // A chosen MIDI take's notes, through the ledger row that pins them.
+-    // A row that names nothing, or a file outside the project, is
+-    // validate's to diagnose, so neither is read here.
+-    for (const takes of song.recordTakes.values()) {
+-      const take = chosenTake(takes.data);
+-      if (take === undefined || !isMidiTakeRow(take)) continue;
+-      const asset = song.assets?.data.assets.find((a) => a.name === take.asset);
+-      const { path } = asset !== undefined ? resolveAssetFile(project.root, song.dir, asset.file) : {};
+-      const notes = path !== undefined ? loadFile(project, path, { schema: notesFileSchema, order: notesFileOrder }) : undefined;
+-      if (notes) song.takeNotes.set(take.asset, notes);
+-    }
+-
+-    for (const file of yamlFiles(join(dir, 'notes'))) {
+-      const part = loadFile(project, file, { schema: notesFileSchema, order: notesFileOrder });
+-      if (part) song.parts.set(basename(file, '.yaml'), part);
+-    }
++    loadGenerated(project, song, dir);
+ 
+     const markersYaml = join(dir, MARKERS_FILENAME);
+     if (existsSync(markersYaml)) {
+@@ -1706,6 +1676,44 @@ export async function verifyAssetHashes(project: LoadedProject): Promise<Diagnos
+   return diagnostics;
+ }
+ 
++// What a song's generated entries draw on, which a package keeps where
++// a song directory does: each generative entry's and record entry's takes,
++// by gen node name, a chosen MIDI take's notes, and the parts in notes/.
++function loadGenerated(project: LoadedProject, song: LoadedSong, dir: string): void {
++  // Stitch each generative entry's takes in by gen node name. Two
++  // entries minting one name is a collision diagnosed in the check
++  // pass; loading the same file twice here is merely idempotent.
++  for (const track of song.tracks) {
++    for (const entry of track.data.inputs) {
++      if (entry.generative !== undefined) {
++        const name = generatorName(entry, track.data.name);
++        const takes = loadEntryTakes(project, dir, name);
++        if (takes) song.genTakes.set(name, takes);
++      } else if (entry.record !== undefined) {
++        const name = generatorName(entry, track.data.name);
++        const takes = loadRecordTakes(project, dir, name);
++        if (takes) song.recordTakes.set(name, takes);
++      }
++    }
++  }
++  // A chosen MIDI take's notes, through the ledger row that pins them.
++  // A row that names nothing, or a file outside the project, is
++  // validate's to diagnose, so neither is read here.
++  for (const takes of song.recordTakes.values()) {
++    const take = chosenTake(takes.data);
++    if (take === undefined || !isMidiTakeRow(take)) continue;
++    const asset = song.assets?.data.assets.find((a) => a.name === take.asset);
++    const { path } = asset !== undefined ? resolveAssetFile(project.root, song.dir, asset.file) : {};
++    const notes = path !== undefined ? loadFile(project, path, { schema: notesFileSchema, order: notesFileOrder }) : undefined;
++    if (notes) song.takeNotes.set(take.asset, notes);
++  }
++
++  for (const file of yamlFiles(join(dir, 'notes'))) {
++    const part = loadFile(project, file, { schema: notesFileSchema, order: notesFileOrder });
++    if (part) song.parts.set(basename(file, '.yaml'), part);
++  }
++}
++
+ // A song package read into the files Field's own layout holds, each
+ // parsed by the schema the file would have, and each carrying the path
+ // of the package file it came from, so a diagnostic names a file you can
+diff --git a/src/package/read.ts b/src/package/read.ts
+index 977edad3..815f0638 100644
+--- a/src/package/read.ts
++++ b/src/package/read.ts
+@@ -328,6 +328,17 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+       )
+       .map(({ child, file }) => lane(parent, child, file));
+ 
++  // field-cli's own entries, a render, notes, or a generated take, as
++  // parts that hold the entry as the track file wrote it and no comp, so
++  // the Field app skips them until it plays their renders. The entry
++  // places itself, so a tempo change moves it as field-cli moves it.
++  const trackGenerated = (trackId: string): Yaml[] =>
++    yamlNames(at(`tracks/${trackId}/parts`))
++      .filter((id) => winners.get(id) === `tracks/${trackId}/parts/${id}.yaml`)
++      .map((id) => readYaml(at(`tracks/${trackId}/parts/${id}.yaml`)) ?? {})
++      .filter((data) => data['comp'] === undefined && Object.keys(map(data['entry'])).length > 0)
++      .map((data) => map(data['entry']));
++
+   const sendsOf = new Map<string, SendInsert[]>();
+   for (const id of tracks) {
+     const path = `${songDir}/tracks/${id}/track.yaml`;
+@@ -347,6 +358,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+     const inserts = channelInserts(at, `tracks/${id}`, false, warn, error, sends);
+     const lanes = lanesOf(id, id);
+     const audioInputs = trackAudio(id, rate);
++    const generated = trackGenerated(id);
+     out.push({
+       path,
+       data: {
+@@ -354,7 +366,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+         ...(ownRate !== undefined && ownRate !== songRate ? { rate: ownRate } : {}),
+         ...(record['instrument'] !== undefined ? { instrument: record['instrument'] } : {}),
+         inserts,
+-        inputs: [...lanes, ...audioInputs],
++        inputs: [...lanes, ...audioInputs, ...generated],
+       },
+     });
+   }
+diff --git a/src/package/renders.ts b/src/package/renders.ts
+new file mode 100644
+index 00000000..a545bc2e
+--- /dev/null
++++ b/src/package/renders.ts
+@@ -0,0 +1,81 @@
++import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { parseDocument } from 'yaml';
++import { generatorName } from '../generators/stem.js';
++import type { BuildOutcome } from '../graph/build.js';
++import { formatLabel } from '../labels.js';
++import type { LoadedProject } from '../model/project.js';
++import { MeterMap, TempoMap } from '../time/tempo.js';
++import { generatedPlacement, yamlText } from './write.js';
++
++// After a build, each song package's generated parts record the key of
++// the render they place, and the package carries that render as
++// renders/<key>.wav, so the Field app plays it by its key without
++// field-cli (song-packages.md §9.7). A rule's key is its action key,
++// which the remote names it by too; a chosen variant is a committed file
++// with no action, so its key is its hash. A part this build didn't reach
++// keeps its key and its render, and a render no part names goes.
++export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]): void {
++  const byLabel = new Map(outcomes.map((o) => [o.label, o]));
++  for (const song of project.songs) {
++    if (song.package === undefined || song.time === undefined) continue;
++    const dir = join(project.root, song.dir);
++    const songRate = song.song?.data.rate ?? project.manifest?.data.sample_rate ?? 48000;
++    const named = new Set<string>();
++    for (const track of song.tracks) {
++      const folder = join(dir, 'tracks', track.data.name, 'parts');
++      if (!existsSync(folder)) continue;
++      const rate = track.data.rate ?? songRate;
++      const tempoMap = new TempoMap(track.data.time?.tempo ?? song.time.tempo, rate);
++      const meterMap = new MeterMap(track.data.time?.meter ?? song.time.meter);
++      // The loaded entries, by the gen node each mints, which the parts
++      // name by their entry's id.
++      const entries = new Map(
++        track.data.inputs
++          .filter((e) => e.supercollider !== undefined || e.generative !== undefined || e.notes !== undefined)
++          .map((e) => [generatorName(e, track.data.name), e]),
++      );
++      for (const file of readdirSync(folder).filter((f) => f.endsWith('.yaml'))) {
++        const partPath = join(folder, file);
++        const text = readFileSync(partPath, 'utf8');
++        const part = (parseDocument(text).toJS() ?? {}) as Record<string, unknown>;
++        const raw = part['entry'];
++        if (part['comp'] !== undefined || raw === null || typeof raw !== 'object') {
++          if (typeof part['render'] === 'string') named.add(part['render']);
++          continue;
++        }
++        const id = (raw as Record<string, unknown>)['id'];
++        const name = typeof id === 'string' ? `${track.data.name}-${id}` : track.data.name;
++        const entry = entries.get(name);
++        const outcome = byLabel.get(formatLabel({ pkg: `${song.pkg}/gen`, name }));
++        const key = outcome?.outputPath !== undefined ? (outcome.key ?? outcome.sha256) : typeof part['render'] === 'string' ? part['render'] : undefined;
++        if (key !== undefined) named.add(key);
++        if (outcome?.outputPath !== undefined && key !== undefined) {
++          const render = join(dir, 'renders', `${key}.wav`);
++          if (!existsSync(render)) {
++            mkdirSync(join(dir, 'renders'), { recursive: true });
++            const tmp = `${render}.tmp-${process.pid}`;
++            copyFileSync(outcome.outputPath, tmp);
++            renameSync(tmp, render);
++          }
++        }
++        // The render's key, and the place the app plays it, as the song's
++        // time now has the entry.
++        const { render: _render, anchor: _anchor, bar: _bar, at: _at, duration: _duration, ...rest } = part;
++        const next = yamlText({
++          ...(key !== undefined ? { render: key } : {}),
++          ...(entry !== undefined
++            ? generatedPlacement(entry, tempoMap, meterMap, rate)
++            : Object.fromEntries(Object.entries({ anchor: _anchor, bar: _bar, at: _at, duration: _duration }).filter(([, v]) => v !== undefined))),
++          ...rest,
++        });
++        if (next !== text) writeFileSync(partPath, next);
++      }
++    }
++    const renders = join(dir, 'renders');
++    if (!existsSync(renders)) continue;
++    for (const file of readdirSync(renders)) {
++      if (file.endsWith('.wav') && !named.has(file.slice(0, -'.wav'.length))) rmSync(join(renders, file), { force: true });
++    }
++  }
++}
+diff --git a/src/package/write.test.ts b/src/package/write.test.ts
+index acdb3e12..deaba4b7 100644
+--- a/src/package/write.test.ts
++++ b/src/package/write.test.ts
+@@ -1,8 +1,9 @@
+ import { createHash } from 'node:crypto';
+ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+ import { tmpdir } from 'node:os';
+-import { join } from 'node:path';
++import { dirname, join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { bounceRenders } from './renders.js';
+ import { yamlText } from './write.js';
+ import { daemonBinary } from '../audiod/client.js';
+ import { readWav, writeWavFloat32 } from '../audio/wav.js';
+@@ -175,8 +176,8 @@ describe('field song convert', () => {
+       'songs/creek/tracks/keys.yaml: input 2: overlaps input 1, and a package plays one placement where two meet',
+     );
+     writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
+-    trackFile('creek', 'keys', ['inputs:', '  - supercollider:', '      source: tone.scd', '      seed: 1', '      duration: 1']);
+-    expect(() => convertSong(root, 'creek')).toThrow("plays a supercollider: render, which Field doesn't write yet");
++    trackFile('creek', 'keys', ['inputs:', '  - receive: verb']);
++    expect(() => convertSong(root, 'creek')).toThrow('songs/creek/tracks/keys.yaml: input 1: receives "verb", which no track sends on');
+     expect(existsSync(join(root, 'songs/creek/tracks/keys.yaml'))).toBe(true);
+     expect(existsSync(join(root, 'songs/creek.field'))).toBe(false);
+   });
+@@ -237,6 +238,173 @@ describe('field song convert', () => {
+     expect(tracks().get('hi')!.inputs[0]).toMatchObject({ at: 192000, duration: 192000 });
+   });
+ 
++  it("writes a render or a generation as a part holding its entry and no comp, and reads it back as the entry", async () => {
++    writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
++    createTrack(root, 'creek', 'tone');
++    createTrack(root, 'creek', 'pad');
++    trackFile('creek', 'tone', [
++      'inputs:',
++      '  - supercollider:',
++      '      source: tone.scd',
++      '      seed: 1',
++      '      duration: 1',
++      '    at: [2]',
++      '    duration: [1]',
++      '    gain_db: -6',
++    ]);
++    trackFile('creek', 'pad', ['inputs:', '  - generative:', '      prompt: warm pad', '      duration_seconds: 4']);
++    trackFile('creek', 'master', ['inputs:', '  - track: tone', '  - track: pad']);
++    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
++    const before = tracks();
++
++    convertSong(root, 'creek');
++    // Bar 2 at 120 in 4/4 is 2 s in, and the window is a bar long; the
++    // part is anchored to its bar, and the entry stays as the track file
++    // wrote it.
++    expect(readFileSync(join(root, 'songs/creek.field/tracks/tone/parts/tone.yaml'), 'utf8')).toBe(
++      [
++        'anchor: bar',
++        'bar: [2]',
++        `at: ${2 * 705600000}`,
++        `duration: ${2 * 705600000}`,
++        'gain_db: -6',
++        'entry:',
++        '  supercollider:',
++        '    source: tone.scd',
++        '    seed: 1',
++        '    duration: 1',
++        '  at:',
++        '    - 2',
++        '  duration:',
++        '    - 1',
++        '  gain_db: -6',
++        '',
++      ].join('\n'),
++    );
++    const after = tracks();
++    for (const name of ['tone', 'pad']) expect(after.get(name)!.inputs, name).toEqual(before.get(name)!.inputs);
++    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
++  });
++
++  it("records the key of each generated part's render, and carries that render in renders/", async () => {
++    writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
++    createTrack(root, 'creek', 'tone');
++    trackFile('creek', 'tone', ['inputs:', '  - supercollider:', '      source: tone.scd', '      seed: 1', '      duration: 1']);
++    trackFile('creek', 'master', ['inputs:', '  - track: tone']);
++    convertSong(root, 'creek');
++    const pkg = join(root, 'songs/creek.field');
++    const part = join(pkg, 'tracks/tone/parts/tone.yaml');
++    const wav = (name: string, value: number) => {
++      const path = join(root, '..', `field-bounce-${name}-${Date.now()}.wav`);
++      writeWavFloat32(path, 48000, [Float32Array.from({ length: 100 }, () => value)]);
++      return path;
++    };
++    const outcome = (key: string, outputPath: string) => ({ label: '//songs/creek/gen:tone', cached: false, outputPath, key, sha256: 'unused' });
++    const project = () => loadProject(root);
++
++    const first = wav('first', 0.25);
++    bounceRenders(project(), [outcome('key-1', first)]);
++    expect(readFileSync(part, 'utf8').split('\n')[0]).toBe('render: key-1');
++    expect(readFileSync(join(pkg, 'renders/key-1.wav'))).toEqual(readFileSync(first));
++
++    // A changed render replaces the one before it, which no part names now.
++    const second = wav('second', 0.5);
++    bounceRenders(project(), [outcome('key-2', second)]);
++    expect(readFileSync(part, 'utf8').split('\n')[0]).toBe('render: key-2');
++    expect(readdirSync(join(pkg, 'renders'))).toEqual(['key-2.wav']);
++
++    // A build that didn't reach the part leaves its key and its render, and
++    // a render nothing names goes.
++    writeFileSync(join(pkg, 'renders/stray.wav'), '');
++    bounceRenders(project(), []);
++    expect(readFileSync(part, 'utf8').split('\n')[0]).toBe('render: key-2');
++    expect(readdirSync(join(pkg, 'renders'))).toEqual(['key-2.wav']);
++    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
++    rmSync(first);
++    rmSync(second);
++  });
++
++  it('refuses a generated entry on the output, where a package places only tracks', async () => {
++    writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
++    trackFile('creek', 'master', ['inputs:', '  - supercollider:', '      source: tone.scd', '      seed: 1', '      duration: 1']);
++    expect(() => convertSong(root, 'creek')).toThrow(
++      'songs/creek/tracks/master.yaml: input 1: plays a supercollider: render on the output, where a package places only tracks',
++    );
++  });
++
++  it("gives a generated part an id of its own where an audio part's would take it", async () => {
++    await source('riff', 4800, () => 0.25);
++    writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
++    createTrack(root, 'creek', 'keys');
++    createTrack(root, 'creek', 'keys-1');
++    trackFile('creek', 'keys', ['inputs:', '  - audio: riff']);
++    trackFile('creek', 'keys-1', ['inputs:', '  - supercollider:', '      source: tone.scd', '      seed: 1', '      duration: 1']);
++    trackFile('creek', 'master', ['inputs:', '  - track: keys', '  - track: keys-1']);
++    const before = tracks();
++    convertSong(root, 'creek');
++    const after = tracks();
++    // Each keeps its own: the audio reads back resolved, as audio does,
++    // and the render as its entry.
++    expect(after.get('keys')!.inputs.map((e) => e.audio)).toEqual(['riff']);
++    expect(after.get('keys-1')!.inputs).toEqual(before.get('keys-1')!.inputs);
++  });
++
++  it('carries a notes entry and its written part through a package', async () => {
++    writeFileSync(join(root, 'shared/instruments/pad.scd'), '(\nSynthDef(\\pad, { |freq = 440, gate = 1, out = 0| Out.ar(out, SinOsc.ar(freq) ! 2) });\n)\n');
++    mkdirSync(join(root, 'songs/creek/notes'), { recursive: true });
++    writeFileSync(join(root, 'songs/creek/notes/riff.yaml'), 'length: [1]\nnotes:\n  - {at: [1], length: [0, 1], note: C3}\ncontrols: []\nbends: []\n');
++    createTrack(root, 'creek', 'keys');
++    trackFile('creek', 'keys', ['instrument: pad', 'inputs:', '  - notes: riff', '    at: [2]']);
++    trackFile('creek', 'master', ['inputs:', '  - track: keys']);
++    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
++    const before = tracks();
++    convertSong(root, 'creek');
++    expect(existsSync(join(root, 'songs/creek.field/notes/riff.yaml'))).toBe(true);
++    expect(tracks().get('keys')!.inputs).toEqual(before.get('keys')!.inputs);
++    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
++  });
++
++  it("keeps a generated part's render under any file name, and its place in step with a tempo change", async () => {
++    writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
++    createTrack(root, 'creek', 'tone');
++    trackFile('creek', 'tone', ['inputs:', '  - supercollider:', '      source: tone.scd', '      seed: 1', '      duration: 1', '    at: [2]']);
++    trackFile('creek', 'master', ['inputs:', '  - track: tone']);
++    convertSong(root, 'creek');
++    const pkg = join(root, 'songs/creek.field');
++    const render = join(root, '..', `field-bounce-tone-${Date.now()}.wav`);
++    writeWavFloat32(render, 48000, [Float32Array.from({ length: 100 }, () => 0.25)]);
++    bounceRenders(loadProject(root), [{ label: '//songs/creek/gen:tone', cached: false, outputPath: render, key: 'key-1', sha256: 'unused' }]);
++    rmSync(render);
++    // Renamed, the part still names its render, which stays.
++    renameSync(join(pkg, 'tracks/tone/parts/tone.yaml'), join(pkg, 'tracks/tone/parts/custom.yaml'));
++    // At 60, bar 2 starts 4 s in.
++    writeFileSync(join(pkg, 'time/a.yaml'), 'source: s1\nrange: [0]\nat: start\ntempo: 60\nmeter: { numerator: 4, denominator: 4 }\n');
++    bounceRenders(loadProject(root), []);
++    expect(readdirSync(join(pkg, 'renders'))).toEqual(['key-1.wav']);
++    const part = readFileSync(join(pkg, 'tracks/tone/parts/custom.yaml'), 'utf8');
++    expect(part.split('\n').slice(0, 4)).toEqual(['render: key-1', 'anchor: bar', 'bar: [2]', `at: ${4 * 705600000}`]);
++  });
++
++  it("bounces a chosen variant on field build, keyed by its hash", async () => {
++    createTrack(root, 'creek', 'pad');
++    trackFile('creek', 'pad', ['inputs:', '  - generative:', '      prompt: warm pad', '      duration_seconds: 1']);
++    trackFile('creek', 'master', ['inputs:', '  - track: pad']);
++    const variant = join(root, 'songs/creek/audio/pad/1.wav');
++    mkdirSync(dirname(variant), { recursive: true });
++    writeWavFloat32(variant, 48000, [Float32Array.from({ length: 4800 }, (_, i) => Math.sin(i / 10) * 0.25)]);
++    const sha256 = createHash('sha256').update(readFileSync(variant)).digest('hex');
++    writeFileSync(
++      join(root, 'songs/creek/audio/pad/variants.yaml'),
++      `gen: pad\nchosen: 1\nvariants:\n  - file: audio/pad/1.wav\n    model: test\n    seed: 1\n    sha256: ${sha256}\n    generated_at: 2026-11-29T00:00:00.000Z\n`,
++    );
++    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
++    convertSong(root, 'creek');
++    await buildLabels(root, ['//songs/creek/track:master']);
++    const pkg = join(root, 'songs/creek.field');
++    expect(readFileSync(join(pkg, `renders/${sha256}.wav`))).toEqual(readFileSync(join(pkg, 'audio/pad/1.wav')));
++    expect(readFileSync(join(pkg, 'tracks/pad/parts/pad.yaml'), 'utf8').split('\n')[0]).toBe(`render: ${sha256}`);
++  });
++
+   it("writes a cable as the app's send and one receive for each lane that plays the sender, and reads it back", async () => {
+     await source('riff', 48000, (i) => Math.sin(i / 20) * 0.5);
+     createTrack(root, 'creek', 'keys');
+diff --git a/src/package/write.ts b/src/package/write.ts
+index 41ce019a..0aa10fe4 100644
+--- a/src/package/write.ts
++++ b/src/package/write.ts
+@@ -1,6 +1,7 @@
+ import { createHash, randomUUID } from 'node:crypto';
+ import { posix } from 'node:path';
+-import { Document, isCollection, isPair, isScalar, Scalar, stringify, visit } from 'yaml';
++import { Document, isCollection, isPair, isScalar, parseDocument, Scalar, stringify, visit } from 'yaml';
++import { generatorName } from '../generators/stem.js';
+ import { SONG_OUTPUT_NAME } from '../labels.js';
+ import type { LoadedProject, LoadedSong } from '../model/project.js';
+ import { isHostedInsert, type Asset, type EqBand, type InputEntry, type Insert, type Track } from '../schema/index.js';
+@@ -159,6 +160,15 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+     song.tracks.flatMap((t) => t.data.inputs.flatMap((e) => (e.receive !== undefined ? [[e.receive, t.data.name] as const] : []))),
+   );
+   const parentsOf = (name: string) => song.tracks.filter((t) => t.data.inputs.some((e) => e.track === name)).map((t) => t.data.name);
++  // Part ids, and the comp ids that share them, are one namespace across
++  // the song, so each is claimed against every other.
++  const partIds = new Set<string>();
++  const claim = (base: string): string => {
++    let id = base;
++    for (let n = 2; partIds.has(id); n++) id = `${base}-${n}`;
++    partIds.add(id);
++    return id;
++  };
+ 
+   for (const file of song.tracks) {
+     const track: Track = file.data;
+@@ -253,6 +263,9 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+     });
+ 
+     const placed: { start: number; end: number; what: string }[] = [];
++    // The entries as the track file wrote them, without the defaults a
++    // parse fills in.
++    const writtenFile = parseDocument(file.raw);
+     track.inputs.forEach((entry, i) => {
+       if (entry.track !== undefined) return;
+       const what = `${file.path}: input ${i + 1}`;
+@@ -268,6 +281,41 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+         }
+         return;
+       }
++      // A render, a generation, or notes is a part holding the entry as
++      // the track file wrote it, with no comp, and the window the Field app
++      // places a render in once it plays one (song-packages.md §9.7).
++      if (entry.supercollider !== undefined || entry.generative !== undefined || entry.notes !== undefined) {
++        if (isOutput) {
++          return refuse(what, `plays ${entryKind(entry)} on the output, where a package places only tracks — move it onto a track of its own`);
++        }
++        if (entry.loop !== undefined) return refuse(what, "loops, which Field doesn't write yet");
++        const written = writtenFile.getIn(['inputs', i]);
++        const start = entry.anchor === 'absolute' ? entry.at : tempoMap.ticksToSamples(entry.at);
++        const end =
++          entry.duration === undefined
++            ? undefined
++            : entry.anchor === 'absolute'
++              ? entry.at + entry.duration
++              : tempoMap.ticksToSamples(entry.at + entry.duration);
++        if (end !== undefined) {
++          for (const other of placed) {
++            if (start < other.end && other.start < end) {
++              return refuse(what, `overlaps ${other.what}, and a package plays one placement where two meet`);
++            }
++          }
++          placed.push({ start, end, what: `input ${i + 1}` });
++        }
++        files.set(
++          `${folder}/parts/${claim(generatorName(entry, track.name))}.yaml`,
++          yamlText({
++            ...generatedPlacement(entry, tempoMap, meterMap, rate),
++            ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
++            ...(entry.mute ? { muted: true } : {}),
++            entry: (written as { toJSON(): unknown } | undefined)?.toJSON() ?? entry,
++          }),
++        );
++        return;
++      }
+       if (entry.audio === undefined) {
+         if (entry.record !== undefined) return refuse(what, "is a record: entry, which Field doesn't write yet");
+         return refuse(what, `plays ${entryKind(entry)}, which Field doesn't write yet`);
+@@ -304,7 +352,7 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+         written.add(asset.name);
+         files.set(`audio/${asset.name}/audio.yaml`, importRecord(asset, from, track.name));
+       }
+-      const id = `${track.name}-${i + 1}`;
++      const id = claim(`${track.name}-${i + 1}`);
+       const flicks = (samples: number) => flicksOf(samples, rate);
+       // Field's slip moves the audio inside a window that stays put, so the
+       // window reads the file from source_offset − slip. Before the file's
+@@ -356,7 +404,6 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+     files.set(`audio/${asset.name}/audio.yaml`, importRecord(asset, from));
+   }
+ 
+-  if (song.parts.size > 0) refuse(`${song.dir}/notes`, "holds written parts, which Field doesn't write yet");
+   (song.markers?.data.markers ?? []).forEach((marker, i) => {
+     files.set(
+       `markers/marker-${i + 1}.yaml`,
+@@ -375,6 +422,20 @@ export function importRecordText(asset: Asset, track?: string): string {
+   return importRecord(asset, posix.relative(`audio/${asset.name}`, asset.file), track);
+ }
+ 
++// Where the Field app places a generated part's render: at the entry's
++// start, for its window when it has one, in flicks, and for a musical
++// entry anchored to its bar, so a tempo change moves it there too.
++export function generatedPlacement(entry: InputEntry, tempoMap: TempoMap, meterMap: MeterMap, rate: number): Record<string, unknown> {
++  const toSamples = (t: number) => (entry.anchor === 'absolute' ? t : tempoMap.ticksToSamples(t));
++  const start = flicksOf(Math.round(toSamples(entry.at)), rate);
++  const end = entry.duration !== undefined ? flicksOf(Math.round(toSamples(entry.at + entry.duration)), rate) : undefined;
++  return {
++    ...(entry.anchor === 'musical' ? { anchor: 'bar', bar: musicalPosition(meterMap, entry.at) } : {}),
++    at: start,
++    ...(end !== undefined ? { duration: end - start } : {}),
++  };
++}
++
+ // An insert's file, at `position` in its chain.
+ export function insertRecordText(insert: Insert, position: number): string {
+   return yamlText(!isHostedInsert(insert) && insert.effect === 'eq' ? eqRecord(insert, position, true) : insertRecord(insert, position));

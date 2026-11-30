@@ -1,0 +1,1058 @@
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { basename, dirname, join, posix, resolve } from 'node:path';
+import { parseDocument } from 'yaml';
+import { isSlug } from '../ids.js';
+import { SONG_OUTPUT_NAME } from '../labels.js';
+import { labelName } from '../schema/common.js';
+import { playedWindows, type Audio, type Comp, type Loop, type Pick, type Placement } from './arrangement.js';
+import { cableName, SEND_GAIN } from './cable.js';
+import { CHANNEL_BANDS, eqInsert, MASTER_BANDS } from './eq.js';
+import { MeterMap, TempoMap, type MeterEvent } from '../time/tempo.js';
+import { convertFrames, FLICKS_PER_SECOND, framesOf } from './flicks.js';
+
+// A song package, the layout the Field app saves a song in (docs/
+// project-model.md "Song packages"): a folder for each track, a file for
+// each lane, insert, part, comp, piece of audio, marker, and segment of
+// time. This reads one into the files Field's own layout would hold, so
+// the rest of Field loads it as any song. It reads as the app does,
+// leniently: a key it doesn't know is ignored, and a value it can't use
+// reads as absent.
+
+// The first version in the package layout, and the newest this reader
+// knows. A song below the first is in Field's own layout.
+export const FIRST_PACKAGE_VERSION = 5;
+export const NEWEST_PACKAGE_VERSION = 17;
+// The version that moved the output's folder from tracks/main/ to
+// tracks/master/.
+const MASTER_VERSION = 16;
+
+export interface PackageDiagnostic {
+  file: string; // project-relative
+  message: string;
+  severity?: 'warning';
+}
+
+// The song as Field's own files would hold it, before their schemas
+// parse it.
+export interface PackageSong {
+  version: number;
+  song: Record<string, unknown>;
+  tracks: { path: string; data: Record<string, unknown> }[];
+  assets: Record<string, unknown>[];
+  markers: Record<string, unknown>[];
+  diagnostics: PackageDiagnostic[];
+}
+
+type Yaml = Record<string, unknown>;
+
+function readYaml(abs: string): Yaml | undefined {
+  try {
+    const doc = parseDocument(readFileSync(abs, 'utf8'));
+    if (doc.errors.length > 0) return undefined;
+    const value: unknown = doc.toJS();
+    return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Yaml) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// The version a song directory's files give: the larger of song.yaml's
+// and app.yaml's, as the app reads it, or undefined for a song in Field's
+// own layout, whose song.yaml has none.
+export function packageVersion(songDirAbs: string): number | undefined {
+  const own = readYaml(join(songDirAbs, 'song.yaml'))?.['version'];
+  const app = readYaml(join(songDirAbs, 'app.yaml'))?.['version'];
+  const version = Math.max(typeof own === 'number' ? own : 0, typeof app === 'number' ? app : 0);
+  return version >= FIRST_PACKAGE_VERSION ? version : undefined;
+}
+
+const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+const int = (v: unknown): number | undefined => (Number.isSafeInteger(v) ? (v as number) : undefined);
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 ? v : undefined);
+const map = (v: unknown): Yaml => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Yaml) : {});
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+// A tempo or speed is an exact fraction, written as a decimal or as p/q.
+function fraction(v: unknown): number | undefined {
+  if (typeof v === 'number') return v > 0 && Number.isFinite(v) ? v : undefined;
+  if (typeof v !== 'string') return undefined;
+  const m = /^\s*(\d+)\s*\/\s*(\d+)\s*$/.exec(v);
+  if (m === null) return undefined;
+  const value = Number(m[1]) / Number(m[2]);
+  return value > 0 && Number.isFinite(value) ? value : undefined;
+}
+
+function yamlNames(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((f) => f.endsWith('.yaml') && !f.startsWith('.'))
+    .map((f) => f.slice(0, -'.yaml'.length))
+    .sort();
+}
+
+function folders(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir)
+    .filter((f) => !f.startsWith('.') && statSync(join(dir, f)).isDirectory())
+    .sort();
+}
+
+const RATES = new Set([44100, 48000, 88200, 96000, 176400, 192000]);
+
+// The order Field app ids are made in: by stamp and device as text, then a
+// trailing -n as a number, with none counting as 1.
+function idOrder(a: string, b: string): number {
+  const split = (id: string): [string, string] => {
+    const m = /^(.*[0-9]{8}-[0-9]{6}-[^-]+)-0*([0-9]+)$/.exec(id);
+    return m !== null ? [m[1]!, m[2]!] : [id, '1'];
+  };
+  const [ab, an] = split(a);
+  const [bb, bn] = split(b);
+  if (ab !== bb) return ab < bb ? -1 : 1;
+  if (an.length !== bn.length) return an.length - bn.length;
+  if (an !== bn) return an < bn ? -1 : 1;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// Where a plain addition starts on its source: song time 0 is that
+// source position.
+function origin(addition: Yaml): { source: string; start: number } {
+  return { source: str(addition['source']) ?? 's1', start: int(list(addition['range'])[0]) ?? 0 };
+}
+
+// The source a song's one addition plays and where it starts on it, as
+// the reader places parts: what a new part's source position counts from.
+export function songOrigin(songDirAbs: string): { source: string; start: number } {
+  const plays = yamlNames(join(songDirAbs, 'time'))
+    .map((id) => ({ id, data: readYaml(join(songDirAbs, 'time', `${id}.yaml`)) ?? {} }))
+    .filter((a) => a.data['type'] === undefined || a.data['type'] === 'addition')
+    .sort((a, b) => idOrder(a.id, b.id));
+  return plays[0] !== undefined ? origin(plays[0].data) : { source: 's1', start: 0 };
+}
+
+export function readPackage(songDirAbs: string, songDir: string, version: number): PackageSong {
+  const diagnostics: PackageDiagnostic[] = [];
+  const warn = (file: string, message: string) => diagnostics.push({ file: `${songDir}/${file}`, message, severity: 'warning' });
+  const error = (file: string, message: string) => diagnostics.push({ file: `${songDir}/${file}`, message });
+  const at = (rel: string) => join(songDirAbs, rel);
+
+  if (version > NEWEST_PACKAGE_VERSION) {
+    warn(
+      'song.yaml',
+      `is version ${version}, newer than the ${NEWEST_PACKAGE_VERSION} this Field reads — it plays what it can`,
+    );
+  }
+
+  const songFile = readYaml(at('song.yaml')) ?? {};
+  const songRate = RATES.has(num(songFile['rate']) ?? 0) ? (songFile['rate'] as number) : 48000;
+
+  // Time: the first layer reads a song of one plain addition, which every
+  // session the app writes today is (song-packages.md §2.3).
+  const additions = yamlNames(at('time')).map((id) => ({ id, data: readYaml(at(`time/${id}.yaml`)) ?? {} }));
+  let tempo = 120;
+  let meter = { numerator: 4, denominator: 4 };
+  let source = 's1';
+  let sourceStart = 0;
+  let sourceEnd = Infinity;
+  if (additions.length > 0) {
+    const plays = additions.filter((a) => a.data['type'] === undefined || a.data['type'] === 'addition');
+    if (plays.length !== additions.length || plays.length > 1 || plays[0]!.data['replaces'] !== undefined) {
+      error(
+        'time',
+        'holds more than one segment — this Field plays a song of one addition, and the full time order is still to come',
+      );
+    }
+    const first = [...plays].sort((a, b) => idOrder(a.id, b.id))[0];
+    if (first !== undefined) {
+      const data = first.data;
+      tempo = fraction(data['tempo']) ?? 120;
+      const m = map(data['meter']);
+      const n = int(m['numerator']);
+      const d = int(m['denominator']);
+      if (n !== undefined && n > 0 && d !== undefined && [1, 2, 4, 8, 16, 32].includes(d)) meter = { numerator: n, denominator: d };
+      ({ source, start: sourceStart } = origin(data));
+      const range = list(data['range']);
+      sourceEnd = int(range[1]) ?? Infinity;
+      if ((fraction(data['speed']) ?? 1) !== 1) warn(`time/${first.id}.yaml`, 'plays at another speed, which this Field does not play yet');
+      if (int(data['downbeat']) !== undefined && int(data['downbeat']) !== sourceStart) {
+        warn(`time/${first.id}.yaml`, 'starts its bars off the segment start, which this Field does not show yet');
+      }
+    }
+  }
+  // A position on the source, in flicks, as a song position; outside the
+  // addition's range it plays nowhere.
+  const songFlicks = (onSource: string, position: number): number | undefined =>
+    onSource === source && position >= sourceStart && position < sourceEnd ? position - sourceStart : undefined;
+
+  // A position in bars, beats, and ticks, as flicks from the song's start,
+  // through the song's one tempo and meter.
+  const barTempo = new TempoMap([{ at: 0, bpm: tempo }], FLICKS_PER_SECOND);
+  const barMeter = new MeterMap([{ at: 0, ...meter } as MeterEvent]);
+  const barFlicks = (position: number[]): number | undefined => {
+    try {
+      return Math.round(barTempo.ticksToSamples(barMeter.positionTicks(position[0]!, position[1] ?? 1, position[2] ?? 1)));
+    } catch {
+      return undefined;
+    }
+  };
+
+  const song: Yaml = {
+    name: songFile['name'],
+    ...(str(songFile['title']) !== undefined ? { title: songFile['title'] } : {}),
+    rate: songRate,
+    // Field's own keys, which the app reads past.
+    ...(songFile['length'] !== undefined ? { length: songFile['length'] } : {}),
+    ...(songFile['loop'] !== undefined ? { loop: songFile['loop'] } : {}),
+    time: {
+      tempo: [{ at: 0, bpm: tempo }],
+      meter: [{ at: 0, ...meter }],
+    },
+  };
+
+  // The output's folder, which moved at version 16.
+  const outputId = version >= MASTER_VERSION ? 'master' : 'main';
+  const strayOutput = version >= MASTER_VERSION ? 'main' : 'master';
+  const trackIds = folders(at('tracks'));
+  if (trackIds.includes(strayOutput)) {
+    error(
+      `tracks/${strayOutput}`,
+      version >= MASTER_VERSION
+        ? `is the output's folder before version ${MASTER_VERSION}, which a version ${version} song holds as tracks/master/`
+        : `would be a track of its own called "master", which a song before version ${MASTER_VERSION} can't hold`,
+    );
+  }
+
+  // A track exists when it holds any file of its own; a retired eq.yaml
+  // doesn't count.
+  const holds = (id: string) =>
+    ['track.yaml', 'input.yaml'].some((f) => existsSync(at(`tracks/${id}/${f}`))) ||
+    ['inserts', 'inputs', 'parts'].some((d) => yamlNames(at(`tracks/${id}/${d}`)).length > 0);
+  const tracks = trackIds.filter((id) => id !== outputId && id !== strayOutput && holds(id));
+
+  // Ownership: where two copies of one part, or a part and its erasure,
+  // compete, the higher stamp wins, then an erasure, then the greater path.
+  const winners = partOwners(at, tracks, diagnostics, songDir);
+
+  // Audio: each folder holding audio.yaml, its file resolved beside it.
+  const audioRecords = new Map<string, { file: string; rate: number; channels?: number; frames?: number; isImport: boolean; isWav: boolean }>();
+  const assets: Yaml[] = [];
+  for (const id of folders(at('audio'))) {
+    const rec = readYaml(at(`audio/${id}/audio.yaml`));
+    if (rec === undefined) continue;
+    const type = rec['type'];
+    if (type !== 'take' && type !== 'import') {
+      warn(`audio/${id}/audio.yaml`, `is audio of type "${String(type)}", which this Field does not play`);
+      continue;
+    }
+    const file = resolveFile(str(rec['file']), id);
+    if (file === undefined) {
+      warn(`audio/${id}/audio.yaml`, 'names no file inside audio/');
+      continue;
+    }
+    if (!isSlug(id)) {
+      warn(`audio/${id}/audio.yaml`, `"${id}" is not a name Field can place`);
+      continue;
+    }
+    // A file's facts are trusted only when each is one a file can have, so
+    // a damaged record warns and plays nothing rather than stopping the
+    // whole song from loading.
+    const positive = (v: unknown) => (int(v) !== undefined && int(v)! > 0 ? int(v) : undefined);
+    const rate = positive(rec['sample_rate']);
+    if (rec['sample_rate'] !== undefined && (rate === undefined || rate > 768000)) {
+      warn(`audio/${id}/audio.yaml`, `has sample_rate ${String(rec['sample_rate'])}, which no file plays at — it plays nothing`);
+      continue;
+    }
+    const frames = int(rec['frames']) !== undefined && int(rec['frames'])! >= 0 ? int(rec['frames']) : undefined;
+    const facts = [rate, positive(rec['bit_depth']), positive(rec['channels']), frames].every((v) => v !== undefined);
+    const isWav = /\.wav$/i.test(file);
+    audioRecords.set(id, {
+      file,
+      rate: rate ?? songRate,
+      ...(positive(rec['channels']) !== undefined ? { channels: positive(rec['channels'])! } : {}),
+      ...(frames !== undefined ? { frames } : {}),
+      isImport: type === 'import',
+      isWav,
+    });
+    if (str(rec['sha256']) === undefined || int(rec['bytes']) === undefined) continue;
+    assets.push({
+      name: id,
+      file,
+      sha256: rec['sha256'],
+      bytes: rec['bytes'],
+      ...(facts && isWav
+        ? { sample_rate: rate, bit_depth: rec['bit_depth'], channels: rec['channels'], frames }
+        : {}),
+    });
+  }
+  const pinned = new Set(assets.map((a) => a.name as string));
+
+  const comps = new Map<string, Yaml>();
+  for (const id of yamlNames(at('comps'))) {
+    const data = readYaml(at(`comps/${id}.yaml`));
+    if (data !== undefined) comps.set(id, data);
+  }
+
+  const out: PackageSong['tracks'] = [];
+  const placedBy = new Map<string, string[]>();
+  const lane = (parent: string, child: string, file: Yaml): Yaml => {
+    placedBy.set(child, [...(placedBy.get(child) ?? []), parent]);
+    const gain = num(file['gain_db']) ?? 0;
+    const pan = Math.min(1, Math.max(-1, num(file['pan']) ?? 0));
+    return {
+      track: child,
+      ...(gain !== 0 ? { gain_db: Math.min(12, Math.max(-96, gain)) } : {}),
+      ...(pan !== 0 ? { pan } : {}),
+      ...(file['pan_law'] === 'equal_power' ? { pan_law: 'equal_power' } : {}),
+      ...(file['mute'] === true ? { mute: true } : {}),
+      // Field's own window on the child, which the app reads past and
+      // plays the child whole.
+      ...Object.fromEntries(LANE_WINDOW.filter((k) => file[k] !== undefined).map((k) => [k, file[k]])),
+    };
+  };
+  // A parent's lanes, in the order the app sorts them: position, then
+  // number, then the child's id.
+  const lanesOf = (parent: string, folder: string): Yaml[] =>
+    yamlNames(at(`tracks/${folder}/inputs`))
+      .map((name) => {
+        const file = readYaml(at(`tracks/${folder}/inputs/${name}.yaml`)) ?? {};
+        // A second placement of one child names it, since its file's name
+        // can't; the app takes such a file for a lane that waits.
+        return { child: tracks.includes(name) ? name : (str(file['track']) ?? name), file };
+      })
+      .filter(({ child }) => tracks.includes(child) && child !== parent)
+      .sort(
+        (a, b) =>
+          (num(a.file['position']) ?? Infinity) - (num(b.file['position']) ?? Infinity) ||
+          (int(a.file['number']) ?? 0) - (int(b.file['number']) ?? 0) ||
+          (a.child < b.child ? -1 : a.child > b.child ? 1 : 0),
+      )
+      .map(({ child, file }) => lane(parent, child, file));
+
+  // field-cli's own entries, a render, notes, or a generated take, as
+  // parts that hold the entry as the track file wrote it and no comp, so
+  // the Field app skips them until it plays their renders. The entry
+  // places itself, so a tempo change moves it as field-cli moves it.
+  const trackGenerated = (trackId: string): Yaml[] =>
+    yamlNames(at(`tracks/${trackId}/parts`))
+      .filter((id) => winners.get(id) === `tracks/${trackId}/parts/${id}.yaml`)
+      .map((id) => readYaml(at(`tracks/${trackId}/parts/${id}.yaml`)) ?? {})
+      .filter((data) => data['comp'] === undefined && Object.keys(map(data['entry'])).length > 0)
+      .map((data) => map(data['entry']));
+
+  const sendsOf = new Map<string, SendInsert[]>();
+  for (const id of tracks) {
+    const path = `${songDir}/tracks/${id}/track.yaml`;
+    if (!isSlug(id) || id === SONG_OUTPUT_NAME) {
+      error(`tracks/${id}`, `"${id}" can't be a track's name in Field`);
+      continue;
+    }
+    const record = readYaml(at(`tracks/${id}/track.yaml`)) ?? {};
+    const type = record['type'];
+    if (type !== undefined && type !== 'track' && type !== 'group') {
+      error(`tracks/${id}/track.yaml`, `is a track of type "${String(type)}", which this Field does not read`);
+    }
+    const ownRate = version >= 6 && RATES.has(num(record['rate']) ?? 0) ? (record['rate'] as number) : undefined;
+    const rate = ownRate ?? songRate;
+    const sends: SendInsert[] = [];
+    sendsOf.set(id, sends);
+    const inserts = channelInserts(at, `tracks/${id}`, false, warn, error, sends);
+    const lanes = lanesOf(id, id);
+    const audioInputs = trackAudio(id, rate);
+    const generated = trackGenerated(id);
+    out.push({
+      path,
+      data: {
+        name: id,
+        ...(ownRate !== undefined && ownRate !== songRate ? { rate: ownRate } : {}),
+        ...(record['instrument'] !== undefined ? { instrument: record['instrument'] } : {}),
+        inserts,
+        inputs: [...lanes, ...audioInputs, ...generated],
+      },
+    });
+  }
+
+  // The output: its own lanes, then every track that holds something and
+  // that no lane places, at the end, lowest id first, as the app plays a
+  // stray.
+  const masterLanes = lanesOf(SONG_OUTPUT_NAME, outputId);
+  for (const id of tracks) {
+    if (!placedBy.has(id) && out.some((t) => t.data['name'] === id)) masterLanes.push(lane(SONG_OUTPUT_NAME, id, {}));
+  }
+  const masterRecord = readYaml(at(`tracks/${outputId}/track.yaml`)) ?? {};
+  out.unshift({
+    path: `${songDir}/tracks/${outputId}/track.yaml`,
+    data: {
+      name: SONG_OUTPUT_NAME,
+      inserts: masterInserts(at, `tracks/${outputId}`, version, masterRecord, warn, error),
+      inputs: masterLanes,
+    },
+  });
+
+  if (version >= RECEIVES_VERSION) wireCables(out, sendsOf, at, outputId, warn);
+
+  // Markers sit on a source; a loop or a skip is the app's and plays no
+  // part.
+  const markers: Yaml[] = [];
+  for (const id of yamlNames(at('markers'))) {
+    const data = readYaml(at(`markers/${id}.yaml`));
+    if (data === undefined || (data['type'] !== undefined && data['type'] !== 'marker')) continue;
+    const start = map(data['start']);
+    const position = int(start['position']);
+    const onSong = position !== undefined ? songFlicks(str(start['source']) ?? 's1', position) : undefined;
+    if (onSong === undefined) continue;
+    const name = data['name'] === undefined ? undefined : String(data['name']).trim().slice(0, 60);
+    markers.push({ at: framesOf(onSong, songRate), ...(name ? { name } : {}) });
+  }
+  markers.sort((a, b) => (a['at'] as number) - (b['at'] as number));
+
+  return { version, song, tracks: out, assets, markers, diagnostics };
+
+  // The `audio:` inputs a track's parts make.
+  function trackAudio(trackId: string, rate: number): Yaml[] {
+    const toFrames = (flicks: unknown) => framesOf(int(flicks) ?? 0, rate);
+    // A span in flicks, as frames by its end, so two abutting windows
+    // never gain or lose a frame between them.
+    const spanFrames = (startFlicks: number, length: unknown) =>
+      int(length) === undefined ? undefined : framesOf(startFlicks + int(length)!, rate) - framesOf(startFlicks, rate);
+    const audio = new Map<string, Audio>();
+    for (const [id, rec] of audioRecords) {
+      if (rec.frames !== undefined) audio.set(id, { frames: convertFrames(rec.frames, rec.rate, rate), isImport: rec.isImport });
+    }
+    const fileFrames = (id: string, frames: number) => {
+      const rec = audioRecords.get(id);
+      return rec === undefined ? frames : convertFrames(frames, rec.rate, rate);
+    };
+    const loopOf = (raw: unknown, inFileFrames: string | undefined, file: string): Loop | undefined => {
+      if (raw === undefined) return undefined;
+      const loop = map(raw);
+      const unit = (v: unknown) =>
+        int(v) === undefined ? undefined : inFileFrames !== undefined ? fileFrames(inFileFrames, int(v)!) : toFrames(v);
+      const every = unit(loop['every']);
+      if (every === undefined || every <= 0) return undefined;
+      const duration = unit(loop['duration']);
+      const phase = unit(loop['phase']) ?? 0;
+      if ((duration !== undefined && (duration <= 0 || duration > every)) || phase < 0 || phase >= every) return undefined;
+      if (loop['mode'] !== undefined && loop['mode'] !== 'truncate') {
+        warn(file, `loops in mode "${String(loop['mode'])}", which this Field does not play`);
+        return undefined;
+      }
+      return { every, duration, phase, fade: unit(loop['fade']) ?? 0 };
+    };
+    const unplayable = (entry: Yaml, file: string): boolean => {
+      if ((fraction(entry['speed']) ?? 1) !== 1) {
+        warn(file, 'plays a part at another speed, which this Field does not play yet — it plays nothing there');
+        return true;
+      }
+      if (int(entry['reversal']) !== undefined) {
+        warn(file, 'plays a part backwards, which this Field does not play yet — it plays nothing there');
+        return true;
+      }
+      return false;
+    };
+
+    const compPlacements = new Map<string, Comp>();
+    for (const [compId, data] of comps) {
+      const file = `comps/${compId}.yaml`;
+      const children: { layer?: number | undefined; p: Placement }[] = [];
+      for (const raw of list(data['inputs'])) {
+        const input = map(raw);
+        const audioId = str(input['audio']);
+        if (audioId === undefined || unplayable(input, file)) continue;
+        const startFlicks = int(input['at']) ?? 0;
+        const rec = audioRecords.get(audioId);
+        if (rec !== undefined && !rec.isWav) {
+          warn(`audio/${audioId}/audio.yaml`, `names ${posix.basename(rec.file)}, which Field can't read yet — only WAV files play`);
+          continue;
+        }
+        children.push({
+          p: {
+            id: audioId,
+            at: toFrames(startFlicks),
+            duration: spanFrames(startFlicks, input['duration']),
+            slip: toFrames(input['slip']),
+            gainDb: num(input['gain_db']) ?? 0,
+            muted: input['muted'] === true,
+            loop: loopOf(input['loop'], audioId, file),
+            sourceOffset: fileFrames(audioId, int(input['source_offset']) ?? 0),
+            child: { audio: audioId },
+          },
+        });
+      }
+      for (const raw of list(data['parts'])) {
+        const part = map(raw);
+        const id = str(part['id']);
+        const comp = str(part['comp']);
+        if (id === undefined || comp === undefined || unplayable(part, file)) continue;
+        const startFlicks = int(part['at']) ?? 0;
+        children.splice(Math.min(int(part['layer']) ?? children.length, children.length), 0, {
+          p: {
+            id,
+            at: toFrames(startFlicks),
+            duration: spanFrames(startFlicks, part['duration']),
+            slip: toFrames(part['slip']),
+            gainDb: num(part['gain_db']) ?? 0,
+            muted: part['muted'] === true,
+            loop: loopOf(part['loop'], undefined, file),
+            sourceOffset: toFrames(part['source_offset']),
+            child: { comp },
+          },
+        });
+      }
+      const picks: Pick[] = list(data['picks'])
+        .map(map)
+        .filter((p) => int(p['from']) !== undefined && int(p['to']) !== undefined && int(p['from'])! < int(p['to'])!)
+        .map((p) => ({ from: toFrames(p['from']), to: toFrames(p['to']), id: str(p['audio']) ?? str(p['part']) }));
+      compPlacements.set(compId, { children: children.map((c) => c.p), picks });
+    }
+
+    const songEndFrames = Number.isFinite(sourceEnd) ? framesOf(sourceEnd - sourceStart, rate) : Infinity;
+    const parts: { raised: [number, string, string]; p: Placement; over: Pick[]; fades: [number, number] }[] = [];
+    for (const id of yamlNames(at(`tracks/${trackId}/parts`))) {
+      if (winners.get(id) !== `tracks/${trackId}/parts/${id}.yaml`) continue;
+      const file = `tracks/${trackId}/parts/${id}.yaml`;
+      const data = readYaml(at(file));
+      if (data === undefined) continue;
+      if (data['mix'] !== undefined) {
+        warn(file, "windows its group's mix, which this Field does not play yet");
+        continue;
+      }
+      const comp = str(data['comp']);
+      if (comp === undefined || unplayable(data, file)) continue;
+      if (num(data['head']) || num(data['tail'])) warn(file, 'plays a head or a tail past its window, which this Field does not play yet');
+      // The part's window on the song: the addition plays its source from
+      // `sourceStart`, so a part that starts before it still plays from
+      // where the song begins, and nothing past `sourceEnd` plays. A part
+      // anchored to its bar is placed by its bar, which counts from where
+      // the addition starts its bars, and its `at` is only kept in step.
+      if ((str(data['source']) ?? 's1') !== source) continue;
+      const bar = data['anchor'] === 'bar' ? barPosition(data['bar']) : undefined;
+      const atBar = bar !== undefined ? barFlicks(bar) : undefined;
+      // A bar the song's meter doesn't have, say beat 4 after the meter
+      // became 3/4, places nothing, and the part's `at` still does.
+      if (bar !== undefined && atBar === undefined) {
+        warn(file, `is anchored to bar ${bar.join('.')}, which the song's meter doesn't have, so it plays at its \`at\``);
+      }
+      const onSong = atBar ?? (int(data['at']) ?? 0) - sourceStart;
+      const raised = map(data['raised']);
+      const stamp = Date.parse(String(raised['at']));
+      parts.push({
+        raised: [Number.isFinite(stamp) ? stamp : -Infinity, str(raised['device']) ?? '', id],
+        p: {
+          id,
+          at: framesOf(onSong, rate),
+          duration: spanFrames(onSong, data['duration']),
+          slip: toFrames(data['slip']),
+          gainDb: num(data['gain_db']) ?? 0,
+          muted: data['muted'] === true,
+          loop: loopOf(data['loop'], undefined, file),
+          sourceOffset: toFrames(data['source_offset']),
+          child: { comp },
+        },
+        // Field's own fades at the part's edges, in samples, which the app
+        // reads past.
+        fades: [Math.max(0, int(data['fade_in']) ?? 0), Math.max(0, int(data['fade_out']) ?? 0)],
+        over: list(data['over'])
+          .map(map)
+          .filter((o) => int(o['from']) !== undefined && int(o['to']) !== undefined && int(o['from'])! < int(o['to'])!)
+          // On the part's source, like its position: song frames are the
+          // source less where the song's stretch of it starts, and nothing
+          // past the stretch plays.
+          .map((o) => ({
+            from: Math.max(0, toFrames(int(o['from'])! - sourceStart)),
+            to: Math.min(songEndFrames, toFrames(int(o['to'])! - sourceStart)),
+            id,
+          }))
+          .filter((o) => o.from < o.to),
+      });
+    }
+    parts.sort((a, b) => {
+      for (let i = 0; i < 3; i++) {
+        const x = a.raised[i]!;
+        const y = b.raised[i]!;
+        if (x !== y) return x < y ? -1 : 1;
+      }
+      return 0;
+    });
+
+    const missing = new Set<string>();
+    const capped = new Set<string>();
+    const windows = playedWindows(
+      parts.map((p) => p.p),
+      parts.flatMap((p) => p.over),
+      { comps: compPlacements, audio, missing, capped },
+      Math.round(0.005 * rate),
+      songEndFrames,
+    );
+    for (const { p, fades } of parts) {
+      if (fades[0] === 0 && fades[1] === 0) continue;
+      const start = p.at + p.slip;
+      const end = p.duration !== undefined ? start + p.duration : undefined;
+      // Only the windows this part plays: another part raised over it may
+      // play where it starts or ends, and its fades aren't that part's.
+      for (const w of windows) {
+        if (w.part !== p.id) continue;
+        if (w.at === start) w.fadeIn = Math.max(w.fadeIn, fades[0]);
+        if (end !== undefined && w.at + w.duration === end) w.fadeOut = Math.max(w.fadeOut, fades[1]);
+        if (w.fadeIn + w.fadeOut > w.duration) w.fadeOut = Math.max(0, w.duration - w.fadeIn);
+      }
+    }
+    for (const id of capped) {
+      warn(`tracks/${trackId}`, `loops "${id}" more than 4096 times, past what the Field app plays — it plays the first 4096`);
+    }
+    for (const id of missing) {
+      if (audioRecords.has(id) && !pinned.has(id)) continue;
+      warn(`tracks/${trackId}`, `places "${id}", which isn't in the song yet — it plays nothing there`);
+    }
+    return windows
+      .filter((w) => pinned.has(w.audio))
+      .map((w) => {
+        const rec = audioRecords.get(w.audio)!;
+        const offset = convertFrames(w.fileOffset, rate, rec.rate);
+        return {
+          audio: w.audio,
+          anchor: 'absolute',
+          ...(w.at !== 0 ? { at: w.at } : {}),
+          duration: w.duration,
+          ...(offset > 0 ? { source_offset: offset } : offset < 0 ? { slip: -offset } : {}),
+          ...(w.gainDb !== 0 ? { gain_db: w.gainDb } : {}),
+          ...(w.fadeIn > 0 ? { fade_in: w.fadeIn } : {}),
+          ...(w.fadeOut > 0 ? { fade_out: w.fadeOut } : {}),
+        };
+      });
+  }
+}
+
+// A part's `bar`: one to three positive whole numbers, bar, beat, and tick,
+// as musical time spells a position, or undefined for any other value.
+function barPosition(value: unknown): number[] | undefined {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 3) return undefined;
+  return value.every((v) => Number.isSafeInteger(v) && (v as number) >= 1) ? (value as number[]) : undefined;
+}
+
+// The path audio.yaml's `file` names, relative to its own folder, as a
+// path in the song: it must stay inside audio/ and end in a file name.
+function resolveFile(file: string | undefined, id: string): string | undefined {
+  if (file === undefined) return undefined;
+  const parts = ['audio', id];
+  for (const segment of file.split('/')) {
+    if (segment === '' || segment === '.') continue;
+    if (segment === '..') {
+      if (parts.length === 0) return undefined;
+      parts.pop();
+    } else parts.push(segment);
+  }
+  const name = parts[parts.length - 1];
+  if (parts[0] !== 'audio' || parts.length < 3 || name === undefined || name.includes('\\')) return undefined;
+  return parts.join('/');
+}
+
+type Report = (file: string, message: string) => void;
+
+// The inserts a channel's files hold, in chain order: by position, then
+// id. A lane's own fader and pan are the input's level and pan.
+function chain(at: (rel: string) => string, folder: string): { id: string; data: Yaml }[] {
+  return yamlNames(at(`${folder}/inserts`))
+    .map((id) => ({ id, data: readYaml(at(`${folder}/inserts/${id}.yaml`)) ?? {} }))
+    .filter((i) => typeof i.data['effect'] === 'string' || typeof i.data['plugin'] === 'string')
+    .sort(
+      (a, b) =>
+        (num(a.data['position']) ?? Infinity) - (num(b.data['position']) ?? Infinity) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
+}
+
+const NOT_YET = 'which this Field does not play yet — the song plays without it';
+
+// The keys of Field's own window on a placed child, which a lane file
+// holds beside the app's level, pan, and mute.
+const LANE_WINDOW = ['anchor', 'at', 'duration', 'source_offset', 'slip', 'fade_in', 'fade_out', 'loop'];
+
+// Field's own effects, which a package holds under their own kinds,
+// beside their place in the chain. The app's `reverb` is another
+// algorithm, which Field doesn't play yet.
+const FIELD_EFFECTS: Record<string, string> = { freeverb: 'freeverb', limit: 'limit', plate: 'plate', hall: 'hall' };
+
+function fieldInsert(data: Yaml): Yaml {
+  const { position: _position, effect, ...rest } = data;
+  return typeof data['plugin'] === 'string' ? rest : { effect: FIELD_EFFECTS[effect as string], ...rest };
+}
+
+function channelInserts(
+  at: (rel: string) => string,
+  folder: string,
+  onMaster: boolean,
+  warn: Report,
+  error: Report,
+  sends: SendInsert[] = [],
+): Yaml[] {
+  const inserts: Yaml[] = [];
+  let ownEqs = 0;
+  let afterFader = false;
+  let afterPan = false;
+  for (const { id, data } of chain(at, folder)) {
+    const file = `${folder}/inserts/${id}.yaml`;
+    const effect = data['effect'] as string;
+    if (typeof data['plugin'] === 'string' || effect in FIELD_EFFECTS) {
+      inserts.push(fieldInsert(data));
+      continue;
+    }
+    if (effect === 'eq') {
+      if (!onMaster && data['control'] !== 'own' && ++ownEqs === 2) {
+        error(file, "is a second EQ of the channel's own — a channel holds one, and any other says control: own");
+      }
+      // An extra EQ, the master's included, has a channel's eight bands;
+      // the master section's own five live in its mastering record.
+      const eq = eqInsert(data, CHANNEL_BANDS);
+      if (eq !== undefined) inserts.push(eq);
+      continue;
+    }
+    // A send taps the chain where it sits and passes it on unchanged. One
+    // that's off still closes a loop, so it's kept for that, silent.
+    if (effect === 'send' && !onMaster) {
+      sends.push({
+        id,
+        file,
+        destination: str(data['destination']),
+        gainDb: Math.min(SEND_GAIN.max, Math.max(SEND_GAIN.min, num(data['gain_db']) ?? SEND_GAIN.initial)),
+        on: data['power'] !== false,
+        insertsBefore: inserts.length,
+        insertsAfter: 0,
+        afterFader,
+        afterPan,
+      });
+      continue;
+    }
+    if ((effect === 'fader' || effect === 'pan') && data['control'] === 'lane') {
+      if (effect === 'fader') afterFader = true;
+      else afterPan = true;
+      continue;
+    }
+    if (data['power'] === false) continue;
+    // The app's gain and a fader that isn't the lane's both set a level in
+    // the chain, which Field's gain plays.
+    if (effect === 'gain' || effect === 'fader') {
+      const gain = Math.min(effect === 'gain' ? 12 : 6, Math.max(-96, num(data['gain_db']) ?? 0));
+      if (gain !== 0) inserts.push({ effect: 'gain', gain_db: gain });
+      continue;
+    }
+    if (effect === 'mastering') continue; // the master's, read there
+    const neutral =
+      effect === 'pan' && (num(data['pan']) ?? 0) === 0 && (num(data['width']) ?? 1) === 1 && (num(data['stereoize']) ?? 0) === 0;
+    if (!neutral) warn(file, `is a ${effect}, ${NOT_YET}`);
+  }
+  for (const send of sends) send.insertsAfter = inserts.length - send.insertsBefore;
+  return inserts;
+}
+
+// The package version from which the app reads a track's receives.
+const RECEIVES_VERSION = 9;
+
+// A send insert as its chain places it: what it feeds, at what level, and
+// which of the chain's played inserts and lane controls come before it.
+interface SendInsert {
+  id: string;
+  file: string;
+  destination: string | undefined;
+  gainDb: number;
+  on: boolean;
+  insertsBefore: number;
+  insertsAfter: number;
+  afterFader: boolean;
+  afterPan: boolean;
+}
+
+interface Cable {
+  source: string;
+  send: SendInsert;
+  destination: string;
+  parent: string;
+}
+
+// The app's sends, wired by their cables, as field-cli's sends and
+// receives. A send plays from each lane its track plays in that a cable
+// names, a file in the receiving track's receives/ named for that lane and
+// that send, whose keys name both again. A loop of placements and cables
+// turns off its last send, as the app finds and breaks loops, until none
+// is left.
+function wireCables(out: { path: string; data: Yaml }[], sendsOf: Map<string, SendInsert[]>, at: (rel: string) => string, outputId: string, warn: Report): void {
+  const byName = new Map(out.map((t) => [t.data['name'] as string, t.data]));
+  const parentsOf = new Map<string, string[]>();
+  for (const t of out) {
+    for (const entry of t.data['inputs'] as Yaml[]) {
+      const child = entry['track'];
+      if (typeof child !== 'string') continue;
+      const parents = parentsOf.get(child) ?? [];
+      if (!parents.includes(t.data['name'] as string)) parents.push(t.data['name'] as string);
+      parentsOf.set(child, parents);
+    }
+  }
+
+  const cables: Cable[] = [];
+  for (const source of [...sendsOf.keys()].sort(textOrder)) {
+    for (const send of sendsOf.get(source)!) {
+      const destination = send.destination;
+      if (destination === undefined || destination === SONG_OUTPUT_NAME || !byName.has(destination)) continue;
+      for (const parent of parentsOf.get(source) ?? []) {
+        // The output's folder, master or before version 16 main, is the id
+        // a cable names it by.
+        const named = parent === SONG_OUTPUT_NAME ? outputId : parent;
+        const name = cableName(source, named, send.id);
+        const record = readYaml(at(`tracks/${destination}/receives/${name}.yaml`));
+        if (record?.['source'] === source && record['parent'] === named && record['insert'] === send.id) {
+          cables.push({ source, send, destination, parent });
+        }
+      }
+    }
+  }
+
+  const sendKey = (c: Cable) => [c.send.id, c.source] as const;
+  const after = (a: readonly [string, string], b: readonly [string, string]) => textOrder(a[0], b[0]) || textOrder(a[1], b[1]);
+  const off = new Set<SendInsert>();
+  for (;;) {
+    const cycle = routingLoop(parentsOf, cables.filter((c) => !off.has(c.send)));
+    // A loop of placements alone is the validator's to report, and the app
+    // stops looking once the loop it finds holds no send.
+    if (cycle === undefined || cycle.length === 0) break;
+    const last = cycle.reduce((a, b) => (after(sendKey(b), sendKey(a)) > 0 ? b : a));
+    off.add(last.send);
+    warn(last.send.file, 'closes a loop through its cables and lanes, so it plays nothing, as the Field app turns off the last send in a loop');
+  }
+
+  const labels = new Map<SendInsert, string>();
+  const ids = [...sendsOf.values()].flat().map((x) => x.id);
+  for (const [source, sends] of sendsOf) {
+    for (const send of sends) {
+      const unique = ids.filter((x) => x === send.id).length === 1;
+      labels.set(
+        send,
+        unique && labelName.safeParse(send.id).success ? send.id : cableName(source, '', send.id).replace(/^cable-/, 'send-').slice(0, 17),
+      );
+    }
+  }
+
+  for (const [source, sends] of sendsOf) {
+    for (const send of sends) {
+      const wired = cables.filter((c) => c.send === send);
+      if (wired.length === 0 || off.has(send) || !send.on) continue;
+      const label = labels.get(send)!;
+      const parents = parentsOf.get(source) ?? [];
+      if (wired.length < parents.length) {
+        warn(send.file, "sends from only some of the lanes that play its track, which this Field does not play yet — it sends from all of them");
+      }
+      // Field taps a track before its inserts or after them, ahead of the
+      // lane's level and pan, which is where the app puts a new send.
+      const between = send.insertsBefore > 0 && send.insertsAfter > 0;
+      if (between) warn(send.file, "taps between its track's inserts, which this Field does not play yet — it taps after them");
+      const tap = send.insertsBefore === 0 && send.insertsAfter > 0 ? 'pre' : 'post';
+      // Past the lane's fader, the app sends at that lane's level too.
+      let gainDb = send.gainDb;
+      if (send.afterFader) {
+        const levels = wired.map((c) => laneOf(byName.get(c.parent)!, source)?.['gain_db'] ?? 0) as number[];
+        if (levels.some((l) => l !== levels[0])) {
+          warn(send.file, "taps after its fader, which sets another level in each lane that plays its track — this Field sends at the first lane's level");
+        }
+        gainDb += levels[0]!;
+      }
+      if (send.afterPan && wired.some((c) => (laneOf(byName.get(c.parent)!, source)?.['pan'] ?? 0) !== 0)) {
+        warn(send.file, `taps after its pan, which this Field does not pan a send by yet`);
+      }
+      const track = byName.get(source)!;
+      track['sends'] = { ...map(track['sends']), [label]: { ...(gainDb !== 0 ? { gain_db: gainDb } : {}), ...(tap === 'pre' ? { tap } : {}) } };
+      (byName.get(wired[0]!.destination)!['inputs'] as Yaml[]).push({ receive: label });
+    }
+  }
+}
+
+// Ids as the app compares them for routing: as plain text.
+const textOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+function laneOf(parent: Yaml, child: string): Yaml | undefined {
+  return (parent['inputs'] as Yaml[]).find((e) => e['track'] === child);
+}
+
+// The first loop the app finds: from each track in id order, along its
+// edges in the order of what they reach, a placement before a cable, and
+// cables by their send. Each edge leads from a child to the track that
+// places it, or from a sending track to the one it feeds.
+function routingLoop(parentsOf: Map<string, string[]>, cables: Cable[]): Cable[] | undefined {
+  type Edge = { to: string; cable?: Cable };
+  const edges = new Map<string, Edge[]>();
+  const add = (from: string, edge: Edge) => edges.set(from, [...(edges.get(from) ?? []), edge]);
+  for (const [child, parents] of parentsOf) for (const parent of parents) add(child, { to: parent });
+  for (const cable of cables) add(cable.source, { to: cable.destination, cable });
+  const order = (e: Edge): string[] => [e.to, e.cable === undefined ? '0' : '1', e.cable?.send.id ?? '', e.cable?.source ?? ''];
+  const compare = (a: Edge, b: Edge) => {
+    const [x, y] = [order(a), order(b)];
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return textOrder(x[i]!, y[i]!);
+    return 0;
+  };
+
+  const finished = new Set<string>();
+  const path: string[] = [];
+  const walked: Edge[] = [];
+  const visit = (node: string): Edge[] | undefined => {
+    if (finished.has(node)) return undefined;
+    path.push(node);
+    try {
+      for (const edge of [...(edges.get(node) ?? [])].sort(compare)) {
+        const back = path.indexOf(edge.to);
+        if (back >= 0) return [...walked.slice(back), edge];
+        walked.push(edge);
+        const found = visit(edge.to);
+        walked.pop();
+        if (found !== undefined) return found;
+      }
+      return undefined;
+    } finally {
+      path.pop();
+      finished.add(node);
+    }
+  };
+  for (const node of [...edges.keys()].sort(textOrder)) {
+    const found = visit(node);
+    if (found !== undefined) return found.flatMap((e) => (e.cable !== undefined ? [e.cable] : []));
+  }
+  return undefined;
+}
+
+// The master section: its EQ, then its dynamics and bus compressor, then
+// the output fader, then the limiter. Before version 13 the master kept
+// these as eq, dynamics, and limit records.
+function masterInserts(
+  at: (rel: string) => string,
+  folder: string,
+  version: number,
+  record: Yaml,
+  warn: Report,
+  error: Report,
+): Yaml[] {
+  const records = chain(at, folder);
+  const inserts = channelInserts(at, folder, true, warn, error).filter(() => version >= 13);
+  const mastering = records.find((r) => r.data['effect'] === (version >= 13 ? 'mastering' : 'eq'));
+  const firstOf = (effect: string) => records.find((r) => r.data['effect'] === effect)?.data;
+  const section = version >= 13 ? (mastering?.data ?? undefined) : undefined;
+  const legacy = version < 13 && records.some((r) => ['eq', 'dynamics', 'limit'].includes(r.data['effect'] as string));
+  const outputGain = num(record['output_gain_db']) ?? 0;
+  if (section === undefined && !legacy && record['output_gain_db'] === undefined) return inserts;
+
+  const power = (section ?? firstOf('eq') ?? {})['power'] !== false;
+  const eqSettings = section ?? firstOf('eq') ?? {};
+  const eq = power ? eqInsert(eqSettings, MASTER_BANDS, 'a') : undefined;
+  const dynamics = section ?? firstOf('dynamics') ?? {};
+  const file = `${folder}/inserts/${mastering?.id ?? 'mastering'}.yaml`;
+  if (power && dynamics['bands_on'] !== false && !neutralBands(dynamics['bands'])) {
+    warn(file, `has band dynamics, ${NOT_YET} — they play through the Fyra Mastering Audio Unit once Field hosts it`);
+  }
+  if (power && map(dynamics['compressor'])['comp'] === true) {
+    warn(file, `has the bus compressor in, ${NOT_YET} — it plays through the Fyra Mastering Audio Unit once Field hosts it`);
+  }
+  // The output fader plays after the dynamics and before the limiter.
+  const fader = Math.min(3, Math.max(-6, outputGain));
+  const limiter = section ?? firstOf('limit');
+  const ceiling = Math.min(0, Math.max(-6, num(limiter?.['ceiling_db']) ?? (limiter === undefined ? 0 : -1)));
+  // The master's other inserts play before its section, which is last.
+  return [
+    ...inserts,
+    ...(eq !== undefined ? [eq] : []),
+    ...(fader !== 0 ? [{ effect: 'gain', gain_db: fader }] : []),
+    { effect: 'limit', ceiling_db: ceiling },
+  ];
+}
+
+function neutralBands(bands: unknown): boolean {
+  return Object.values(map(bands)).every((raw) => {
+    const band = map(raw);
+    return ((num(band['comp_ratio']) ?? 1) === 1 && (num(band['exp_ratio']) ?? 1) === 1) || num(band['mix']) === 0;
+  });
+}
+
+// Which file of each part plays: every part file and every erasure is a
+// candidate for its part's id, and the higher stamp wins, then an
+// erasure, then the greater path. A part whose id an erasure wins plays
+// nowhere.
+function partOwners(
+  at: (rel: string) => string,
+  tracks: string[],
+  diagnostics: PackageDiagnostic[],
+  songDir: string,
+): Map<string, string | undefined> {
+  type Stamp = [number, string];
+  const stampOf = (raw: unknown): Stamp | undefined => {
+    if (raw === undefined) return [0, ''];
+    const r = map(raw);
+    const generation = int(r['generation']);
+    const device = str(r['device']);
+    return generation !== undefined && generation >= 0 && device !== undefined ? [generation, device] : undefined;
+  };
+  const candidates = new Map<string, { path?: string | undefined; stamp: Stamp; deletion: boolean }[]>();
+  const add = (id: string, c: { path?: string | undefined; stamp: Stamp; deletion: boolean }) =>
+    candidates.set(id, [...(candidates.get(id) ?? []), c]);
+  let malformed = false;
+  for (const track of tracks) {
+    for (const id of yamlNames(at(`tracks/${track}/parts`))) {
+      const path = `tracks/${track}/parts/${id}.yaml`;
+      const stamp = stampOf(readYaml(at(path))?.['relocated']);
+      if (stamp === undefined) malformed = true;
+      else add(id, { path, stamp, deletion: false });
+    }
+  }
+  for (const id of yamlNames(at('part-deletions'))) {
+    const data = readYaml(at(`part-deletions/${id}.yaml`)) ?? {};
+    const stamp = stampOf(data['relocated']);
+    const part = str(data['part']);
+    if (data['type'] !== 'deletion' || part === undefined || stamp === undefined || stamp[0] === 0) malformed = true;
+    else add(part, { stamp, deletion: true });
+  }
+  const winners = new Map<string, string | undefined>();
+  if (malformed) {
+    diagnostics.push({
+      file: `${songDir}/part-deletions`,
+      message: 'holds a malformed erasure or move stamp — every part file plays',
+      severity: 'warning',
+    });
+    for (const [id, cs] of candidates) {
+      const live = cs.filter((c) => !c.deletion).map((c) => c.path!).sort();
+      winners.set(id, live[live.length - 1]);
+    }
+    return winners;
+  }
+  const beats = (
+    a: { path?: string | undefined; stamp: Stamp; deletion: boolean },
+    b: { path?: string | undefined; stamp: Stamp; deletion: boolean },
+  ) => {
+    if (a.stamp[0] !== b.stamp[0]) return a.stamp[0] > b.stamp[0];
+    if (a.stamp[1] !== b.stamp[1]) return a.stamp[1] > b.stamp[1];
+    if (a.deletion !== b.deletion) return a.deletion;
+    return (a.path ?? '') > (b.path ?? '');
+  };
+  for (const [id, cs] of candidates) {
+    const best = cs.reduce((w, c) => (beats(c, w) ? c : w));
+    winners.set(id, best.deletion ? undefined : best.path);
+  }
+  return winners;
+}
+
+// The song package a path lies in, if any: the song directory under
+// songs/ that holds it, when that song is a package.
+export function packageHolding(absPath: string): string | undefined {
+  let dir = resolve(absPath);
+  for (;;) {
+    const parent = dirname(dir);
+    if (parent === dir) return undefined;
+    if (basename(parent) === 'songs' && existsSync(join(parent, '..', 'field.yaml'))) {
+      return packageVersion(dir) !== undefined ? dir : undefined;
+    }
+    dir = parent;
+  }
+}
+
+// Nothing writes a song package yet (song-packages.md §2.6), so a
+// command that would write Field's own layout into one refuses first,
+// before it changes anything.
+export function refusePackageWrite(absPath: string, command: string): void {
+  const song = packageHolding(absPath);
+  if (song === undefined) return;
+  throw new Error(
+    `songs/${basename(song)} is a song package from the Field app, which ${command} can't write yet — ` +
+      'Field reads it, and the app edits it',
+  );
+}
