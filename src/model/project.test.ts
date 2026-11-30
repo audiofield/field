@@ -134,10 +134,12 @@ describe('song and track creation', () => {
     rmSync(join(root, 'songs/opener/song.yaml'));
     symlinkSync('nowhere.yaml', join(root, 'songs/opener/song.yaml'));
     expect(await unreadable()).toContain('songs/opener/song.yaml');
-    // A song.yaml its reader may not open, where the system enforces that.
+    // A song.yaml its reader may not open, where the system enforces that:
+    // not for root, and not on Windows, whose file modes can't take away
+    // reading.
     rmSync(join(root, 'songs/opener/song.yaml'));
     writeFileSync(join(root, 'songs/opener/song.yaml'), 'name: opener\n', { mode: 0o000 });
-    if (process.getuid?.() !== 0) expect(await unreadable()).toContain('songs/opener/song.yaml');
+    if (process.platform !== 'win32' && process.getuid?.() !== 0) expect(await unreadable()).toContain('songs/opener/song.yaml');
   });
 });
 
