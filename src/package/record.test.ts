@@ -122,10 +122,18 @@ describe('recording into a song package', () => {
     });
   });
 
-  it("refuses to arm the output, whose parts the app doesn't play, and a MIDI track, before capturing anything", () => {
+  it("refuses to arm the output, whose parts the app doesn't play, before capturing anything", () => {
     expect(() => recordNodeFor(loadProject(root), '//songs/creek/track:master')).toThrow("the output, master, doesn't record in a song package");
+  });
+
+  it('arms a MIDI track into its record entry, or into one named for the track when it holds none', () => {
     write('tracks/bass/track.yaml', 'name: bass\ninstrument: pad\n');
-    expect(() => recordNodeFor(loadProject(root), '//songs/creek/track:bass')).toThrow('bass records MIDI for pad, which a song package can');
+    writeFileSync(join(root, 'shared/instruments/pad.scd'), '// a voice\n');
+    expect(recordNodeFor(loadProject(root), '//songs/creek/track:bass')).toMatchObject({ trackName: 'bass', node: 'bass', instrument: 'pad' });
+    write('tracks/bass/parts/bass-v2.yaml', 'at: 0\nentry:\n  id: v2\n  record: null\n');
+    expect(recordNodeFor(loadProject(root), '//songs/creek/track:bass')).toMatchObject({ node: 'bass-v2' });
+    write('tracks/bass/parts/bass-v3.yaml', 'at: 0\nentry:\n  id: v3\n  record: null\n');
+    expect(() => recordNodeFor(loadProject(root), '//songs/creek/track:bass')).toThrow('bass carries 2 record entries');
   });
 
   it('lands a take again where an earlier landing stopped before writing its part', async () => {

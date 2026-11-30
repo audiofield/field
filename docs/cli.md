@@ -114,8 +114,10 @@ $ field fmt
 formatted field.yaml
 ```
 
-A song package's files are the Field app's, so `field fmt` formats
-field-cli's own files and leaves a package as it is. `field fmt` refuses to format a project with validation errors — fix
+In a song package, `field fmt` and `field check` cover the files
+field-cli keeps there: its parts in `notes/`, and each `takes.yaml` and
+`variants.yaml` under `audio/`. The rest of a package is the Field app's
+own files, which `field fmt` leaves as the app wrote them. `field fmt` refuses to format a project with validation errors — fix
 those first, since canonically formatting an invalid file means nothing.
 
 ## Look around
@@ -393,7 +395,32 @@ track and places it in the song's `master`, and the track is ready. The
 take lands as audio of its own: its WAV and its record in
 `songs/tall-grass.field/audio/<take>/`, a comp in `comps/` that places
 the whole file, and a part in `tracks/vocal/parts/` raised over the
-track's other parts, so the newest take plays on top.
+track's other parts, so the newest take plays on top. The record keeps
+where the take started in bars, `--monitoring`, and `--console-preset`
+beside what the app reads.
+
+A track with an `instrument:` records MIDI into its record entry, a part
+in `tracks/keys/parts/` that holds the entry under `entry:`. A track
+that has none records into one named for the track, which its first
+take writes. The take's notes and the entry's `takes.yaml`, which
+chooses the new take, go in the entry's folder, `audio/keys/`, and the
+take's record goes in `audio/<take>/audio.yaml` as the app's take of
+`kind: midi`, naming the notes file and pinning its `sha256` and
+`bytes`:
+
+```yaml
+# songs/tall-grass.field/audio/take-20261010-185553/audio.yaml
+type: take
+kind: midi
+file: ../keys/take-20261010-185553.notes.yaml
+track: keys
+latency: 0
+sources:
+  - Field Keys
+recorded_at: 2026-10-10T18:55:53.000-04:00
+sha256: 9f2c…
+bytes: 412
+```
 
 A song in the one-file-per-track layout asks for a performance with a
 bare `record:` entry instead, and `field check` warns that it has no
@@ -471,13 +498,21 @@ describes the transaction, the click, and punch-out in depth, and
 [project-model.md](project-model.md#recorded-takes) describes the entry
 and `takes.yaml`.
 
-In a song package, the part raised last plays, and `field choose` can't
-choose among a package's takes yet. In the one-file-per-track layout, to
-play an earlier take instead, choose it by name:
+To play an earlier take instead, choose it by name:
 
 ```sh
 field choose tall-grass/vocal --take take-20261010-185553
 ```
+
+In a song package, `vocal` names the audio track the take was recorded
+on. Where a comp holds the track's takes, with a pick for the one that
+plays, as a converted song's does, `field choose` moves each pick of the
+comp to the take you name and keeps the comp and its other takes. A
+take `field record` landed is a comp of its own, so `field choose`
+raises its part above the track's other parts instead, and it plays on
+top. For a MIDI track, `keys` names the record entry, and `field choose`
+sets `chosen` in its `audio/keys/takes.yaml`, as it does in the
+one-file-per-track layout.
 
 ## Get a file out
 
@@ -613,7 +648,7 @@ same for a recorded take (see [Record a take](#record-a-take)).
 | --- | --- |
 | `field plugins scan` | scan installed AU/VST3 plugins into `.field/plugins.json` |
 | `field plugins list` | print the scanned inventory |
-| `field plugins pin` | write identities, versions and latency into track files |
+| `field plugins pin` | write identities, versions and latency into track files, or a song package's insert files |
 | `field insert add <track> [plugin]` | add an insert to a track |
 
 ```console
@@ -625,6 +660,9 @@ scanned: 1 plugin, 0 failed
 `field plugins pin` takes `--au` or `--vst3` to break a name matching
 both formats, and `--update` to accept installed versions over drifted
 pins — a deliberate re-render, since the pinned version is a cache input.
+In a song package, each insert is a file of its own under
+`tracks/<track>/inserts/`, so the pin goes into that file, and the
+first `field check` after a scan pins there too.
 
 `field insert add` with no plugin named opens an incremental-search
 chooser in a terminal: type to filter (every whitespace-separated token

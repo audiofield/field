@@ -7,7 +7,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseDocument, isMap, isSeq } from 'yaml';
+import { parseDocument, isMap, isSeq, type YAMLMap } from 'yaml';
 
 import {
   findInstalled,
@@ -19,6 +19,7 @@ import {
 import { loadProject, type LoadedProject } from '../model/project.js';
 import { trackOrder } from '../schema/index.js';
 import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
+import { documentText } from '../package/write.js';
 
 export function scanCommand(root: string): void {
   const inventory = scanPlugins(root);
@@ -101,117 +102,137 @@ export function pinProject(
   const edits: PinEdit[] = [];
   const problems: { file: string; message: string }[] = [];
 
+  // One hosted insert's lines, pinned in place: whether it changed.
+  // `file` is the project-relative file that holds it.
+  const pinItem = (item: YAMLMap, file: string): boolean => {
+    const name = item.get('plugin');
+    if (typeof name !== 'string') return false;
+    let touched = false;
+    const pinnedAu = item.get('au');
+    const pinnedVst3 = item.get('vst3');
+    const pinnedFormat: 'au' | 'vst3' | undefined =
+      typeof pinnedAu === 'string' ? 'au' : typeof pinnedVst3 === 'string' ? 'vst3' : undefined;
+
+    let installed: PluginInfo | undefined;
+    // An explicit preference re-pins across formats: `pin --vst3` on
+    // an AU-pinned entry is the documented gesture for switching,
+    // and honoring it means replacing the identity, not ignoring the
+    // flag (Codex).
+    if (
+      options.prefer !== undefined &&
+      pinnedFormat !== undefined &&
+      pinnedFormat !== options.prefer
+    ) {
+      const named = inventory.plugins.filter(
+        (p) => p.name === name && p.format === options.prefer,
+      );
+      if (named.length === 0) {
+        problems.push({
+          file,
+          message: `"${name}" has no scanned ${options.prefer} to switch to`,
+        });
+        return false;
+      }
+      if (named.length > 1) {
+        problems.push({
+          file,
+          message:
+            `"${name}" matches ${named.length} scanned ${options.prefer} plugins — ` +
+            named.map((p) => p.identifier).join(' and '),
+        });
+        return false;
+      }
+      installed = named[0]!;
+      item.delete(pinnedFormat);
+      item.set(installed.format, installed.identifier);
+      item.set('version', installed.version);
+      if (installed.latency > 0) item.set('latency', installed.latency);
+      else item.delete('latency');
+      touched = true;
+    } else if (pinnedFormat === 'au') {
+      installed = findInstalled(inventory, 'au', pinnedAu as string);
+    } else if (pinnedFormat === 'vst3') {
+      installed = findInstalled(inventory, 'vst3', pinnedVst3 as string);
+    } else {
+      // Name-only: resolve, preferring AU on macOS and VST3
+      // elsewhere when a product is installed as both (decision 2) —
+      // the written pin is the disclosure of which format won.
+      const resolved = resolvePluginName(inventory, name, options.prefer);
+      if ('problem' in resolved) {
+        problems.push({ file, message: resolved.problem });
+        return false;
+      }
+      installed = resolved.installed;
+      item.set(installed.format, installed.identifier);
+      touched = true;
+    }
+
+    if (installed === undefined) return false;
+    // A plugin that reports no version cannot be pinned — writing
+    // `version: ""` would turn a valid unpinned entry into a file
+    // the schema rejects (Codex).
+    if (installed.version === '') {
+      problems.push({
+        file,
+        message: `"${name}" reports no version; it cannot be pinned (${installed.format} ${installed.identifier})`,
+      });
+      return false;
+    }
+    const pinnedVersion = item.get('version');
+    if (typeof pinnedVersion !== 'string') {
+      item.set('version', installed.version);
+      touched = true;
+    } else if (pinnedVersion !== installed.version && options.update === true) {
+      // A drifted pin without --update stays put — decision 9's
+      // refusal, reported by check as a warning and changed only
+      // deliberately.
+      item.set('version', installed.version);
+      touched = true;
+    }
+    if (item.get('latency') === undefined && installed.latency > 0) {
+      item.set('latency', installed.latency);
+      touched = true;
+    }
+    if (!touched) return false;
+    edits.push({
+      file,
+      plugin: name,
+      format: installed.format,
+      identifier: installed.identifier,
+      version: installed.version,
+    });
+    return true;
+  };
+
   for (const song of project.songs) {
     for (const track of song.tracks) {
       if (!track.data.inserts.some((insert) => 'plugin' in insert)) continue;
+
+      // A song package keeps each insert in a file of its own under
+      // tracks/<track>/inserts/, which holds a hosted insert's lines as
+      // a track file's `inserts:` item does, so each pins in its own
+      // file (song-packages.md §9.16).
+      if (song.package !== undefined) {
+        const origins = song.package.origins?.get(track.data.name)?.inserts ?? [];
+        track.data.inserts.forEach((insert, i) => {
+          const origin = origins[i];
+          if (!('plugin' in insert) || origin === undefined || origin.kind !== 'field') return;
+          const file = `${song.dir}/${origin.file}`;
+          const path = join(project.root, file);
+          const doc = parseDocument(readFileSync(path, 'utf8'));
+          if (isMap(doc.contents) && pinItem(doc.contents, file)) writeFileSync(path, documentText(doc));
+        });
+        continue;
+      }
 
       const path = join(project.root, track.path);
       const doc = parseDocument(readFileSync(path, 'utf8'));
       const inserts = doc.getIn(['inserts']);
       if (!isSeq(inserts)) continue;
       let changed = false;
-
       for (const item of inserts.items) {
-        if (!isMap(item)) continue;
-        const name = item.get('plugin');
-        if (typeof name !== 'string') continue;
-        let touched = false;
-        const pinnedAu = item.get('au');
-        const pinnedVst3 = item.get('vst3');
-        const pinnedFormat: 'au' | 'vst3' | undefined =
-          typeof pinnedAu === 'string' ? 'au' : typeof pinnedVst3 === 'string' ? 'vst3' : undefined;
-
-        let installed: PluginInfo | undefined;
-        // An explicit preference re-pins across formats: `pin --vst3` on
-        // an AU-pinned entry is the documented gesture for switching,
-        // and honoring it means replacing the identity, not ignoring the
-        // flag (Codex).
-        if (
-          options.prefer !== undefined &&
-          pinnedFormat !== undefined &&
-          pinnedFormat !== options.prefer
-        ) {
-          const named = inventory.plugins.filter(
-            (p) => p.name === name && p.format === options.prefer,
-          );
-          if (named.length === 0) {
-            problems.push({
-              file: track.path,
-              message: `"${name}" has no scanned ${options.prefer} to switch to`,
-            });
-            continue;
-          }
-          if (named.length > 1) {
-            problems.push({
-              file: track.path,
-              message:
-                `"${name}" matches ${named.length} scanned ${options.prefer} plugins — ` +
-                named.map((p) => p.identifier).join(' and '),
-            });
-            continue;
-          }
-          installed = named[0]!;
-          item.delete(pinnedFormat);
-          item.set(installed.format, installed.identifier);
-          item.set('version', installed.version);
-          if (installed.latency > 0) item.set('latency', installed.latency);
-          else item.delete('latency');
-          touched = true;
-        } else if (pinnedFormat === 'au') {
-          installed = findInstalled(inventory, 'au', pinnedAu as string);
-        } else if (pinnedFormat === 'vst3') {
-          installed = findInstalled(inventory, 'vst3', pinnedVst3 as string);
-        } else {
-          // Name-only: resolve, preferring AU on macOS and VST3
-          // elsewhere when a product is installed as both (decision 2) —
-          // the written pin is the disclosure of which format won.
-          const resolved = resolvePluginName(inventory, name, options.prefer);
-          if ('problem' in resolved) {
-            problems.push({ file: track.path, message: resolved.problem });
-            continue;
-          }
-          installed = resolved.installed;
-          item.set(installed.format, installed.identifier);
-          touched = true;
-        }
-
-        if (installed === undefined) continue;
-        // A plugin that reports no version cannot be pinned — writing
-        // `version: ""` would turn a valid unpinned entry into a file
-        // the schema rejects (Codex).
-        if (installed.version === '') {
-          problems.push({
-            file: track.path,
-            message: `"${name}" reports no version; it cannot be pinned (${installed.format} ${installed.identifier})`,
-          });
-          continue;
-        }
-        const pinnedVersion = item.get('version');
-        if (typeof pinnedVersion !== 'string') {
-          item.set('version', installed.version);
-          touched = true;
-        } else if (pinnedVersion !== installed.version && options.update === true) {
-          // A drifted pin without --update stays put — decision 9's
-          // refusal, reported by check as a warning and changed only
-          // deliberately.
-          item.set('version', installed.version);
-          touched = true;
-        }
-        if (item.get('latency') === undefined && installed.latency > 0) {
-          item.set('latency', installed.latency);
-          touched = true;
-        }
-        if (!touched) continue;
-        changed = true;
-        edits.push({
-          file: track.path,
-          plugin: name,
-          format: installed.format,
-          identifier: installed.identifier,
-          version: installed.version,
-        });
+        if (isMap(item) && pinItem(item, track.path)) changed = true;
       }
-
       if (changed) {
         canonicalizeDocument(doc, trackOrder);
         writeFileSync(path, stringifyDocument(doc));

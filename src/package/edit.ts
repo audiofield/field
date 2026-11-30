@@ -1,11 +1,11 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isScalar, parseDocument, type Document } from 'yaml';
+import { isMap, isScalar, isSeq, parseDocument, type Document } from 'yaml';
 import { SONG_OUTPUT_NAME } from '../labels.js';
 import type { WavHeader } from '../audio/wav.js';
 import type { Insert } from '../schema/index.js';
 import { packageVersion } from './read.js';
-import { importRecordText, insertRecordText, yamlText } from './write.js';
+import { documentText, importRecordText, insertRecordText, yamlText } from './write.js';
 
 // The edits Field makes to a song package in place (song-packages.md
 // §9.4 step 3), each writing the few files it changes and nothing else,
@@ -166,16 +166,99 @@ export function writePackageTake(
   mkdirSync(join(songDir, 'comps'), { recursive: true });
   writeFileSync(join(songDir, 'comps', `${take.id}.yaml`), yamlText(take.comp));
   const parts = join(songDir, 'tracks', track, 'parts');
-  const highest = Math.max(
-    -Infinity,
-    ...(existsSync(parts) ? readdirSync(parts) : [])
-      .filter((f) => f.endsWith('.yaml') && !f.startsWith('.'))
-      .map((f) => Date.parse(String((readMap(join(parts, f))['raised'] as Record<string, unknown> | undefined)?.['at'])))
-      .filter((ms) => Number.isFinite(ms)),
-  );
-  const raised = new Date(Math.max(now.getTime(), highest + 1)).toISOString();
+  const raised = new Date(Math.max(now.getTime(), highestRaised(parts) + 1)).toISOString();
   mkdirSync(parts, { recursive: true });
   writeFileSync(join(parts, `${take.id}.yaml`), yamlText({ ...take.part, raised: { at: raised, device: 'field' } }));
+}
+
+const yamlEntries = (dir: string): string[] =>
+  existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.yaml') && !f.startsWith('.')).sort() : [];
+
+const raisedAt = (part: Record<string, unknown>): number =>
+  Date.parse(String((part['raised'] as Record<string, unknown> | undefined)?.['at']));
+
+// The latest time a part in `parts` was raised, in milliseconds.
+function highestRaised(parts: string): number {
+  return Math.max(-Infinity, ...yamlEntries(parts).map((f) => raisedAt(readMap(join(parts, f)))).filter((ms) => Number.isFinite(ms)));
+}
+
+// `field choose` among an audio track's takes in a song package
+// (song-packages.md §9.16). The app keeps a lane's takes in a comp whose
+// picks say which take plays where, so choosing a take moves each pick of
+// a comp that holds it onto it, and the comp keeps its takes and its
+// ranges. A take that `field record` landed is a comp of its own, with no
+// pick to move, so its part is raised above the track's other parts, as
+// the app plays the part on top where parts meet. Returns the take that
+// played before, and the song-relative files it changed.
+export function choosePackageTake(
+  songDir: string,
+  track: string,
+  take: string,
+  now: Date = new Date(),
+): { previous?: string | undefined; files: string[] } {
+  const takes = (existsSync(join(songDir, 'audio')) ? readdirSync(join(songDir, 'audio')) : []).filter((id) => {
+    const record = readMap(join(songDir, 'audio', id, 'audio.yaml'));
+    return record['type'] === 'take' && record['kind'] !== 'midi' && record['track'] === track;
+  });
+  if (!takes.includes(take)) {
+    throw new Error(
+      takes.length === 0
+        ? `${track} has no takes yet`
+        : `no take "${take}" on ${track} — the takes are: ${takes.sort().join(', ')}`,
+    );
+  }
+  const folder = trackFolder(songDir, track);
+  const parts = join(folder, 'parts');
+  const rel = (abs: string) => abs.slice(songDir.length + 1).split('\\').join('/');
+  const compOf = (part: Record<string, unknown>) =>
+    typeof part['comp'] === 'string' ? join(songDir, 'comps', `${part['comp']}.yaml`) : undefined;
+  const holds = (comp: Record<string, unknown>) =>
+    Array.isArray(comp['inputs']) && comp['inputs'].some((i) => (i as Record<string, unknown> | null)?.['audio'] === take);
+
+  let previous: string | undefined;
+  const files: string[] = [];
+  const raise: string[] = [];
+  for (const file of yamlEntries(parts)) {
+    const path = compOf(readMap(join(parts, file)));
+    if (path === undefined || !existsSync(path) || !holds(readMap(path))) continue;
+    const doc = parseDocument(readFileSync(path, 'utf8'));
+    const picks = doc.get('picks');
+    if (!isSeq(picks) || picks.items.length === 0) {
+      raise.push(file);
+      continue;
+    }
+    for (const pick of picks.items) {
+      if (!isMap(pick)) continue;
+      const was = pick.get('audio') ?? pick.get('part');
+      if (previous === undefined && typeof was === 'string') previous = was;
+      pick.set('audio', take);
+      pick.delete('part');
+    }
+    if (files.includes(rel(path))) continue;
+    writeFileSync(path, documentText(doc));
+    files.push(rel(path));
+  }
+  if (files.length > 0) return { previous, files };
+  if (raise.length === 0) throw new Error(`no part on ${track} plays a comp holding "${take}"`);
+
+  // The take on top before: the first take of the comp the highest part
+  // places.
+  const top = yamlEntries(parts)
+    .map((f) => readMap(join(parts, f)))
+    .filter((p) => Number.isFinite(raisedAt(p)))
+    .sort((a, b) => raisedAt(b) - raisedAt(a))[0];
+  const topComp = top !== undefined ? compOf(top) : undefined;
+  const topInputs = topComp !== undefined ? readMap(topComp)['inputs'] : undefined;
+  const first = Array.isArray(topInputs) ? (topInputs[0] as Record<string, unknown> | null)?.['audio'] : undefined;
+  let stamp = Math.max(now.getTime(), highestRaised(parts) + 1);
+  for (const file of raise) {
+    const path = join(parts, file);
+    const doc = parseDocument(readFileSync(path, 'utf8'));
+    doc.set('raised', doc.createNode({ at: new Date(stamp++).toISOString(), device: 'field' }));
+    writeFileSync(path, documentText(doc));
+    files.push(rel(path));
+  }
+  return { previous: typeof first === 'string' ? first : undefined, files };
 }
 
 // A lane's level, pan, and mute, set in its file as the app keeps them,

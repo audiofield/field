@@ -409,13 +409,17 @@ program
       if (opts.take !== undefined) {
         // A record entry's take (recording.md §3): one line in
         // audio/<node>/takes.yaml, and every placement of the track
-        // follows, exactly as a variant.
+        // follows, exactly as a variant. A song package's audio track
+        // chooses in the comp that holds its takes instead.
         const { chooseTake } = await import('./commands/land.js');
         const result = await chooseTake(requireRoot(), song, name, opts.take);
         const moved = result.previous !== undefined && result.previous !== opts.take;
+        const takesFile = result.files.length === 1 && result.files[0]!.endsWith('/takes.yaml');
         process.stdout.write(
           `${moved ? 'moved' : 'chose'} ${name} → ${opts.take}\n` +
-            `the record entry in ${song}/${name} now plays it; every placement follows\n`,
+            (takesFile
+              ? `the record entry in ${song}/${name} now plays it; every placement follows\n`
+              : `${song}/${name} now plays it, through ${result.files.join(', ')}\n`),
         );
         return;
       }
