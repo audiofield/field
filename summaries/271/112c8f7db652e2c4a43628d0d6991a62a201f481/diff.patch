@@ -1,0 +1,297 @@
+diff --git a/docs/project-model.md b/docs/project-model.md
+index c69864c3..86f682d3 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -246,7 +246,6 @@ Every song is moving to the package layout (song-packages.md §9). Today
+ where it is. The command refuses, naming each one, what a package can't
+ hold yet:
+ 
+-- a `record:` entry on a track with an instrument, which records MIDI;
+ - a `supercollider:`, `generative:`, or `notes:` entry that loops, or
+   that sits on the output, where a package places only tracks;
+ - a cable to or from the output, with one end, with a level or a window
+@@ -301,6 +300,12 @@ Field keeps what only it has in keys and files the app reads past:
+   `musical_position`, `monitoring`, and `console_preset`. The command
+   refuses a song whose record entry has takes and none chosen, as
+   `field check` does, so choose one with `field choose` first.
++- A `record:` entry on a track with an instrument records MIDI, which
++  the app can't play yet, so it's a part holding the entry, as a render's
++  is, and `field build` bounces its voice render to `renders/`. Each take
++  is the app's own take, `audio/<take>/audio.yaml` of `type: take` and
++  `kind: midi`, naming its notes file and pinning it as an audio take's
++  record pins its WAV, and `audio/<name>/takes.yaml` still chooses.
+ - A cable is a send insert at the end of the chain it taps, before
+   the first insert for `pre` and after the last for `post`, with one
+   receive for each lane that plays its track.
+diff --git a/docs/projects/song-packages/readme.md b/docs/projects/song-packages/readme.md
+index 7c7ad408..a51c722b 100644
+--- a/docs/projects/song-packages/readme.md
++++ b/docs/projects/song-packages/readme.md
+@@ -588,3 +588,21 @@ where its sound ends, over the 5 ms seam fade, in field-cli's own loops
+ and in a package's, even where an import's file ends there. The Field app
+ stopped such a sound at its file's end with no fade, so it is to fade it
+ out too.
++
++### 9.12 A MIDI take is the app's take of kind midi (DECIDED, 2026-11-29, Justin)
++
++A MIDI take is a notes file, which a song pins in its ledger,
++`assets.yaml`, and a package has no `assets.yaml`. The Field app will play
++MIDI takes, so a package holds each one where the app keeps a take:
++`audio/<take>/audio.yaml`, of `type: take` and `kind: midi`, naming its
++notes file and pinning it with `sha256` and `bytes`, as an audio take's
++record pins its WAV. The record entry's `takes.yaml` still chooses the
++take, and the entry is a part holding it, as a render's is (§9.7), whose
++voice render `field build` bounces. field-cli's reader adds a `kind:
++midi` take to the song's ledger and never places it as audio. Until the
++app plays one, it skips a take of `kind: midi` rather than opening the
++song read-only.
++
++Rejected: pinning each take in its own row of `takes.yaml`, as a
++generation's variants pin theirs, which works today but leaves MIDI takes
++in a file the app won't read when it learns to play them.
+diff --git a/src/commands/convert.ts b/src/commands/convert.ts
+index 4c543c46..e07ae7ff 100644
+--- a/src/commands/convert.ts
++++ b/src/commands/convert.ts
+@@ -40,19 +40,21 @@ export function convertSong(root: string, name: string): { dir: string; version:
+   const staging = join(work, name);
+   rmSync(staging, { recursive: true, force: true });
+   mkdirSync(staging, { recursive: true });
+-  for (const [path, text] of files) {
+-    mkdirSync(dirname(join(staging, path)), { recursive: true });
+-    writeFileSync(join(staging, path), text);
+-  }
+   // Audio keeps its place: each import's audio.yaml names its file from
+   // the folder it already sits in. Notes and each generation's variants
+-  // keep theirs too, where the package's generated parts find them.
++  // keep theirs too, where the package's generated parts find them. The
++  // package's own files go in after, so a file it rewrites, as a MIDI
++  // take's takes file, replaces its copy.
+   const source = join(root, song.dir);
+   for (const carried of ['audio', 'notes', 'artwork.jpg']) {
+     const from = join(source, carried);
+     if (existsSync(from)) cpSync(from, join(staging, carried), { recursive: true });
+   }
+   for (const path of drop) rmSync(join(staging, path), { force: true });
++  for (const [path, text] of files) {
++    mkdirSync(dirname(join(staging, path)), { recursive: true });
++    writeFileSync(join(staging, path), text);
++  }
+   // The song moves aside before the package moves in, and goes only
+   // once the package is in place, so at every point one of them holds
+   // the audio.
+diff --git a/src/package/read.ts b/src/package/read.ts
+index 3314690d..ad53b8e1 100644
+--- a/src/package/read.ts
++++ b/src/package/read.ts
+@@ -338,6 +338,15 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+       warn(`audio/${id}/audio.yaml`, `"${id}" is not a name Field can place`);
+       continue;
+     }
++    // A MIDI take is a take of kind midi, its file the notes a record
++    // entry plays through the track's instrument: in the ledger, where its
++    // entry's takes find it, and never placed as audio.
++    if (type === 'take' && rec['kind'] === 'midi') {
++      if (str(rec['sha256']) !== undefined && int(rec['bytes']) !== undefined) {
++        assets.push({ name: id, file, sha256: rec['sha256'], bytes: rec['bytes'] });
++      }
++      continue;
++    }
+     // A file's facts are trusted only when each is one a file can have, so
+     // a damaged record warns and plays nothing rather than stopping the
+     // whole song from loading.
+@@ -843,6 +852,31 @@ function renderFacts(
+       render = { frames: Math.round((flicks * trackRate) / FLICKS_PER_SECOND), rate: trackRate };
+     }
+   }
++  if (render === undefined && entry['record'] !== undefined) {
++    // A MIDI take's render starts where the take does, after the part's
++    // start: by its ticks through the tempo where the part plays, or, for
++    // a take in samples, by its start less its latency. So the part
++    // reaches that far past its start, and the render's own length on.
++    const takes = readYaml(at(`audio/${name}/takes.yaml`)) ?? {};
++    const chosen = str(takes['chosen']);
++    const row = map(list(takes['takes']).find((t) => chosen !== undefined && str(map(t)['asset']) === chosen));
++    const file = chosen !== undefined ? resolveFile(str(readYaml(at(`audio/${chosen}/audio.yaml`))?.['file']), chosen) : undefined;
++    const notes = file !== undefined ? readYaml(at(file)) : undefined;
++    if (notes !== undefined) {
++      const own = num(notes['sample_rate']);
++      const length = notesTicks(notes, clock.meter);
++      const ticks = int(row['started_at_ticks']);
++      const lead =
++        own === undefined && ticks !== undefined
++          ? clock.flicksOf(ticks)
++          : (((int(row['started_at_samples']) ?? 0) - (int(row['latency']) ?? 0)) * FLICKS_PER_SECOND) / trackRate;
++      if (length !== undefined) {
++        const flicks =
++          lead + (own !== undefined && own > 0 ? (length * FLICKS_PER_SECOND) / own : clock.flicksOf(length)) + RELEASE_TAIL_SECONDS * FLICKS_PER_SECOND;
++        render = { frames: Math.max(0, Math.round((flicks * trackRate) / FLICKS_PER_SECOND)), rate: trackRate };
++      }
++    }
++  }
+   // A key names a file in renders/, and nothing outside it.
+   const key = str(part['render']);
+   if (render === undefined && key !== undefined && /^[A-Za-z0-9_-]+$/.test(key)) render = header(`renders/${key}.wav`);
+diff --git a/src/package/renders.ts b/src/package/renders.ts
+index 363a35d3..4ce23130 100644
+--- a/src/package/renders.ts
++++ b/src/package/renders.ts
+@@ -36,7 +36,7 @@ export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]):
+       // name by their entry's id.
+       const entries = new Map(
+         track.data.inputs
+-          .filter((e) => e.supercollider !== undefined || e.generative !== undefined || e.notes !== undefined)
++          .filter((e) => e.supercollider !== undefined || e.generative !== undefined || e.notes !== undefined || e.record !== undefined)
+           .map((e) => [generatorName(e, track.data.name), e]),
+       );
+       // As the reader names parts, past dotfiles such as an editor's lock.
+diff --git a/src/package/write.test.ts b/src/package/write.test.ts
+index 3d387116..47e05917 100644
+--- a/src/package/write.test.ts
++++ b/src/package/write.test.ts
+@@ -694,6 +694,90 @@ describe('field song convert', () => {
+     expect(existsSync(join(root, 'songs/creek/audio/keys/takes.yaml'))).toBe(true);
+   });
+ 
++  // A keys track whose instrument plays a chosen MIDI take of one bar in
++  // ticks, recorded into `entry`, as `field record` lands one.
++  function midiSong(entry: string[] = []): { take: string; notes: string; text: string; sha256: string } {
++    writeFileSync(join(root, 'shared/instruments/pad.scd'), '(\nSynthDef(\\pad, { |freq = 440, gate = 1, out = 0| Out.ar(out, SinOsc.ar(freq) ! 2) });\n)\n');
++    createTrack(root, 'creek', 'keys');
++    trackFile('creek', 'keys', ['instrument: pad', 'inputs:', '  - record:', ...entry.map((l) => `    ${l}`)]);
++    const take = 'take-20261010-100000';
++    const notes = `audio/keys/${take}.notes.yaml`;
++    mkdirSync(join(root, 'songs/creek/audio/keys'), { recursive: true });
++    const text = 'length: 3840\nnotes:\n  - {at: 0, length: 960, note: 60, velocity: 100}\ncontrols: []\nbends: []\n';
++    writeFileSync(join(root, 'songs/creek', notes), text);
++    const sha256 = createHash('sha256').update(text).digest('hex');
++    writeFileSync(
++      join(root, 'songs/creek/assets.yaml'),
++      `assets:\n  - name: ${take}\n    file: ${notes}\n    sha256: ${sha256}\n    bytes: ${Buffer.byteLength(text)}\n`,
++    );
++    writeFileSync(
++      join(root, 'songs/creek/audio/keys/takes.yaml'),
++      `record: keys\nchosen: ${take}\ntakes:\n  - asset: ${take}\n    started_at_samples: 0\n    started_at_ticks: 0\n    latency: 0\n    sources: [keys]\n    recorded_at: 2026-10-10T10:00:00.000-04:00\n`,
++    );
++    trackFile('creek', 'master', ['inputs:', '  - track: keys']);
++    return { take, notes, text, sha256 };
++  }
++
++  it("writes a MIDI record entry as a part holding it, and each take as the app's take of kind midi", async () => {
++    const { take, text, sha256 } = midiSong();
++    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
++    const before = tracks();
++
++    convertSong(root, 'creek');
++    const pkg = join(root, 'songs/creek.field');
++    // The take is the app's take of kind midi, its notes file pinned in its
++    // record, and the takes file still chooses it.
++    expect(readFileSync(join(pkg, `audio/${take}/audio.yaml`), 'utf8')).toBe(
++      [
++        'type: take',
++        'kind: midi',
++        `file: ../keys/${take}.notes.yaml`,
++        'track: keys',
++        'latency: 0',
++        'sources:',
++        '  - keys',
++        'recorded_at: 2026-10-10T10:00:00.000-04:00',
++        `sha256: ${sha256}`,
++        `bytes: ${Buffer.byteLength(text)}`,
++        '',
++      ].join('\n'),
++    );
++    expect(readFileSync(join(pkg, 'audio/keys/takes.yaml'), 'utf8')).toContain(`chosen: ${take}\n`);
++    expect(readFileSync(join(pkg, 'tracks/keys/parts/keys.yaml'), 'utf8')).toContain('entry:\n  record: null\n');
++    expect(tracks().get('keys')!.inputs).toEqual(before.get('keys')!.inputs);
++    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
++  });
++
++  it('plays a MIDI record entry with no window of its own after a tempo change, where field-cli plays it', async () => {
++    midiSong(['at: [3]']);
++    // 120 bpm for bar 1, then 60: bar 3 starts 2 + 4 seconds in.
++    writeFileSync(
++      join(root, 'songs/creek/song.yaml'),
++      [
++        'name: creek',
++        'time:',
++        '  tempo:',
++        '    - at: 0',
++        '      bpm: 120',
++        '    - at: 3840',
++        '      bpm: 60',
++        '  meter:',
++        '    - at: 0',
++        '      numerator: 4',
++        '      denominator: 4',
++        '',
++      ].join('\n'),
++    );
++    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
++
++    convertSong(root, 'creek');
++    const [entry, ...rest] = tracks().get('keys')!.inputs;
++    expect(rest).toEqual([]);
++    expect(entry).toMatchObject({ record: {}, anchor: 'absolute', at: 6 * 48000, mute: false });
++    expect(entry!.duration).toBeUndefined();
++    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
++  });
++
+   it("writes a cable as the app's send and one receive for each lane that plays the sender, and reads it back", async () => {
+     await source('riff', 48000, (i) => Math.sin(i / 20) * 0.5);
+     createTrack(root, 'creek', 'keys');
+diff --git a/src/package/write.ts b/src/package/write.ts
+index 8b386247..9ac19463 100644
+--- a/src/package/write.ts
++++ b/src/package/write.ts
+@@ -325,11 +325,49 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+       // it were chosen. An entry with no takes plays nothing, and a
+       // package's track records without one, so it has nothing to write.
+       if (entry.record !== undefined) {
+-        if (track.instrument !== undefined) return refuse(what, "records MIDI, which Field doesn't write yet");
+         if (isOutput) return refuse(what, 'records on the output, where a package places only tracks — record onto a track of its own');
+         if (entry.pan !== 0) return refuse(what, "pans inside its track, which a package can't hold");
+         const node = generatorName(entry, track.name);
+         const record = song.recordTakes.get(node)?.data;
++        // A MIDI take plays through the track's instrument, which the app
++        // can't yet, so its entry is a part as a render is (song-packages.md
++        // §9.12).
++        if (track.instrument !== undefined) {
++          if (entry.loop !== undefined) return refuse(what, "loops, which Field doesn't write yet");
++          // Each take is the app's take of kind midi, its notes file pinned
++          // in its record as an audio take's WAV is, in the shape the app
++          // will read when it plays MIDI; the takes file still chooses.
++          for (const row of record?.takes ?? []) {
++            const asset = assets.get(row.asset);
++            if (asset === undefined) return refuse(what, `has the take "${row.asset}", which isn't in the song's ledger`);
++            if (fileFrom(asset) === undefined) return refuse(what, `has the take ${asset.file}, outside audio/, where the package keeps audio`);
++            written.add(asset.name);
++            files.set(
++              `audio/${asset.name}/audio.yaml`,
++              yamlText({
++                type: 'take',
++                kind: 'midi',
++                file: posix.relative(`audio/${asset.name}`, asset.file),
++                track: track.name,
++                latency: row.latency,
++                ...('sources' in row ? { sources: row.sources } : {}),
++                recorded_at: row.recorded_at,
++                sha256: asset.sha256,
++                bytes: asset.bytes,
++              }),
++            );
++          }
++          files.set(
++            `${folder}/parts/${claim(node)}.yaml`,
++            yamlText({
++              ...generatedPlacement(entry, tempoMap, meterMap, rate),
++              ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
++              ...(entry.mute ? { muted: true } : {}),
++              entry: (writtenFile.getIn(['inputs', i]) as { toJSON(): unknown } | undefined)?.toJSON() ?? entry,
++            }),
++          );
++          return;
++        }
+         drop.push(`audio/${node}/takes.yaml`);
+         const rows = record?.takes ?? [];
+         if (rows.length === 0) return;
