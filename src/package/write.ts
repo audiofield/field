@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
-import { Document, isCollection, isPair, isScalar, parseDocument, Scalar, stringify, visit } from 'yaml';
+import { Document, isCollection, isNode, isPair, isScalar, parseDocument, Scalar, stringify, visit } from 'yaml';
 import { generatorName } from '../generators/stem.js';
 import { SONG_OUTPUT_NAME } from '../labels.js';
 import type { LoadedProject, LoadedSong } from '../model/project.js';
@@ -36,9 +36,14 @@ export function yamlText(value: Record<string, unknown>): string {
 // A document as the app writes its files, whether built from values or
 // parsed from a file and edited in place, which keeps its comments.
 export function documentText(doc: Document): string {
+  // A collection whose items carry comments stays as the file wrote it,
+  // since a comment on one line ends only at the line's end.
+  const hasComment = (node: unknown): boolean => isNode(node) && Boolean(node.comment || node.commentBefore);
+  const commented = (node: unknown): boolean =>
+    isCollection(node) && node.items.some((item) => (isPair(item) ? hasComment(item.key) || hasComment(item.value) : hasComment(item)));
   visit(doc, {
     Pair(_, pair) {
-      if (isPair(pair) && isScalar(pair.key) && FLOW.has(String(pair.key.value)) && pair.value !== null) {
+      if (isPair(pair) && isScalar(pair.key) && FLOW.has(String(pair.key.value)) && pair.value !== null && !commented(pair.value)) {
         (pair.value as { flow?: boolean }).flow = true;
       }
     },
@@ -51,7 +56,7 @@ export function documentText(doc: Document): string {
   visit(doc, {
     Seq(_, seq, path) {
       const flow = seq.flow === true || path.some((node) => isCollection(node) && node.flow === true);
-      if (!flow || !seq.items.every(isScalar)) return undefined;
+      if (!flow || !seq.items.every(isScalar) || commented(seq)) return undefined;
       const token = `list-${randomUUID()}`;
       lists.set(token, `[${seq.items.map((item) => stringify(item, { lineWidth: 0 }).trimEnd()).join(', ')}]`);
       // The list's comments stay where they were, on the token.
