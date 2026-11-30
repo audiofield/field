@@ -468,8 +468,16 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         const length = int(data['duration']);
         const start = framesOf(from, rate);
         // With no window of its own, it reaches as far as its render does by
-        // its current recipe, where the package says how far that is.
-        const clock = notesClockAt(songFlicks(str(data['source']) ?? 's1', from)[0] ?? 0, own);
+        // its current recipe, where the package says how far that is,
+        // measured from the track frame it plays at, where the build places
+        // it: its source frame's place in the song.
+        const lead = songPieces(order, str(data['source']) ?? 's1', BigInt(start), 1n << 60n, { rate }).find((piece) =>
+          isOne(order.stretches[piece.stretch]!.speed),
+        );
+        const clock = notesClockAt(
+          lead !== undefined ? (Number(lead.songStart) * FLICKS_PER_SECOND) / rate : (songFlicks(str(data['source']) ?? 's1', from)[0] ?? 0),
+          own,
+        );
         const inferred = length === undefined ? renderFacts(at, trackId, data, rate, clock).flicks : undefined;
         const end =
           length !== undefined ? framesOf(from + length, rate) : inferred !== undefined ? framesOf(from + inferred, rate) : Number.MAX_SAFE_INTEGER;
