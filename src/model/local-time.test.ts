@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { explainLabel } from '../commands/build.js';
 import { check } from '../commands/check.js';
-import { scaffoldSong } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { init } from '../commands/init.js';
 import { loadProject } from './project.js';
+import { compactSong, writeCompactSong } from '../testing/compact-song.js';
 
 // A track may carry its own tempo and meter (nested-tracks.md §1.5), which
 // is what makes a 7/8 figure inside a 4/4 song a track rather than a
@@ -21,28 +22,31 @@ let root: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-local-time-'));
   init({ dir: root, name: 'test-album' });
-  scaffoldSong(root, 'creek');
+  createSong(root, 'creek');
+  mkdirSync(join(root, 'shared/instruments'), { recursive: true });
+  writeFileSync(join(root, 'shared/instruments/kick.scd'), 'Out.ar(0, Silent.ar(2));\n');
 });
 
 afterEach(() => {
+  tracks = { kick: KICK };
   rmSync(root, { recursive: true, force: true });
 });
 
-const track = (name: string, yaml: string) =>
-  writeFileSync(join(root, 'songs/creek/tracks', `${name}.yaml`), yaml);
+// The song's track files, by name, written into its package as each
+// changes. A silent instrument, kick, is there for clips to point at; a
+// bare `source:` names a program on the shared instrument shelf.
+const KICK = 'name: kick\ninputs:\n  - supercollider:\n      source: kick.scd\n      seed: 1\n      duration: 2\n';
+let tracks: Record<string, string> = { kick: KICK };
+const track = (name: string, yaml: string) => {
+  tracks = { ...tracks, [name]: yaml };
+  writeCompactSong(root, 'creek', { tracks });
+};
+
+// The messages the song reads with, with this track file, without writing it.
+const messagesWith = (name: string, yaml: string) =>
+  compactSong(root, 'creek', { tracks: { ...tracks, [name]: yaml } }).project.diagnostics;
 
 const SEVEN_EIGHT = ['time:', '  meter:', '    - at: 0', '      numerator: 7', '      denominator: 8'];
-
-// A silent instrument for clips to point at. A bare `source:` names a
-// program on the shared instrument shelf.
-function writeSound(): void {
-  writeFileSync(
-    join(root, 'songs/creek/tracks/kick.yaml'),
-    'name: kick\ninputs:\n  - supercollider:\n      source: kick.scd\n      seed: 1\n      duration: 2\n',
-  );
-  mkdirSync(join(root, 'shared/instruments'), { recursive: true });
-  writeFileSync(join(root, 'shared/instruments/kick.scd'), 'Out.ar(0, Silent.ar(2));\n');
-}
 
 const song = () => loadProject(root).songs.find((s) => s.name === 'creek')!;
 const named = (name: string) => song().tracks.find((t) => t.data.name === name)!.data;
@@ -80,36 +84,37 @@ describe('a track with its own time', () => {
     expect(named('figure').time?.meter?.[0]?.numerator).toBe(7);
   });
 
-  it('refuses an empty time: rather than treating it as inherit-everything', async () => {
-    track('figure', ['name: figure', 'time: {}', ''].join('\n'));
-    const messages = (await check(root)).diagnostics.map((d) => d.message);
+  it('refuses an empty time: rather than treating it as inherit-everything', () => {
+    const messages = messagesWith('figure', ['name: figure', 'time: {}', ''].join('\n')).map((d) => d.message);
     expect(messages.join('\n')).toContain('an empty `time:` inherits everything');
   });
 
-  it('diagnoses a broken local map against the track, and does not fall back to the song', async () => {
+  it('diagnoses a broken local map against the track, and does not fall back to the song', () => {
     // Falling back would resolve the positions against a map the author
     // did not write, producing numbers on top of an error.
-    track(
-      'figure',
-      [
-        'name: figure',
-        'time:',
-        '  meter:',
-        '    - at: 1',  // not a bar boundary of the preceding meter
-        '      numerator: 7',
-        '      denominator: 8',
-        'inputs:',
-        '  - id: hit',
-        '    track: kick',
-        '    at: [2]',
-        '    duration: [1]',
-        '',
-      ].join('\n'),
-    );
-    const diags = (await check(root)).diagnostics;
+    const { project, song } = compactSong(root, 'creek', {
+      tracks: {
+        ...tracks,
+        figure: [
+          'name: figure',
+          'time:',
+          '  meter:',
+          '    - at: 1', // not a bar boundary of the preceding meter
+          '      numerator: 7',
+          '      denominator: 8',
+          'inputs:',
+          '  - id: hit',
+          '    track: kick',
+          '    at: [2]',
+          '    duration: [1]',
+          '',
+        ].join('\n'),
+      },
+    });
+    const diags = project.diagnostics;
     expect(diags.some((d) => d.file.endsWith('figure.yaml') && d.message.includes('local meter'))).toBe(true);
     // The position never silently became 3840.
-    expect(named('figure').inputs[0]!.at).not.toBe(3840);
+    expect(song.tracks.find((t) => t.data.name === 'figure')!.data.inputs[0]!.at).not.toBe(3840);
   });
 });
 
@@ -198,7 +203,6 @@ describe("the stem is planned in the track's own tempo", () => {
         '',
       ].join('\n'),
     );
-    writeSound();
     expect((await check(root)).diagnostics).toEqual([]);
     const slow = await explainLabel(root, '//songs/creek/track:slow');
     const clips = (slow.parameters as { clips: { start: number }[] }).clips;
@@ -224,8 +228,8 @@ describe('composition is offset addition, not map arithmetic', () => {
         '',
       ].join('\n'),
     );
-    writeFileSync(
-      join(root, 'songs/creek/tracks/master.yaml'),
+    track(
+      'master',
       [
         'name: master',
         'inserts: []',
@@ -235,7 +239,6 @@ describe('composition is offset addition, not map arithmetic', () => {
         '',
       ].join('\n'),
     );
-    writeSound();
     expect((await check(root)).diagnostics).toEqual([]);
 
     // The child's own clip: bar 2 of 7/8 at 120 bpm is 1.750 s.

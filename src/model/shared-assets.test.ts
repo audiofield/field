@@ -1,19 +1,25 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildLabels, queryDeps } from '../commands/build.js';
 import { check } from '../commands/check.js';
-import { scaffoldSong, createTrack } from '../commands/create.js';
+import { createSong, createTrack, scaffoldSong } from '../commands/create.js';
 import { init } from '../commands/init.js';
 import { loadProject } from '../model/project.js';
 import type { GeneratorRunner } from '../graph/build.js';
+import { compactSong } from '../testing/compact-song.js';
 
 // The shared scope end to end (project-layout.md §1.5–1.6):
 // shared/assets.yaml pins committed material, //shared/asset:<name> is
 // the one cross-scope reference clips may make, and visibility is
 // enforced — a bare name can only mean the song's own ledger.
+//
+// A song package keeps its audio in its own audio/, so it can't place a
+// //shared/asset: at all. The references are read in memory, from the
+// song's compact track files; the one test that builds through one keeps
+// a song in the old layout.
 
 let root: string;
 
@@ -57,8 +63,7 @@ function sha256OfBytes(bytes: Buffer): string {
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-shared-'));
   init({ dir: root, name: 'test-album' });
-  scaffoldSong(root, 'creek');
-  createTrack(root, 'creek', 'drums');
+  createSong(root, 'creek');
   const wav = wavBytes();
   writeFileSync(join(root, 'shared/samples/rain.wav'), wav);
   writeFileSync(
@@ -103,12 +108,21 @@ describe('the shared ledger', () => {
   });
 });
 
+// The diagnostics of the song with drums as the lines give it, read
+// without writing it.
+const drums = (yaml: string) => compactSong(root, 'creek', { tracks: { drums: yaml } }).project.diagnostics;
+
 describe('cross-scope clip references', () => {
   it('a clip plays a shared asset through the full label, wired into the graph', async () => {
-    writeFileSync(join(root, 'songs/creek/tracks/drums.yaml'), clipTrack('//shared/asset:rain'));
-    const project = loadProject(root);
-    expect(project.diagnostics).toEqual([]);
+    expect(drums(clipTrack('//shared/asset:rain'))).toEqual([]);
 
+    // A package can't hold the placement, so the build reads a song in
+    // the old layout.
+    rmSync(join(root, 'songs/creek.field'), { recursive: true });
+    scaffoldSong(root, 'creek');
+    createTrack(root, 'creek', 'drums');
+    writeFileSync(join(root, 'songs/creek/tracks/drums.yaml'), clipTrack('//shared/asset:rain'));
+    expect(loadProject(root).diagnostics).toEqual([]);
     expect(queryDeps(root, 'deps(//songs/creek/track:drums)')).toEqual([
       '//shared/asset:rain',
       '//songs/creek/track:drums',
@@ -126,33 +140,26 @@ describe('cross-scope clip references', () => {
   });
 
   it('unknown shared assets are diagnosed by name', () => {
-    writeFileSync(join(root, 'songs/creek/tracks/drums.yaml'), clipTrack('//shared/asset:ghost'));
     expect(
-      loadProject(root).diagnostics.some((d) =>
+      drums(clipTrack('//shared/asset:ghost')).some((d) =>
         d.message.includes('references unknown shared asset "ghost"'),
       ),
     ).toBe(true);
   });
 
   it('no spelling reaches another song: only bare names and //shared/asset:', () => {
-    scaffoldSong(root, 'opener');
-    writeFileSync(
-      join(root, 'songs/creek/tracks/drums.yaml'),
-      clipTrack('//songs/opener/asset:borrowed'),
-    );
+    createSong(root, 'opener');
     // Rejected at the schema layer — the ref shape admits the song's own
     // names (bare or track:) and the one cross-scope spelling, //shared/asset:.
     expect(
-      loadProject(root).diagnostics.some((d) =>
+      drums(clipTrack('//songs/opener/asset:borrowed')).some((d) =>
         d.message.includes('must be a name in the song or //shared/asset:<name>'),
       ),
     ).toBe(true);
   });
 
   it('shared sources loop-tile at their own length', async () => {
-    mkdirSync(join(root, 'songs/creek/tracks'), { recursive: true });
-    writeFileSync(
-      join(root, 'songs/creek/tracks/drums.yaml'),
+    const diagnostics = drums(
       [
         'name: drums',
         'inputs:',
@@ -169,7 +176,7 @@ describe('cross-scope clip references', () => {
     );
     // Tiling at source length needs the shared file's frame count; a
     // diagnostic-free load proves the lookup crossed the scope.
-    expect(loadProject(root).diagnostics).toEqual([]);
+    expect(diagnostics).toEqual([]);
   });
 });
 

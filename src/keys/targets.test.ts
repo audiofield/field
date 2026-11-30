@@ -2,8 +2,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { scaffoldSong, createTrack } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { init } from '../commands/init.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 import { resolveKeysTargets } from './targets.js';
 
 // What `field keys` arms from its targets (arming.md §2.1): a program by
@@ -14,31 +15,26 @@ let root: string;
 
 const VOICE = '(\nif ("FIELD_MODE".getenv == "voice") { SynthDef(\\v, {}) } { 0.exit }\n)\n';
 
-function writeTrack(name: string, lines: string[]): void {
-  writeFileSync(join(root, 'songs/creek/tracks', `${name}.yaml`), [`name: ${name}`, ...lines, ''].join('\n'));
-}
+// The song's tracks, which each test writes as its package.
+const TRACKS: Record<string, string[]> = {
+  keys: ['instrument: juno', 'inputs:', '  - record:'],
+  bass: ['instrument: bass', 'inputs:', '  - record:'],
+  'keys-bus': ['inserts:', '  - effect: eq', '    bands:', '      - type: lowpass', '        frequency: 700', 'inputs:', '  - track: keys'],
+  band: ['inputs:', '  - track: keys-bus', '  - track: bass'],
+  'keys-loop': ['inputs:', '  - track: keys', '    at: [1]', '  - track: keys', '    at: [5]', '  - track: keys-bus'],
+  'pad-sc': ['inputs: []'],
+};
+
+// The output places every track, as `field track create` does.
+const MASTER = ['inputs:', ...Object.keys(TRACKS).map((name) => `  - track: ${name}`)];
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-keys-targets-'));
   init({ dir: root, name: 'targets' });
-  scaffoldSong(root, 'creek');
+  createSong(root, 'creek');
   writeFileSync(join(root, 'shared/instruments/juno.scd'), VOICE);
   writeFileSync(join(root, 'shared/instruments/bass.scd'), VOICE);
-  for (const name of ['keys', 'bass', 'keys-bus', 'band', 'keys-loop', 'pad-sc']) createTrack(root, 'creek', name);
-  writeTrack('keys', ['instrument: juno', 'inputs:', '  - record:']);
-  writeTrack('bass', ['instrument: bass', 'inputs:', '  - record:']);
-  writeTrack('keys-bus', [
-    'inserts:',
-    '  - effect: eq',
-    '    bands:',
-    '      - type: lowpass',
-    '        frequency: 700',
-    'inputs:',
-    '  - track: keys',
-  ]);
-  writeTrack('band', ['inputs:', '  - track: keys-bus', '  - track: bass']);
-  writeTrack('keys-loop', ['inputs:', '  - track: keys', '    at: [1]', '  - track: keys', '    at: [5]', '  - track: keys-bus']);
-  writeTrack('pad-sc', ['inputs: []']);
+  writeCompactSong(root, 'creek', { tracks: { ...TRACKS, master: MASTER } });
 });
 
 afterEach(() => {
@@ -49,8 +45,8 @@ const program = (name: string): string => join(root, 'shared/instruments', `${na
 
 describe('field keys targets', () => {
   it('arms a track by its instrument, with no takes yet', () => {
-    // createTrack places every track in main, so keys-bus, which places
-    // keys, is on keys' way to the speakers.
+    // The output places every track, so keys-bus, which places keys, is
+    // on keys' way to the speakers.
     expect(resolveKeysTargets(['creek/track:keys'], root)).toEqual([
       { program: program('juno'), track: 'creek/keys', unheardEffects: ['keys-bus'] },
     ]);
@@ -63,7 +59,9 @@ describe('field keys targets', () => {
   });
 
   it('names the effects above the track too, top-down from main', () => {
-    writeTrack('master', ['inserts:', '  - effect: limit', '    ceiling_db: -1', 'inputs:', '  - track: band']);
+    writeCompactSong(root, 'creek', {
+      tracks: { ...TRACKS, master: ['inserts:', '  - effect: limit', '    ceiling_db: -1', 'inputs:', '  - track: band'] },
+    });
     expect(resolveKeysTargets(['creek/track:keys'], root)).toEqual([
       { program: program('juno'), track: 'creek/keys', unheardEffects: ['master', 'keys-bus'] },
     ]);
