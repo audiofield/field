@@ -459,6 +459,22 @@ describe('reading a song package', () => {
         `render: notes-key\nat: ${f(4 * BAR)}\nentry:\n  notes: riff\n  anchor: absolute\n  at: ${4 * BAR}\n`,
       );
       expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, 96000]]);
+      // A recipe changed since that bounce goes by the recipe: the render
+      // a build bounced names the recipe it came from, which may be older.
+      writeWavFloat32(join(pkg, 'renders/stale.wav'), 48000, [new Float32Array(12000)]);
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `render: stale\nat: ${f(4 * BAR)}\nentry:\n  supercollider: { source: tone.scd, seed: 1, duration: 0.5 }\n  anchor: absolute\n  at: ${4 * BAR}\n`,
+      );
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, 24000]]);
+      // So does a notes part's own length, a bar at 120.
+      write('notes/riff.yaml', 'length: [1]\nnotes: []\ncontrols: []\nbends: []\n');
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `render: stale\nat: ${f(4 * BAR)}\nentry:\n  notes: riff\n  anchor: absolute\n  at: ${4 * BAR}\n`,
+      );
+      write('tracks/track-2/track.yaml', 'name: track-2\ninstrument: pad\n');
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, BAR]]);
       write('tracks/track-2/track.yaml', 'name: track-2\n');
       // Wholly in the cut, it plays nothing and still claims its takes.
       write(

@@ -534,9 +534,11 @@ Not yet:
   cut plays nothing, as a muted entry that still claims its takes, and the
   bounce leaves its `at` on its source as it was. A generated part with no
   window of its own reaches as far as what's left of its render after its
-  read: its chosen variant, the render a build bounced for it, or, before
-  any build, its SuperCollider render's declared length. A notes part
-  that has never been built reaches only its start.
+  read, by its current recipe: its chosen variant, its SuperCollider
+  render's declared length, or its notes part's own length. Only where
+  none says is the render a build bounced for it used, since that names
+  the recipe it was built from. A notes part with neither a length nor a
+  build reaches only its start.
 - **A tempo or meter change past everything the song places** plays
   nothing in the app, whose last addition reaches only as far as the
   furthest part or marker on its source, so it doesn't survive a round

@@ -189,7 +189,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   // of song time. A song of one plain addition plays its one stretch as it
   // always has.
   const order = additions.length > 1 || additions.some((a) => a.data['type'] === 'removal' || a.data['replaces'] !== undefined)
-    ? timeOrder(at, additions, songRate, warn)
+    ? timeOrder(at, additions, songRate, { tempo, meter }, warn)
     : undefined;
   const songTime =
     order !== undefined ? songTimeOf(order, { tempo, meter }, warn) : { tempo: [{ at: 0, bpm: tempo }], meter: [{ at: 0, ...meter }] };
@@ -414,7 +414,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         }
         // The span its first piece skips counts the render's own frames,
         // as its offset into it does.
-        const fileRate = renderFacts(at, trackId, data, rate).rate ?? rate;
+        const fileRate = renderFacts(at, trackId, data, rate, { tempo, meter }).rate ?? rate;
         const skipped = Math.round(((Number(first.sourceStart) - start) * fileRate) / rate) + (int(offset) ?? 0);
         const open = length === undefined && pieces.length === 1 && first.sourceEnd >= BigInt(end);
         return [
@@ -735,16 +735,20 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
 
 const isOne = (f: { numerator: bigint; denominator: bigint }) => f.numerator === f.denominator;
 
-// What a generated entry's render is, where the package says: a chosen
-// variant's file, the render a build bounced for the part, or a
-// SuperCollider render's declared length, each at its own rate, and, for
-// a part with no window of its own, how long it plays: what's left of the
-// render after the entry's read, in flicks.
+// What a generated entry's render is, where the package says, by its
+// current recipe before any render a build bounced, which names the
+// recipe it was built from and may be older: a chosen variant's file, a
+// SuperCollider render's declared length, or a notes part's own length,
+// through the song's first tempo and meter, since the order isn't built
+// yet. Only where none of those says is the bounced render's length used.
+// For a part with no window of its own, it gives how long the part plays:
+// what's left of the render after the entry's read, in flicks.
 function renderFacts(
   at: (rel: string) => string,
   track: string,
   part: Yaml,
   trackRate: number,
+  first: { tempo: number; meter: { numerator: number; denominator: number } },
 ): { rate?: number; flicks?: number } {
   const entry = map(part['entry']);
   const id = str(entry['id']);
@@ -764,20 +768,40 @@ function renderFacts(
     const file = str(chosen !== undefined ? map(list(record['variants'])[chosen - 1])['file'] : undefined);
     if (file !== undefined) render = header(file);
   }
-  const key = str(part['render']);
-  // A key names a file in renders/, and nothing outside it.
-  if (render === undefined && key !== undefined && /^[A-Za-z0-9_-]+$/.test(key)) render = header(`renders/${key}.wav`);
   const seconds = num(map(entry['supercollider'])['duration']);
   if (render === undefined && seconds !== undefined) render = { frames: Math.round(seconds * trackRate), rate: trackRate };
+  const notes = str(entry['notes']);
+  if (render === undefined && notes !== undefined) {
+    const ticks = spanTicks(readYaml(at(`notes/${notes}.yaml`))?.['length'], first.meter);
+    if (ticks !== undefined) render = { frames: Math.round((ticks * 60 * trackRate) / (first.tempo * PPQ)), rate: trackRate };
+  }
+  // A key names a file in renders/, and nothing outside it.
+  const key = str(part['render']);
+  if (render === undefined && key !== undefined && /^[A-Za-z0-9_-]+$/.test(key)) render = header(`renders/${key}.wav`);
   if (render === undefined) return {};
   const read = (int(entry['source_offset']) ?? 0) - (int(entry['slip']) ?? 0);
   return { rate: render.rate, flicks: Math.round((Math.max(0, render.frames - read) * FLICKS_PER_SECOND) / render.rate) };
 }
 
+// A length in ticks, or as bars, beats, and ticks in a meter.
+function spanTicks(length: unknown, meter: { numerator: number; denominator: number }): number | undefined {
+  if (int(length) !== undefined) return int(length);
+  if (!Array.isArray(length) || length.length === 0 || !length.every((v) => Number.isSafeInteger(v) && (v as number) >= 0)) return undefined;
+  const [bars, beats = 0, ticks = 0] = length as number[];
+  const beat = (PPQ * 4) / meter.denominator;
+  return bars! * beat * meter.numerator + beats * beat + ticks;
+}
+
 // The song's time order from its records, with the extent each source
 // plays to when an addition's range names no end: the furthest end of a
 // part or a marker on it, as the app finds it.
-function timeOrder(at: (rel: string) => string, additions: { id: string; data: Yaml }[], songRate: number, warn: Report): SongOrder {
+function timeOrder(
+  at: (rel: string) => string,
+  additions: { id: string; data: Yaml }[],
+  songRate: number,
+  first: { tempo: number; meter: { numerator: number; denominator: number } },
+  warn: Report,
+): SongOrder {
   const records: TimeRecord[] = [];
   for (const { id, data } of additions) {
     const record = parseTimeRecord(id, data);
@@ -801,7 +825,7 @@ function timeOrder(at: (rel: string) => string, additions: { id: string; data: Y
       // A generated part with no window of its own plays its whole render.
       const own = num(readYaml(at(`tracks/${track}/track.yaml`))?.['rate']);
       const trackRate = own !== undefined && RATES.has(own) ? own : songRate;
-      const length = int(part['duration']) ?? (part['comp'] === undefined ? renderFacts(at, track, part, trackRate).flicks : undefined);
+      const length = int(part['duration']) ?? (part['comp'] === undefined ? renderFacts(at, track, part, trackRate, first).flicks : undefined);
       reach(str(part['source']) ?? 's1', start + (length ?? 0));
     }
   }
