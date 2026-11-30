@@ -269,8 +269,13 @@ another speed:
 - **The song's `time:`** has a tempo and a meter event at the start of
   each stretch that changes one. A meter change off a bar line moves to
   the next bar line, with a warning.
-- **A part anchored to its bar** is placed by that bar through the
-  song's tempo and meter.
+- **A part anchored to its bar** is placed by that bar on its source,
+  which a double or a cut never renumbers: the source's bars count from
+  1 at the first bar line of its own material, through the tempo and
+  meter of each stretch that plays it, in source order. Material a cut
+  removes, even the first bars, keeps its bars, and a double's second
+  pass adds none. So the part stays on the music it named, wherever the
+  song now plays that music, as the Field app places it.
 - **A stretch at another speed**, which **STRETCH** writes, plays each
   part's audio stretched by the stretch's speed (song-packages.md
   §9.15). It keeps the pitch unless the segment says
@@ -322,8 +327,9 @@ field-cli keeps what only it has in keys and files the app reads past:
   lane file of its own, `<child>.2.yaml`, that says `track: <child>`.
 - A part holds `fade_in` and `fade_out`, in samples.
 - A placement in bars is a part with `anchor: bar` and its position,
-  such as `bar: [9]` or `bar: [2, 3]`, counted from where the song's
-  bars begin. It's placed by that position, so a tempo change moves its
+  such as `bar: [9]` or `bar: [2, 3]`, counted on the part's source
+  from where its bars begin, which a song field-cli writes plays from
+  its start. It's placed by that position, so a tempo change moves its
   start to its bar, and its audio plays unstretched. Its `at`, which the
   Field app plays, is kept in step. A placement in samples is a part
   anchored to its time, the default, and stays put when the tempo

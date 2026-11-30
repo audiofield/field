@@ -653,6 +653,47 @@ describe('reading a song package', () => {
       expect(audio('track-1').map((e) => [e.at, e.duration, e.stretch])).toEqual([[BAR, (2 * BAR) / 3, undefined]]);
     });
 
+    it("counts a part's bar on its source, so a double before it leaves the part on the music it named", () => {
+      // Bar 1 plays twice, so the source's bar 2 plays third, at song bar 3.
+      write('time/b.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: { segment: a, position: ${f(BAR)} }\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`);
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [2]\nat: ${f(BAR)}\nduration: ${f(BAR)}\n`);
+      expect(audio('track-1').map((e) => [e.at, e.duration])).toEqual([[2 * BAR, BAR]]);
+    });
+
+    it("counts a part's bar on its source, so a cut of the first bar renumbers nothing", () => {
+      // With the source's bar 1 cut, its bar 3 plays at song bar 2. The
+      // part's `at` is out of step, so only its bar can place it there, and
+      // a marker past the end lets the song reach that bar.
+      write('time/r.yaml', `type: removal\nsegment: a\nrange: [0, ${f(BAR)}]\n`);
+      write('markers/after.yaml', `start: { source: s1, position: ${f(12 * BAR)} }\n`);
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [3]\nat: ${f(BAR)}\nduration: ${f(BAR)}\n`);
+      expect(audio('track-1').map((e) => [e.at, e.duration])).toEqual([[BAR, BAR]]);
+    });
+
+    // field-cli writes a part's `bar` from the song's bars only where the
+    // song's time has no double or cut, so in a song whose time has one, a
+    // build leaves every bar part's file, and its place, as they were.
+    it.each([
+      ['a double of bar 1', 'time/b.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: { segment: a, position: ${f(BAR)} }\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`],
+      ['a cut of bar 1', 'time/r.yaml', `type: removal\nsegment: a\nrange: [0, ${f(BAR)}]\n`],
+    ])("keeps each bar part's file and place through a build after %s", (_, path, record) => {
+      write(path, record);
+      write('markers/after.yaml', `start: { source: s1, position: ${f(12 * BAR)} }\n`);
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [2]\nat: ${f(BAR)}\nduration: ${f(BAR)}\n`);
+      write('tracks/track-2/track.yaml', 'name: track-2\n');
+      lane('master', 'track-2', 'position: 2\n');
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `anchor: bar\nbar: [3]\nat: ${f(2 * BAR)}\nduration: ${f(BAR)}\nentry:\n  supercollider: { source: tone.scd, seed: 1, duration: 1 }\n  anchor: absolute\n  at: ${2 * BAR}\n  duration: ${BAR}\n`,
+      );
+      const files = ['tracks/track-1/parts/p1.yaml', 'tracks/track-2/parts/track-2.yaml'];
+      const texts = () => files.map((file) => readFileSync(join(pkg, file), 'utf8'));
+      const places = () => [audio('track-1'), track('track-2').inputs].map((inputs) => inputs.map((e) => [e.at, e.duration]));
+      const before = { texts: texts(), places: places() };
+      for (let i = 0; i < 2; i++) bounceRenders(loadProject(root), []);
+      expect({ texts: texts(), places: places() }).toEqual(before);
+    });
+
     it('plays only the part raised last where a stretched part and one anchored to its bar meet', () => {
       // One addition at 3/2: the lower part stretches the take's first bar
       // over song frames 0 to 64000, and the part raised over it, anchored

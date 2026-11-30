@@ -958,8 +958,17 @@ export class SongOrder {
   private readonly coverage: Coverage;
   private readonly events: PlayEvent[];
   private readonly eventIndex = new Map<string, number>();
+  // Where each source's own material starts: the earliest start of a plain
+  // addition of it, which no removal moves.
+  private readonly materialStarts = new Map<string, bigint>();
 
   constructor(time: Time, extent: Extent) {
+    for (const addition of time.additions.values()) {
+      if (!('source' in addition.material)) continue;
+      const { source, range } = addition.material;
+      const known = this.materialStarts.get(source);
+      this.materialStarts.set(source, known === undefined ? range.start : small(known, range.start));
+    }
     const coverage = new Coverage(time, extent);
     const placings = new Map<string, Placing>();
     for (const [id, addition] of time.additions) placings.set(id, coverage.placing(id, addition));
@@ -1015,6 +1024,13 @@ export class SongOrder {
   get length(): bigint {
     const last = this.stretches[this.stretches.length - 1];
     return last === undefined ? 0n : last.songStart + last.songLength;
+  }
+
+  // Where `bar`, as [bar, beat, tick] each from 1, begins on `source`, in
+  // flicks, or undefined where the source's grid has no such bar, or its
+  // meter no such beat or tick.
+  sourceBarPosition(source: string, bar: number[]): bigint | undefined {
+    return sourceBarPosition(sourceBarRuns(this.stretches, source, this.materialStarts.get(source)), bar);
   }
 
   stretchAt(songPosition: bigint): Stretch | undefined {
@@ -1184,6 +1200,82 @@ export function barsOf(stretches: readonly Stretch[]): SongBars {
       return Number(bar);
     },
   };
+}
+
+// The bar lines on one source, which a part anchored to its bar counts
+// on, as the Field app counts them: numbered from 1 at the first line at
+// or after the start of the source's own material, and on through the
+// stretches that play it in source order, since a source never moves
+// while song bars renumber at every double and cut. Each stretch's grid
+// holds from where it starts on the source to where the next begins, so
+// material no stretch plays, as a cut leaves, keeps the grid before it,
+// material a cut took from before the earliest stretch keeps the grid of
+// the stretch after it, and the last grid runs on past the source's end.
+// Material an earlier stretch covers, as a double's second pass plays,
+// adds no lines.
+interface SourceBarRun {
+  downbeat: bigint;
+  numerator: bigint; // flicks of source in a bar, as a reduced ratio
+  denominator: bigint;
+  beatsPerBar: bigint;
+  ticksPerBeat: bigint;
+  firstLine: bigint;
+  count: bigint | undefined; // undefined for the last run, which runs on
+  firstNumber: bigint;
+}
+
+const WHOLE_NOTE_TICKS = 4n * 960n;
+
+function sourceBarRuns(stretches: readonly Stretch[], source: string, materialStart: bigint | undefined): SourceBarRun[] {
+  const ordered = stretches
+    .map((s, index) => ({ s, index }))
+    .filter(({ s }) => s.source === source && s.sourceEnd > s.sourceStart)
+    .sort((a, b) => (a.s.sourceStart < b.s.sourceStart ? -1 : a.s.sourceStart > b.s.sourceStart ? 1 : a.index - b.index));
+  const pieces: { s: Stretch; start: bigint }[] = [];
+  for (const { s } of ordered) {
+    const covered = pieces[pieces.length - 1]?.s.sourceEnd;
+    if (covered !== undefined && s.sourceEnd <= covered) continue;
+    pieces.push({ s, start: covered === undefined ? s.sourceStart : big(s.sourceStart, covered) });
+  }
+  if (materialStart !== undefined && pieces[0] !== undefined && materialStart < pieces[0].start) pieces[0].start = materialStart;
+  const runs: SourceBarRun[] = [];
+  let number = 1n;
+  for (let k = 0; k < pieces.length; k++) {
+    const { s, start } = pieces[k]!;
+    const beats = BigInt(s.meter.numerator);
+    const unit = BigInt(s.meter.denominator);
+    const length = beats > 0n && unit > 0n && WHOLE_NOTE_TICKS % unit === 0n ? barLength(s) : undefined;
+    if (length === undefined) break;
+    const [numerator, denominator] = length;
+    const first = firstLine(start, s, numerator, denominator);
+    if (first === undefined) break;
+    let count: bigint | undefined;
+    const next = pieces[k + 1];
+    if (next !== undefined) {
+      const end = firstLine(next.start, s, numerator, denominator);
+      if (end === undefined) break;
+      count = big(0n, end - first);
+    }
+    runs.push({ downbeat: s.downbeat, numerator, denominator, beatsPerBar: beats, ticksPerBeat: WHOLE_NOTE_TICKS / unit, firstLine: first, count, firstNumber: number });
+    number += count ?? 0n;
+  }
+  return runs;
+}
+
+function sourceBarPosition(runs: readonly SourceBarRun[], position: number[]): bigint | undefined {
+  const [bar, beat = 1n, tick = 1n] = position.map(BigInt);
+  if (bar === undefined) return undefined;
+  const holds = (run: SourceBarRun, line: bigint) => line >= run.firstLine && (run.count === undefined || line < run.firstLine + run.count);
+  const run = runs.find((r) => r.firstNumber <= bar && holds(r, r.firstLine + bar - r.firstNumber));
+  if (run === undefined || beat > run.beatsPerBar || tick > run.ticksPerBeat) return undefined;
+  const ticksPerBar = run.beatsPerBar * run.ticksPerBeat;
+  const lineTicks = product128(run.firstLine + bar - run.firstNumber, ticksPerBar);
+  if (lineTicks === undefined) return undefined;
+  const top = product128(lineTicks + (beat - 1n) * run.ticksPerBeat + tick - 1n, run.numerator);
+  const bottom = product128(run.denominator, ticksPerBar);
+  const offset = top === undefined || bottom === undefined ? undefined : roundedQuotient(top, bottom);
+  const at = offset === undefined ? undefined : run.downbeat + offset;
+  return at !== undefined && fits64(at) ? at : undefined;
 }
 
 // MARK: Pieces

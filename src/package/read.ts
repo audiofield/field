@@ -404,11 +404,10 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
       : onSource === source && position >= sourceStart && position < sourceEnd
         ? [position - sourceStart]
         : [];
-  // A bar as a position on a source, through the song's own maps, where
-  // the stretch that plays it is on that source.
   const songBars = { tempo: new TempoMap(songTime.tempo, FLICKS_PER_SECOND), meter: new MeterMap(songTime.meter) };
   // A bar as flicks from the song's start, through the song's own maps,
-  // which hold a kept tempo ramp as the build plays it.
+  // which hold a kept tempo ramp as the build plays it. In a song of one
+  // plain addition, the song's bars are its source's.
   const barFlicks = (position: number[]): number | undefined => {
     try {
       return Math.round(songBars.tempo.ticksToSamples(songBars.meter.positionTicks(position[0]!, position[1] ?? 1, position[2] ?? 1)));
@@ -416,14 +415,12 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
       return undefined;
     }
   };
+  // A part's bar as a position on its source, counted on that source, as
+  // the Field app counts it, so a double or a cut, which renumbers the
+  // song's bars, leaves the bar on the music it named.
   const barOnSource = (position: number[], onSource: string): number | undefined => {
-    const onSong = barFlicks(position);
-    try {
-      const there = onSong !== undefined ? order!.sourcePositionAt(BigInt(onSong)) : undefined;
-      return there !== undefined && there.source === onSource ? Number(there.position) : undefined;
-    } catch {
-      return undefined;
-    }
+    const at = order?.sourceBarPosition(onSource, position);
+    return at === undefined ? undefined : Number(at);
   };
   // A notes part's length as song time from where it starts in the song,
   // through its track's tempo and meter from there, a bar at a time in the
@@ -1029,9 +1026,8 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
       sourceOf.set(id, partSource);
       const bar = data['anchor'] === 'bar' ? barPosition(data['bar']) : undefined;
       if (data['anchor'] === 'bar') onBar.add(id);
-      // In a song of several segments a bar counts through the song's
-      // tempo and meter, and the part sits on its source where that bar
-      // plays.
+      // In a song of several segments a bar counts on the part's source,
+      // and the part sits there, wherever the song plays it.
       const atBar = bar === undefined ? undefined : order === undefined ? barFlicks(bar) : barOnSource(bar, partSource);
       // A bar the song's meter doesn't have, say beat 4 after the meter
       // became 3/4, places nothing, and the part's `at` still does.
