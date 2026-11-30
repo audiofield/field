@@ -1,0 +1,147 @@
+{
+ "version": 1,
+ "name": "Native song packages",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 275,
+  "title": "Read field-cli's own keys in a song package: a track's own time, a part's pan, a tempo ramp, and a MIDI take",
+  "head": "7ea2798e6a455d5a98840bbcc4ffe496c3cf27bb",
+  "headRef": "reader-keys",
+  "base": "b423d4e220207428acec5c88368b8e0a9845a82c",
+  "baseRef": "main"
+ },
+ "overview": {
+  "summary": [
+   "A song package stores a song as separate track, part, audio, and time-record files. This change teaches the reader to retain four fields needed for features that field-cli can play but the Field app reads past. Commands that write those fields come later.",
+   "The reader now keeps a track’s local tempo and meter, a part’s pan and pan law, the song’s exact tempo ramp while its time records still match a stored hash, and MIDI-take notes pinned in the asset ledger. It also joins uninterrupted generated material across tempo changes and infers the extent of MIDI takes.",
+   "The review covers the full head. Three timing findings remain open: a one-record ramp does not move bar-anchored audio, a local meter change can crop a note, and a slow local tempo can make the reader overlook a later cut."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Terms used on this page",
+    "html": "<ul class=\"tight\"><li><b>Part:</b> a placement of audio or generated material inside a track.</li><li><b>Time record:</b> a file describing a source range, tempo, meter, cut, or repeat in the song.</li><li><b>Local time:</b> a track’s own tempo or meter, with omitted halves inherited from the song.</li><li><b>Asset ledger:</b> the model’s list of committed files and their byte counts and hashes.</li></ul>"
+   },
+   {
+    "id": "review",
+    "title": "Review and validation",
+    "html": "<ul class=\"tight\"><li><b>Verdict:</b> changes requested, with three P2 findings and one inherited delayed-take window follow-up.</li><li><b>Checks:</b> TypeScript validation and all 403 package/model tests passed, including native render checks.</li><li><b>Additional fixtures:</b> head/base comparisons exercised the public loader and build graph for each timing finding.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "contract",
+   "title": "The package extension contract",
+   "kicker": "Fields retained by field-cli while the app reads past them",
+   "intro": [
+    "Package extensions let field-cli preserve behavior that the Field app does not play. A track can carry local time, a part can carry panning, and a MIDI take can pin a notes file instead of audio. The exact song tempo map is authoritative only while its companion time-record hash still matches.",
+    "Read this contract first: the implementation must preserve these fields without letting a saved ramp override later time-record edits."
+   ],
+   "checks": [
+    {
+     "kind": "context",
+     "text": "This layer adds reader support. The existing conversion command still refuses material it cannot write; removing the old layout is separate work."
+    }
+   ],
+   "files": [
+    {
+     "path": "docs/project-model.md",
+     "note": "Documents the four extension fields and the behavior expected when field-cli reads them."
+    }
+   ]
+  },
+  {
+   "id": "reader",
+   "title": "Read fields and place material",
+   "kicker": "Effective clocks must agree with the song’s placements",
+   "intro": [
+    "The package reader turns package files into the model used by playback and validation. It now passes through local time and part panning, chooses between exact and record-derived song time, and puts MIDI notes in the asset ledger without treating them as audio.",
+    "Generated parts need an inferred extent when their package file declares no duration. The reader joins adjacent source ranges that also meet in song time, so a tempo boundary does not cut a continuous render. Its clock and extent calculations still disagree with playback in the three cases flagged below."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/time.ts",
+     "note": "Adds the shared hash calculation for an ordered collection of time-record texts.",
+     "checks": [
+      {
+       "kind": "context",
+       "text": "The reader sorts the time-record filenames and hashes their texts with a separator; a different hash makes the saved exact map stale."
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.ts",
+     "note": "Loads the extension fields and adjusts generated-part placement and inferred duration.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The affected test suite passed the case where a continuous generated part crosses a tempo change without a cut warning."
+      },
+      {
+       "kind": "flag",
+       "line": 247,
+       "text": "With one open 120 BPM time record and a retained 120→60 BPM ramp over 7680 ticks, a bar-2 audio part starts at sample 96000 rather than 110470. The one-record bar resolver still uses the steady record tempo."
+      },
+      {
+       "kind": "flag",
+       "line": 277,
+       "text": "The inferred notes length uses only the meter at the part’s start. At local 60 BPM with 4/4 changing to 16/4 after one bar, a two-bar note lasts 20 seconds but receives a 12-second cap, including release."
+      },
+      {
+       "kind": "flag",
+       "line": 541,
+       "text": "The source-extent estimate still uses song tempos. A 32-second note at local 60 BPM in a 120 BPM song is bounded at 20 seconds, so a removal at 25–26 seconds is ineffective and the open-ended generated clip plays through it."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "tests",
+   "title": "Exercise package files directly",
+   "kicker": "Reader fixtures cover the added keys and repaired common cases",
+   "intro": [
+    "The new tests write package files directly, then inspect the loaded model or check diagnostics. They cover local time, part pan laws, stale-ramp fallback, MIDI ledger pins, MIDI placement after a tempo change, a slower local tempo, and continuous generated material across adjacent tempo segments.",
+    "These cases pass, but they do not cover the three combinations flagged in the reader. The review used separate temporary fixtures to compare those combinations with the exact base."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "Ran pnpm typecheck and pnpm vitest run src/package src/model. All 403 tests passed with a native daemon built from source inputs identical to this head; the first run without that binary had unavailable-render failures."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/package/read.test.ts",
+     "note": "Adds direct package fixtures for each extension and the generated-length regressions.",
+     "collapsed": true
+    }
+   ]
+  },
+  {
+   "id": "plan",
+   "title": "Record the next package boundary",
+   "kicker": "Reader support precedes package-native writers",
+   "intro": [
+    "The song-packages plan records the decision to retire the old one-file-per-track layout and its conversion command. This pull request keeps the reader half of the extensions needed for later commands that edit package files in place.",
+    "The plan remains in progress. Its new reader-extension section describes local time, part panning, guarded exact time, and MIDI takes; the old-layout removal is carried by the next layer."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "Projector’s project check passed; the plan’s status and priority did not change."
+    }
+   ],
+   "files": [
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Adds sections 9.12 and 9.13 describing the old-layout decision and the reader-only extension scope.",
+     "collapsed": true
+    }
+   ]
+  }
+ ]
+}
