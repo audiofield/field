@@ -1,0 +1,133 @@
+{
+ "version": 1,
+ "name": "Package mix editing",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 269,
+  "title": "Edit a song package's mix in field ui, in the files the Field app keeps it in",
+  "head": "1d97bbc7b141cbc9d17137e1e5a51019eead284e",
+  "headRef": "ui-package-mix",
+  "base": "8d12d927ec9032dbe5c9dde6e542675aedeb8466",
+  "baseRef": "main"
+ },
+ "overview": {
+  "summary": [
+   "A song package stores each lane and insert in its own YAML file so the Field app can share edits across devices. The CLI already plays these packages, but its web UI refuses every edit. This change lets you adjust a lane's level, pan, and mute, and add, edit, or remove supported effects in their original files.",
+   "The loader now remembers the file behind each editable item and fingerprints each track folder's YAML for stale-view checks. The server updates one file, reloads the project to check the result, and restores the original bytes if the write adds an error. Clip timing, EQ settings, level inserts, and hosted plugin settings remain outside this change."
+  ],
+  "cards": [
+   {
+    "id": "review",
+    "title": "One stale-lane case remains",
+    "html": "<p>Append order and inline-comment preservation are fixed. The existing stale-gesture finding remains open: removing a child track folder changes its parent's resolved lane indexes without changing the parent folder's fingerprint. A gesture from the earlier view can then edit a different lane.</p>"
+   },
+   {
+    "id": "validation",
+    "title": "Validation performed",
+    "html": "<p>All 441 focused tests, CLI and UI builds, typecheck, and plan validation pass. A real WebSocket session verifies the fixed append order and stale insert-removal refusal. It also reproduces the remaining stale lane edit after a child folder disappears. A YAML round trip verifies that scalar inline comments survive.</p>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "sources",
+   "title": "Keep the file behind each item",
+   "kicker": "Provenance survives the package-to-track translation",
+   "intro": [
+    "The package reader presents the rest of the CLI with ordinary tracks, even though the package stores a lane or effect in a separate file. It now keeps an origin alongside each input and insert: its original package path and, for inserts, the kind of settings that file holds.",
+    "The loaded song exposes these origins by track name. Each track also carries the combined YAML content of its folder, so the existing snapshot hash changes when those files change. Derived audio clips and master-section effects have no single editable source, so their positions carry no origin."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "Traced origin indexes through lane sorting, insert conversion, and appended cable receives. The package tests pass with the added provenance."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/package/read.ts",
+     "note": "Record lane paths and insert kinds, and combine each track folder's YAML as a fingerprint."
+    },
+    {
+     "path": "src/model/project.ts",
+     "note": "Expose origins by track name and fingerprint each track folder for the view hash."
+    },
+    {
+     "path": "src/package/read.test.ts",
+     "note": "Check the package version without requiring its metadata to contain only that field.",
+     "collapsed": true
+    }
+   ]
+  },
+  {
+   "id": "writes",
+   "title": "Edit one package file",
+   "kicker": "Shared validation and writers preserve surrounding YAML",
+   "intro": [
+    "Lane edits set or remove level, pan, and mute keys in the lane file. Supported effect edits validate only the settings the gesture sends, then write those keys in the effect file. Removing an insert deletes its file.",
+    "The shared insert writer also chooses a position before the lane's fader and pan when an effect is appended. This keeps the app's chain order aligned with the CLI, which applies the lane level after the track."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/ui-edits.ts",
+     "note": "Share fresh effect settings and schema validation with package edits."
+    },
+    {
+     "path": "src/package/edit.ts",
+     "note": "Add lane/effect edit and removal helpers, and bound an appended position by lane controls.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The prior scalar-comment reproduction now retains # keep the vocal dry after changing mix to 0.5. Lane edits use the same scalar-preserving helper."
+      }
+     ]
+    },
+    {
+     "path": "src/package/edit.test.ts",
+     "note": "Exercise source provenance, minimal YAML edits, comments, fingerprint changes, removal, and insertion before lane controls.",
+     "collapsed": true
+    }
+   ]
+  },
+  {
+   "id": "ui",
+   "title": "Route mix gestures into the package",
+   "kicker": "The WebSocket handler selects package edits before track-file edits",
+   "intro": [
+    "The web UI sends a file path, an item index, and a hash of the snapshot it displayed. The server resolves package origins first and checks the current track-folder fingerprint before editing. A successful write broadcasts a fresh snapshot.",
+    "Unsupported package gestures return a specific refusal. A write that adds a diagnostic restores the saved file content; existing project errors do not block an otherwise valid mix edit."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/ui.ts",
+     "note": "Route package lane and insert operations through the new source map and checked write path.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 556,
+       "text": "The guard still misses lane-index changes caused outside the parent folder. In a package with Bass then Keys, removing Bass's folder while the parent lane records remain leaves the master fingerprint unchanged and moves Keys to index 0. A real WebSocket gesture from the old Bass view then writes Keys's gain. Include resolved lane identity/order in the fingerprint or address the source by stable identity."
+      },
+      {
+       "kind": "verify",
+       "line": 768,
+       "text": "Adding Freeverb to Hall at position 2 and Limit at position 3 now writes position 4 and plays Hall, Limit, Freeverb. Repeating a stale insert-removal request is refused after the first removal."
+      }
+     ]
+    },
+    {
+     "path": "docs/project-model.md",
+     "note": "Describe supported package mix gestures and the edits that still refuse.",
+     "collapsed": true
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Record package mix editing in the in-progress plan while leaving clip edits and other remaining work explicit.",
+     "collapsed": true
+    }
+   ]
+  }
+ ]
+}
