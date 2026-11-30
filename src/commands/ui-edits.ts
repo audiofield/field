@@ -2,7 +2,6 @@ import { type Document, isNode, isSeq, parseDocument } from 'yaml';
 import { z } from 'zod';
 import { placedWindow } from '../generators/stem.js';
 import {
-  eqBandSchema,
   eqParams,
   hallParams,
   limitParams,
@@ -14,15 +13,17 @@ import type { InputEntry } from '../schema/index.js';
 import type { MeterMap, TempoMap } from '../time/tempo.js';
 import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
 
-// The socket's file edits, as pure text → text functions. `field ui` is
-// the most write-capable thing in the CLI — five ops that change bytes
-// in files the author also edits by hand — and every defect this
-// surface has produced was the same shape: a write that was *almost*
-// what a person would have typed, invisible to a typecheck and to a
-// build. Pure functions over document text are the form a test can
-// hold to that standard: write, read back, compare bytes (#163
-// review). ui.ts keeps what genuinely needs the server — resolution,
-// stale-hash guards, the daemon — and calls down into here.
+// The socket's clip edits, as pure text → text functions, and the
+// checks its insert edits make. `field ui` is the most write-capable
+// thing in the CLI — ops that change bytes in files the author also
+// edits by hand — and every defect this surface has produced was the
+// same shape: a write that was *almost* what a person would have typed,
+// invisible to a typecheck and to a build. Pure functions over document
+// text are the form a test can hold to that standard: write, read back,
+// compare bytes (#163 review). ui-package.ts runs a song package's clip
+// through these as a one-entry `inputs:` list, and ui.ts keeps what
+// genuinely needs the server — resolution, stale-hash guards, the
+// daemon.
 
 export type EditOutcome =
   | { ok: true; text: string }
@@ -99,20 +100,6 @@ function durationSpeller(doc: Document, meter: MeterMap, source: number, musical
 function windowAdvance(parsed: InputEntry, units: number, start: number, tempo: TempoMap): number {
   if (parsed.anchor === 'absolute') return units;
   return Math.round(tempo.ticksToSamples(parsed.at + units)) - Math.round(start);
-}
-
-// One placement edit: set or clear gain_db / pan / mute on an input
-// entry. Defaults stay implicit: writing `mute: false` or `pan: 0` onto
-// an entry that never spelled them would churn the file.
-export function applyEdit(raw: string, entry: number, set: Record<string, unknown>): EditOutcome {
-  const doc = parseDocument(raw);
-  for (const [key, value] of Object.entries(set)) {
-    const isDefault = (key === 'mute' && value === false) || (key !== 'mute' && value === 0);
-    if (isDefault) doc.deleteIn(['inputs', entry, key]);
-    else doc.setIn(['inputs', entry, key], value);
-  }
-  canonicalizeDocument(doc, trackOrder);
-  return { ok: true, text: stringifyDocument(doc) };
 }
 
 // Move a placement by a delta in session samples. The delta is
@@ -352,14 +339,11 @@ const effectDefaults: Record<EffectName, Record<string, unknown>> = {
   plate: z.strictObject(plateParams).parse({}),
   hall: z.strictObject(hallParams).parse({}),
 };
-const bandDefaults = eqBandSchema.omit({ type: true, frequency: true }).parse({});
 
-// Append an insert in its minimal spelling: parameters stay implicit at
-// their defaults, as a person would write it. The eq arrives as the
-// Fyra channel layout — the fixed homes a hand reaches for — flat, so
-// adding it changes nothing until a band moves.
-// A new insert of an effect in its minimal spelling, as applyInsertAdd
-// writes it, for a song package's chain as for a track file's.
+// A new insert of an effect in its minimal spelling: parameters stay
+// implicit at their defaults, as a person would write it. The eq arrives
+// as the Fyra channel layout — the fixed homes a hand reaches for — flat,
+// so adding it changes nothing until a band moves.
 export function freshInsert(effect: EffectName): Record<string, unknown> {
   return effect === 'eq'
       ? {
@@ -376,19 +360,10 @@ export function freshInsert(effect: EffectName): Record<string, unknown> {
       : { effect };
 }
 
-export function applyInsertAdd(raw: string, effect: EffectName): EditOutcome {
-  const doc = parseDocument(raw);
-  const fresh = freshInsert(effect);
-  if (doc.getIn(['inserts']) === undefined) doc.setIn(['inserts'], doc.createNode([fresh]));
-  else doc.addIn(['inserts'], doc.createNode(fresh));
-  canonicalizeDocument(doc, trackOrder);
-  return { ok: true, text: stringifyDocument(doc) };
-}
-
 // An insert edit's parameters checked against its effect's schema: the
 // keys the gesture set, validated, and the effect's defaults, which a
-// key set back to is left out. A song package's insert file takes these
-// as a track file's insert does.
+// key set back to is left out, as the song package's insert file takes
+// them.
 export function checkInsertEdit(
   effect: string,
   set: Record<string, unknown>,
@@ -398,66 +373,4 @@ export function checkInsertEdit(
   if (!parsed.success) return { ok: false, message: `bad ${effect} parameters` };
   const validated = parsed.data as Record<string, unknown>;
   return { ok: true, values: Object.fromEntries(Object.keys(set).map((k) => [k, validated[k]])), defaults: effectDefaults[effect as EffectName] };
-}
-
-// Edit one insert's parameters. The effect is read from the document
-// itself; a hosted plugin's parameters belong to its own editor window
-// (plugin-hosting.md §5 chunk 3), not to this module.
-export function applyInsertEdit(raw: string, entry: number, set: Record<string, unknown>): EditOutcome {
-  const doc = parseDocument(raw);
-  if (doc.getIn(['inserts', entry]) === undefined) {
-    return { ok: false, message: `no insert ${entry} — refreshed`, refresh: true };
-  }
-  const effect = doc.getIn(['inserts', entry, 'effect']);
-  if (typeof effect !== 'string' || !(effect in effectParamSchemas)) {
-    return { ok: false, message: 'plugin inserts are read-only here' };
-  }
-  const parsed = effectParamSchemas[effect as EffectName].safeParse(set);
-  if (!parsed.success) {
-    return { ok: false, message: `bad ${effect} parameters` };
-  }
-  const defaults = effectDefaults[effect as EffectName];
-  // The keys the gesture sent, and only those: `.partial()` still fills
-  // every field's default, so parsed.data carries values for keys the
-  // client never touched, and writing those would reset what the file
-  // holds. The parse validates; `set` says what changes.
-  const validated = parsed.data as Record<string, unknown>;
-  for (const key of Object.keys(set)) {
-    const value = validated[key];
-    if (key === 'bands' && Array.isArray(value)) {
-      // Bands re-spelled minimally: per-band defaults stay implicit,
-      // so an untouched band keeps the two fields its author wrote.
-      const minimal = value.map((b) => {
-        const band: Record<string, unknown> = { type: b.type, frequency: b.frequency };
-        if (b.gain_db !== undefined && b.gain_db !== bandDefaults.gain_db) band['gain_db'] = b.gain_db;
-        if (b.bandwidth !== undefined && b.bandwidth !== bandDefaults.bandwidth) {
-          band['bandwidth'] = b.bandwidth;
-        }
-        return band;
-      });
-      doc.setIn(['inserts', entry, 'bands'], doc.createNode(minimal));
-    } else if (JSON.stringify(value) === JSON.stringify(defaults[key])) {
-      doc.deleteIn(['inserts', entry, key]);
-    } else {
-      doc.setIn(['inserts', entry, key], value);
-    }
-  }
-  canonicalizeDocument(doc, trackOrder);
-  return { ok: true, text: stringifyDocument(doc) };
-}
-
-// Remove an insert. An emptied chain loses its key: `inserts: []` is
-// not something a person leaves behind.
-export function applyInsertRemove(raw: string, entry: number): EditOutcome {
-  const doc = parseDocument(raw);
-  if (doc.getIn(['inserts', entry]) === undefined) {
-    return { ok: false, message: `no insert ${entry} — refreshed`, refresh: true };
-  }
-  doc.deleteIn(['inserts', entry]);
-  const chain = doc.getIn(['inserts']);
-  if (chain !== undefined && typeof chain === 'object' && (chain as { items?: unknown[] }).items?.length === 0) {
-    doc.deleteIn(['inserts']);
-  }
-  canonicalizeDocument(doc, trackOrder);
-  return { ok: true, text: stringifyDocument(doc) };
 }

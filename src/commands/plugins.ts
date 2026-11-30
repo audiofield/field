@@ -1,13 +1,13 @@
 // field plugins — the hosting inventory verbs (plugin-hosting.md
 // chunk 1): `scan` asks the daemon what is installed, `list` prints it,
-// and `pin` writes identities back into track files — the
+// and `pin` writes identities back into insert files — the
 // you-write-the-name, the-tool-writes-the-id split of decision 2.
 // `field check` calls the same pin routine when a scan exists, so the
 // first check after authoring `- plugin: <name>` is what pins it.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseDocument, isMap, isSeq, type YAMLMap } from 'yaml';
+import { parseDocument, isMap, type YAMLMap } from 'yaml';
 
 import {
   findInstalled,
@@ -17,8 +17,6 @@ import {
   type PluginInventory,
 } from '../audio/plugins.js';
 import { loadProject, type LoadedProject } from '../model/project.js';
-import { trackOrder } from '../schema/index.js';
-import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
 import { documentText } from '../package/write.js';
 
 export function scanCommand(root: string): void {
@@ -209,34 +207,17 @@ export function pinProject(
       if (!track.data.inserts.some((insert) => 'plugin' in insert)) continue;
 
       // A song package keeps each insert in a file of its own under
-      // tracks/<track>/inserts/, which holds a hosted insert's lines as
-      // a track file's `inserts:` item does, so each pins in its own
-      // file (song-packages.md §9.16).
-      if (song.package !== undefined) {
-        const origins = song.package.origins?.get(track.data.name)?.inserts ?? [];
-        track.data.inserts.forEach((insert, i) => {
-          const origin = origins[i];
-          if (!('plugin' in insert) || origin === undefined || origin.kind !== 'field') return;
-          const file = `${song.dir}/${origin.file}`;
-          const path = join(project.root, file);
-          const doc = parseDocument(readFileSync(path, 'utf8'));
-          if (isMap(doc.contents) && pinItem(doc.contents, file)) writeFileSync(path, documentText(doc));
-        });
-        continue;
-      }
-
-      const path = join(project.root, track.path);
-      const doc = parseDocument(readFileSync(path, 'utf8'));
-      const inserts = doc.getIn(['inserts']);
-      if (!isSeq(inserts)) continue;
-      let changed = false;
-      for (const item of inserts.items) {
-        if (isMap(item) && pinItem(item, track.path)) changed = true;
-      }
-      if (changed) {
-        canonicalizeDocument(doc, trackOrder);
-        writeFileSync(path, stringifyDocument(doc));
-      }
+      // tracks/<track>/inserts/, which holds a hosted insert's lines, so
+      // each pins in its own file (song-packages.md §9.16).
+      const origins = song.package?.origins?.get(track.data.name)?.inserts ?? [];
+      track.data.inserts.forEach((insert, i) => {
+        const origin = origins[i];
+        if (!('plugin' in insert) || origin === undefined || origin.kind !== 'field') return;
+        const file = `${song.dir}/${origin.file}`;
+        const path = join(project.root, file);
+        const doc = parseDocument(readFileSync(path, 'utf8'));
+        if (isMap(doc.contents) && pinItem(doc.contents, file)) writeFileSync(path, documentText(doc));
+      });
     }
   }
   return { edits, problems };

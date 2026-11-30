@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { PluginInfo } from '../audio/plugins.js';
-import { createSong, scaffoldSong } from './create.js';
+import { createSong } from './create.js';
 import { init } from './init.js';
 import { addInsert, chooserItems, positionLabels } from './insert.js';
 import { packageChain } from '../package/edit.js';
@@ -42,14 +42,6 @@ describe('field insert add', () => {
   // The lead's chain, in order, each insert's file as it stands.
   const chain = (): string[] =>
     packageChain(pkg(), 'lead').map((r) => readFileSync(join(pkg(), 'tracks/lead/inserts', `${r.id}.yaml`), 'utf8'));
-
-  // opener as a song directory, for what only a track file does: backfill
-  // the ids of a chain's incumbents, which a package's chain refuses.
-  const lead = (): string => join(root, 'songs/opener/tracks/lead.yaml');
-  const directoryOpener = (): void => {
-    rmSync(pkg(), { recursive: true });
-    scaffoldSong(root, 'opener');
-  };
 
   beforeEach(() => {
     root = mkdtempSync(join(tmpdir(), 'field-insert-add-'));
@@ -183,51 +175,20 @@ describe('field insert add', () => {
     expect(chain()).toEqual([expect.stringContaining('plugin: Alpha'), expect.stringContaining('plugin: Zeta')]);
   });
 
-  it('prompts ids for the whole identity group and discloses the backfill', async () => {
-    directoryOpener();
-    writeFileSync(
-      lead(),
-      ['name: lead', 'inserts:', '  - plugin: Verbatron', '    au: aufx/vrbt/test', '    version: 2.1.0', ''].join('\n'),
-    );
-    writeInventory([entry('Verbatron', 'au', 'aufx/vrbt/test')]);
-    const asked: string[] = [];
-    const answers = ['crush', 'slap'];
-    const outcome = await addInsert(root, 'lead', {
-      plugin: 'Verbatron',
-      hooks: {
-        askId: (prompt) => {
-          asked.push(prompt);
-          return Promise.resolve(answers.shift());
-        },
-      },
-    });
-    expect(asked).toHaveLength(2);
-    expect(asked[0]).toMatch(/existing "Verbatron" at position 1/);
-    expect(outcome.backfilled).toEqual(['crush']);
-    expect(outcome.handle).toBe('slap');
-    const text = readFileSync(lead(), 'utf8');
-    expect(text).toContain('id: crush');
-    expect(text).toContain('id: slap');
-  });
-
-  it('treats an unpinned incumbent as the same plugin (minjudd on #155)', async () => {
+  it('refuses a plugin the chain holds until each instance has an id, an unpinned one included (minjudd on #155)', async () => {
     // The group that needs handles is the one check builds *after*
     // pinBeforeCheck pins the incumbent — matching only the identity
-    // let a hand-authored `- plugin: X` slip past, and the command
-    // wrote exactly the file §2 promises it will not.
-    directoryOpener();
-    writeFileSync(lead(), ['name: lead', 'inserts:', '  - plugin: Verbatron', ''].join('\n'));
+    // would let a hand-authored `- plugin: X` slip past, and the command
+    // would write exactly the file §2 promises it will not. A package's
+    // chain asks for nothing: each incumbent's id goes in its own file.
     writeInventory([entry('Verbatron', 'au', 'aufx/vrbt/test')]);
-    const answers = ['crush', 'slap'];
-    const outcome = await addInsert(root, 'lead', {
-      plugin: 'Verbatron',
-      hooks: { askId: () => Promise.resolve(answers.shift()) },
-    });
-    expect(outcome.backfilled).toEqual(['crush']);
-    expect(outcome.handle).toBe('slap');
-    const text = readFileSync(lead(), 'utf8');
-    expect(text).toContain('id: crush');
-    expect(text).toContain('id: slap');
+    for (const incumbent of [['  - plugin: Verbatron', '    au: aufx/vrbt/test', '    version: 2.1.0'], ['  - plugin: Verbatron']]) {
+      writeCompactSong(root, 'opener', { tracks: { lead: ['name: lead', 'inserts:', ...incumbent] } }, { allowErrors: true });
+      await expect(addInsert(root, 'lead', { plugin: 'Verbatron', id: 'slap' })).rejects.toThrow(
+        /give each existing one an `id:` in its file/,
+      );
+      expect(chain()).toHaveLength(1);
+    }
   });
 
   it('refuses the duplicate case without a TTY, and takes --id when incumbents are id-ed', async () => {

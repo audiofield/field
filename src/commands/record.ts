@@ -23,8 +23,9 @@ import {
 // which stops and finalizes, matching `field play`'s muscle memory — or
 // until the take ends from elsewhere (`field transport stop`, the bed
 // running out). The daemon writes the take into `.field/recording/<id>/`
-// and this command lands it (land.ts): bytes into `audio/<node>/`, the
-// ledger row, the `takes.yaml` row, chosen.
+// and this command lands it in the song package (land.ts): an audio take
+// as audio of its own on its track, a MIDI take as notes and a
+// `takes.yaml` row in `audio/<node>/`, chosen.
 //
 // Musical time stays CLI-side (playback.md §3.6): `--at` projects
 // through the bed's tempo map here and the daemon receives a sample.

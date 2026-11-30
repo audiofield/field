@@ -1,15 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { InputEntry } from '../schema/index.js';
 import { MeterMap, TempoMap } from '../time/tempo.js';
-import {
-  applyEdit,
-  applyInsertAdd,
-  applyInsertEdit,
-  applyInsertRemove,
-  applyMove,
-  applySplit,
-  applyStretch,
-} from './ui-edits.js';
+import { applyMove, applySplit, applyStretch, checkInsertEdit, freshInsert } from './ui-edits.js';
 
 // The socket's writes land in files the author also edits by hand, so
 // the standard is not "does it parse" but "is it what a person would
@@ -35,25 +27,6 @@ const full = (over: Record<string, unknown>) =>
     gain_db: 0, pan: 0, mute: false, fade_in: 0, fade_out: 0,
     ...over,
   }) as unknown as InputEntry;
-
-describe('placement edits', () => {
-  it('writes a set value and deletes a default, leaving the file minimal', () => {
-    const raw = track(['name: master', 'inputs:', '  - track: bass']);
-    const on = applyEdit(raw, 0, { mute: true });
-    if (!on.ok) throw new Error(on.message);
-    expect(on.text).toContain('mute: true');
-    const off = applyEdit(on.text, 0, { mute: false });
-    if (!off.ok) throw new Error(off.message);
-    expect(off.text).toBe(raw); // byte-identical: the default never lands
-  });
-
-  it('keeps the comment on a line it edits', () => {
-    const raw = track(['name: master', 'inputs:', '  - track: bass', '    gain_db: -2 # trimmed for the vocal']);
-    const result = applyEdit(raw, 0, { gain_db: -3 });
-    if (!result.ok) throw new Error(result.message);
-    expect(result.text).toContain('gain_db: -3 # trimmed for the vocal');
-  });
-});
 
 describe('placement moves', () => {
   const entry = (at: number) => ({ track: 'hats', at, anchor: 'musical' }) as InputEntry;
@@ -360,121 +333,27 @@ describe('placement stretches', () => {
 });
 
 describe('insert ops', () => {
-  it('adds an effect in its minimal spelling', () => {
-    const raw = track(['name: bass', 'inputs:', '  - audio: bass']);
-    const result = applyInsertAdd(raw, 'limit');
-    if (!result.ok) throw new Error(result.message);
-    expect(result.text).toContain('inserts:\n  - effect: limit\n');
-    expect(result.text).not.toContain('ceiling_db'); // defaults stay implicit
+  it('makes an effect in its minimal spelling', () => {
+    expect(freshInsert('limit')).toEqual({ effect: 'limit' }); // defaults stay implicit
   });
 
-  it('adds the eq as the Fyra layout, flat and minimal', () => {
-    const raw = track(['name: bass', 'inputs:', '  - audio: bass']);
-    const result = applyInsertAdd(raw, 'eq');
-    if (!result.ok) throw new Error(result.message);
-    expect(result.text.match(/frequency:/g)).toHaveLength(6);
-    expect(result.text).not.toContain('gain_db'); // flat: no band moved yet
-    expect(result.text).not.toContain('bandwidth');
+  it('makes the eq as the Fyra layout, flat and minimal', () => {
+    const eq = freshInsert('eq') as { bands: Record<string, unknown>[] };
+    expect(eq.bands).toHaveLength(6);
+    expect(eq.bands.every((b) => !('gain_db' in b) && !('bandwidth' in b))).toBe(true); // flat: no band moved yet
   });
 
-  it('appends to an existing chain rather than replacing it', () => {
-    const raw = track(['name: bass', 'inserts:', '  - effect: limit', 'inputs:', '  - audio: bass']);
-    const result = applyInsertAdd(raw, 'freeverb');
-    if (!result.ok) throw new Error(result.message);
-    expect(result.text.indexOf('effect: limit')).toBeLessThan(result.text.indexOf('effect: freeverb'));
-  });
-
-  it('writes an off-default parameter and deletes one set back to default', () => {
-    const raw = track(['name: bass', 'inserts:', '  - effect: freeverb', 'inputs:', '  - audio: bass']);
-    const wet = applyInsertEdit(raw, 0, { mix: 0.5 });
-    if (!wet.ok) throw new Error(wet.message);
-    expect(wet.text).toContain('mix: 0.5');
-    const dry = applyInsertEdit(wet.text, 0, { mix: 0.3 }); // 0.3 is the schema default
-    if (!dry.ok) throw new Error(dry.message);
-    expect(dry.text).toBe(raw);
-  });
-
-  it('changes only the parameter it was sent, leaving the authored ones alone', () => {
+  it('keeps only the parameter it was sent, with the defaults a key set back to is left out by', () => {
     // The schema fills every default it was not sent; only the keys the
     // gesture set may change.
-    const raw = track([
-      'name: room',
-      'inserts:',
-      '  - effect: freeverb',
-      '    decay: 1.2',
-      '    predelay_ms: 10',
-      '    damping: 0.7',
-      'inputs:',
-      '  - audio: bass',
-    ]);
-    const result = applyInsertEdit(raw, 0, { mix: 0.9 });
-    if (!result.ok) throw new Error(result.message);
-    expect(result.text).toBe(
-      track([
-        'name: room',
-        'inserts:',
-        '  - effect: freeverb',
-        '    mix: 0.9',
-        '    decay: 1.2',
-        '    predelay_ms: 10',
-        '    damping: 0.7',
-        'inputs:',
-        '  - audio: bass',
-      ]),
-    );
-    // A band drag sends only `bands`; an authored `normalize: false` stays.
-    const eq = track([
-      'name: room',
-      'inserts:',
-      '  - effect: eq',
-      '    bands:',
-      '      - type: bell',
-      '        frequency: 500',
-      '    normalize: false',
-      'inputs:',
-      '  - audio: bass',
-    ]);
-    const banded = applyInsertEdit(eq, 0, { bands: [{ type: 'bell', frequency: 600 }] });
-    if (!banded.ok) throw new Error(banded.message);
-    expect(banded.text).toContain('normalize: false');
-    expect(banded.text).toContain('frequency: 600');
+    const checked = checkInsertEdit('freeverb', { mix: 0.9 });
+    if (!checked.ok) throw new Error(checked.message);
+    expect(checked.values).toEqual({ mix: 0.9 });
+    expect(checked.defaults['mix']).toBe(0.3); // 0.3 is the schema default
   });
 
-  it('re-spells bands minimally with defaults derived from the schema', () => {
-    const raw = track([
-      'name: bass',
-      'inserts:',
-      '  - effect: eq',
-      '    bands:',
-      '      - type: bell',
-      '        frequency: 220',
-      'inputs:',
-      '  - audio: bass',
-    ]);
-    const boosted = applyInsertEdit(raw, 0, {
-      bands: [{ type: 'bell', frequency: 220, gain_db: 4, bandwidth: 2 }],
-    });
-    if (!boosted.ok) throw new Error(boosted.message);
-    expect(boosted.text).toContain('gain_db: 4');
-    expect(boosted.text).not.toContain('bandwidth'); // 2 is the band default
-    const flat = applyInsertEdit(boosted.text, 0, {
-      bands: [{ type: 'bell', frequency: 220, gain_db: 0, bandwidth: 2 }],
-    });
-    if (!flat.ok) throw new Error(flat.message);
-    expect(flat.text).toBe(raw);
-  });
-
-  it('rejects a parameter the schema would refuse', () => {
-    const raw = track(['name: bass', 'inserts:', '  - effect: freeverb', 'inputs:', '  - audio: bass']);
-    const result = applyInsertEdit(raw, 0, { mix: 2 });
-    expect(result.ok).toBe(false);
-  });
-
-  it('removes an insert, and the emptied chain loses its key', () => {
-    const raw = track(['name: bass', 'inserts:', '  - effect: limit', 'inputs:', '  - audio: bass']);
-    const result = applyInsertRemove(raw, 0);
-    if (!result.ok) throw new Error(result.message);
-    expect(result.text).not.toContain('inserts');
-    expect(result.text).toBe(track(['name: bass', 'inputs:', '  - audio: bass']));
+  it('rejects a parameter the schema would refuse, and a plugin', () => {
+    expect(checkInsertEdit('freeverb', { mix: 2 })).toEqual({ ok: false, message: 'bad freeverb parameters' });
+    expect(checkInsertEdit('ValhallaRoom', { mix: 0.5 })).toEqual({ ok: false, message: 'plugin inserts are read-only here' });
   });
 });

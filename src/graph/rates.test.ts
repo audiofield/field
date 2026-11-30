@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createSong, scaffoldSong } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { buildLabels, explainLabel, queryDeps } from '../commands/build.js';
@@ -47,17 +47,6 @@ const texts = (): CompactTexts => ({ ...(song !== undefined ? { song } : {}), tr
 function writeTrack(name: string, body: string[]): void {
   tracks[name] = body;
   writeCompactSong(root, 'creek', texts());
-}
-
-// The song in the one-file-per-track layout, songs/creek/, for what a
-// package can't hold: it replaces the package, and oldTrack writes its
-// track files.
-function oldLayout(): void {
-  rmSync(join(root, 'songs/creek.field'), { recursive: true, force: true });
-  scaffoldSong(root, 'creek');
-}
-function oldTrack(name: string, body: string[]): void {
-  writeFileSync(join(root, `songs/creek/tracks/${name}.yaml`), [`name: ${name}`, ...body, ''].join('\n'));
 }
 
 // The song's diagnostics with this track, read in memory, for a value a
@@ -194,23 +183,20 @@ describe('conversion at the edge (decision 4)', () => {
     ]);
   });
 
-  it('reads the rate from the file when the ledger predates the facts', async () => {
-    // A flat ledger row without WAV facts is still valid (multi-rate.md
-    // decision 5 records all-or-none); the edge then answers from the
-    // header itself. Killing the header fallback leaves this stem
-    // unconverted and the build refuses at execute.
-    // A package's ledger row is its audio's audio.yaml, which always
-    // holds the file's facts, so a ledger without them is the
-    // one-file-per-track layout's.
-    oldLayout();
+  it('reads the rate from the file when its record is missing the facts', async () => {
+    // A record without WAV facts, such as one edited by hand, still
+    // plays: the edge then answers from the header itself. Killing the
+    // header fallback leaves this stem unconverted and the build refuses
+    // at execute.
     await importTone('pad', 44100);
-    const ledger = join(root, 'songs/creek/assets.yaml');
-    const stripped = readFileSync(ledger, 'utf8')
+    writeTrack('bed', ['inputs:', '  - audio: pad', '    anchor: absolute', '    at: 0']);
+    const record = join(root, 'songs/creek.field/audio/pad/audio.yaml');
+    const stripped = readFileSync(record, 'utf8')
       .split('\n')
-      .filter((l) => !/^\s+(sample_rate|bit_depth|channels|frames):/.test(l))
+      .filter((l) => !/^(sample_rate|bit_depth|channels|frames):/.test(l))
       .join('\n');
-    writeFileSync(ledger, stripped);
-    oldTrack('bed', ['inputs:', '  - audio: pad', '    anchor: absolute', '    at: 0']);
+    expect(stripped).not.toBe(readFileSync(record, 'utf8'));
+    writeFileSync(record, stripped);
     expect(queryDeps(root, 'deps(//songs/creek/track:bed)')).toContain(
       '//songs/creek/convert:pad-48000',
     );
@@ -278,27 +264,6 @@ describe('conversion at the edge (decision 4)', () => {
     const clips = explained.parameters!['clips'] as { read_offset: number }[];
     // (44100 − −2205) × 48000/44100 = 46305 × 48000/44100 = 50400.
     expect(clips[0]!.read_offset).toBe(50400);
-  });
-
-  it('scales a looping clip\'s read offset the same way', async () => {
-    // A package's loop can't hold a file at another rate than its track's.
-    oldLayout();
-    await importTone('pad', 44100, 2);
-    oldTrack('bed', [
-      'inputs:',
-      '  - audio: pad',
-      '    anchor: absolute',
-      '    at: 0',
-      '    duration: 9600',
-      '    source_offset: 22050',
-      '    loop:',
-      '      enabled: true',
-      '      every: 4800',
-    ]);
-    const explained = await explainLabel(root, '//songs/creek/track:bed');
-    const clips = explained.parameters!['clips'] as { read_offset: number }[];
-    expect(clips.length).toBeGreaterThan(1);
-    for (const clip of clips) expect(clip.read_offset).toBe(24000); // 22050 × 48000/44100
   });
 
   it('demands loop.every across a rate boundary', async () => {

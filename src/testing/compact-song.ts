@@ -3,21 +3,36 @@ import { dirname, join, posix } from 'node:path';
 import { parse, parseDocument } from 'yaml';
 import { SONG_OUTPUT_NAME } from '../labels.js';
 import {
-  compactFill,
   diagnosticErrors,
   diskSource,
   emptySong,
   formatDiagnostic,
+  loadSongFile,
   projectContext,
   readSong,
   SESSION_EXTENSION,
   validateProject,
+  type LoadedFile,
   type LoadedProject,
   type LoadedSong,
+  type SongFill,
   type SongSource,
 } from '../model/project.js';
 import { packageVersion, readPackage } from '../package/read.js';
 import { packageFiles, yamlText } from '../package/write.js';
+import {
+  assetsFileOrder,
+  assetsFileSchema,
+  MARKERS_FILENAME,
+  markersFileOrder,
+  markersFileSchema,
+  songOrder,
+  songSchema,
+  trackOrder,
+  trackSchema,
+  type Song,
+  type Track,
+} from '../schema/index.js';
 
 // A test's song, written in the compact one-file-per-track YAML and kept
 // as a song package, songs/<name>.field/, through the writer field-cli
@@ -77,7 +92,7 @@ export function writeCompactSong(root: string, name: string, texts: CompactTexts
       else writeFileSync(abs, was);
     }
   };
-  let loaded: { project: LoadedProject; song: LoadedSong; files: Map<string, string> };
+  let loaded: { project: LoadedProject; song: LoadedSong; files: Map<string, string>; drop: string[] };
   try {
     for (const [path, content] of Object.entries(texts.files ?? {})) {
       if (!Buffer.isBuffer(content)) continue;
@@ -89,12 +104,12 @@ export function writeCompactSong(root: string, name: string, texts: CompactTexts
     const { project, song, parseErrors } = load(root, name, texts);
     const errors = opts.allowErrors ? parseErrors : diagnosticErrors(project.diagnostics);
     if (errors.length > 0) throw new Error(`${song.dir} doesn't load:\n${errors.map(formatDiagnostic).join('\n')}`);
-    loaded = { project, song, files: packageFiles(project, song).files };
+    loaded = { project, song, ...packageFiles(project, song) };
   } catch (err) {
     putBack();
     throw err;
   }
-  const { project, song, files } = loaded;
+  const { project, song, files, drop } = loaded;
 
   const dir = join(project.root, song.dir);
   for (const path of ['song.yaml', 'app.yaml', 'time', 'tracks', 'comps', 'markers']) {
@@ -110,7 +125,12 @@ export function writeCompactSong(root: string, name: string, texts: CompactTexts
     writeFileSync(join(dir, path), content);
   };
   for (const [path, text] of files) write(path, text);
-  for (const [path, content] of Object.entries(texts.files ?? {})) write(path, Buffer.isBuffer(content) ? content : lines(content));
+  // A file the writer holds another way, such as an audio record entry's
+  // takes.yaml, which becomes the app's takes, isn't the package's.
+  const dropped = new Set(drop.map((path) => posix.normalize(path)));
+  for (const [path, content] of Object.entries(texts.files ?? {})) {
+    if (!dropped.has(posix.normalize(path))) write(path, Buffer.isBuffer(content) ? content : lines(content));
+  }
   return dir;
 }
 
@@ -163,6 +183,39 @@ function compactFiles(dirAbs: string, songDir: string, name: string, texts: Comp
 
   if (texts.markers !== undefined) files.set('markers.yaml', lines(texts.markers));
   return files;
+}
+
+// The compact layout's fill, the loader's other fill beside a package's:
+// one file per track, song.yaml, assets.yaml, tracks/<name>.yaml, and
+// markers.yaml, as `source` holds them. Only the helper reads it, from
+// a test's texts in memory.
+function compactFill(source: SongSource): SongFill {
+  return (project, song) => {
+    // The casts on time-carrying files (song, tracks) are
+    // the load boundary of musical-time.md §1.6: their schemas parse the
+    // file types, whose time fields may be [bar, beat?, tick?] arrays;
+    // validate() resolves every array to a tick scalar (or diagnoses)
+    // before loadProject returns, which is what makes the resolved types
+    // true for every caller.
+    const missing = () => project.diagnostics.push({ file: song.dir, message: 'missing song.yaml' });
+    song.song = loadSongFile(project, song, source, 'song.yaml', { schema: songSchema, order: songOrder }, missing) as
+      | LoadedFile<Song>
+      | undefined;
+    song.assets = loadSongFile(project, song, source, 'assets.yaml', {
+      schema: assetsFileSchema,
+      order: assetsFileOrder,
+    });
+    for (const file of source.yamlFiles('tracks')) {
+      const track = loadSongFile(project, song, source, file, { schema: trackSchema, order: trackOrder }) as
+        | LoadedFile<Track>
+        | undefined;
+      if (track) song.tracks.push(track);
+    }
+    song.markers = loadSongFile(project, song, source, MARKERS_FILENAME, {
+      schema: markersFileSchema,
+      order: markersFileOrder,
+    });
+  };
 }
 
 // The tracks a track file's lanes place.

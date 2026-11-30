@@ -9,7 +9,7 @@ import { entryRef, expandLoop, generatorName, mintsGenerator, partRenders, place
 import { validateInstrument } from '../generators/voice-render.js';
 import { isSlug } from '../ids.js';
 import { type PackageOrigins, packageVersion, readPackage, trackFingerprint } from '../package/read.js';
-import { MARKERS_FILENAME, markersFileOrder, markersFileSchema, type MarkersFile } from '../schema/markers.js';
+import { markersFileOrder, markersFileSchema, type MarkersFile } from '../schema/markers.js';
 import { notesFileOrder, notesFileSchema, type NotesFile } from '../schema/notes.js';
 import { notesLength, placementAnchor, resolveNotes, takeAnchor } from '../time/notes.js';
 import { MeterMap, TempoMap } from '../time/tempo.js';
@@ -157,49 +157,26 @@ export function songNameOfDir(dirName: string): string {
   return dirName.endsWith(SESSION_EXTENSION) ? dirName.slice(0, -SESSION_EXTENSION.length) : dirName;
 }
 
-// The directory that holds the song <name>, a session package's where one
-// exists, for commands that write into a song they were given by name.
-// When both directories exist, neither is the song: a command that wrote
-// into one would have read its recipe from whichever loaded first. Once
-// old-layout songs are refused, the package is the song.
+// The directory that holds the song <name>, its package, for commands
+// that write into a song they were given by name.
 export function songDirOf(root: string, name: string): string {
-  const plain = join(root, 'songs', name);
-  const session = join(root, 'songs', `${name}${SESSION_EXTENSION}`);
-  if (!isDirectory(session)) return plain;
-  if (isDirectory(plain) && !oldLayoutSongs.refused) {
-    throw new Error(ambiguousSong(name, [projectPath(root, plain), projectPath(root, session)]));
-  }
-  return session;
+  return join(root, 'songs', `${name}${SESSION_EXTENSION}`);
 }
 
-// The loaded song <name>, refusing the pair songDirOf refuses, for
-// commands that act on a song without first requiring a clean check.
+// The loaded song <name>.
 export function songNamed(project: LoadedProject, name: string): LoadedSong | undefined {
-  return onlySong(project.songs.filter((s) => s.name === name));
+  return project.songs.find((s) => s.name === name);
 }
 
 // The same for a label's package, songs/<name>.
 export function songOfPkg(project: LoadedProject, pkg: string): LoadedSong | undefined {
-  return onlySong(project.songs.filter((s) => s.pkg === pkg));
-}
-
-function onlySong(songs: LoadedSong[]): LoadedSong | undefined {
-  if (songs.length > 1) throw new Error(ambiguousSong(songs[0]!.name, songs.map((s) => s.dir)));
-  return songs[0];
-}
-
-function ambiguousSong(name: string, dirs: string[]): string {
-  return `${dirs.join(' and ')} are both the song "${name}" — keep one`;
-}
-
-function isDirectory(path: string): boolean {
-  return existsSync(path) && statSync(path).isDirectory();
+  return project.songs.find((s) => s.pkg === pkg);
 }
 
 // The song's image: a JPEG at a fixed name, which no key names.
 export const ARTWORK_FILENAME = 'artwork.jpg';
 
-interface FileSpec<T> {
+export interface FileSpec<T> {
   schema: z.ZodType<T>;
   order: KeyOrder;
 }
@@ -223,7 +200,7 @@ function loadFile<T>(
   const path = projectPath(project.root, absPath);
   let raw: string;
   try {
-    raw = pendingOverride?.path === resolve(absPath) ? pendingOverride.text : readFileSync(absPath, 'utf8');
+    raw = readFileSync(absPath, 'utf8');
   } catch (err) {
     project.diagnostics.push({ file: path, message: `unreadable: ${(err as Error).message}` });
     return undefined;
@@ -233,7 +210,7 @@ function loadFile<T>(
 
 // A song's file from its source, by its path in the song: undefined, with
 // no diagnostic, when the source holds no such file.
-function loadSongFile<T>(
+export function loadSongFile<T>(
   project: LoadedProject,
   song: LoadedSong,
   source: SongSource,
@@ -288,9 +265,8 @@ export interface SongSource {
   yamlFiles(rel: string): string[];
 }
 
-// A song directory on disk, with `field ui`'s pending edit in place of
-// the file it edits. A name that's there but can't be read, such as a
-// link to nowhere, is there: reading it throws, so it's reported as
+// A song directory on disk. A name that's there but can't be read, such
+// as a link to nowhere, is there: reading it throws, so it's reported as
 // unreadable rather than passed over as absent.
 export function diskSource(dirAbs: string): SongSource {
   return {
@@ -301,7 +277,7 @@ export function diskSource(dirAbs: string): SongSource {
       } catch {
         return undefined;
       }
-      return pendingOverride?.path === resolve(abs) ? pendingOverride.text : readFileSync(abs, 'utf8');
+      return readFileSync(abs, 'utf8');
     },
     yamlFiles: (rel) => yamlFiles(join(dirAbs, rel)).map((f) => posix.join(rel, basename(f))),
   };
@@ -428,34 +404,7 @@ export function committedFileResolver(
   };
 }
 
-// A song left in field-cli's old one-file-per-track layout, songs/<name>/
-// beside or instead of its package, is a song field-cli no longer reads
-// (song-packages.md §9.16): with `refused` set, loading reports it as an
-// error naming the directory and reads nothing from it, and the package
-// is the song even where both exist. It's off by default only while the
-// tests still write songs in the old layout; a test sets it to check the
-// error, and the layer that deletes the old loader removes the switch.
-export const oldLayoutSongs = { refused: false };
-
-// A file's text as it would be, for one load: `field ui` asks whether an
-// edit leaves the project valid before it writes the edit, so the file
-// on disk never holds a state the loader refuses. Set only for the
-// duration of one synchronous loadProject call.
-let pendingOverride: { path: string; text: string } | undefined;
-
-export function loadProject(
-  root: string,
-  options: { override?: { path: string; text: string } } = {},
-): LoadedProject {
-  pendingOverride = options.override && { path: resolve(options.override.path), text: options.override.text };
-  try {
-    return loadProjectFiles(root);
-  } finally {
-    pendingOverride = undefined;
-  }
-}
-
-function loadProjectFiles(root: string): LoadedProject {
+export function loadProject(root: string): LoadedProject {
   const project = projectContext(root);
   const songsDir = join(project.root, 'songs');
   const songDirs = existsSync(songsDir)
@@ -466,18 +415,20 @@ function loadProjectFiles(root: string): LoadedProject {
     : [];
 
   for (const dir of songDirs) {
-    const source = diskSource(dir);
     const version = packageVersion(dir);
-    if (oldLayoutSongs.refused && version === undefined && !dir.endsWith(SESSION_EXTENSION)) {
+    // A directory under songs/ that isn't a package, such as a song left
+    // in field-cli's old one-file-per-track layout, is a song field-cli
+    // no longer reads (song-packages.md §9.12): it's an error naming the
+    // directory, and nothing in it is read.
+    if (version === undefined) {
       const path = projectPath(project.root, dir);
       project.diagnostics.push({
         file: path,
-        message: `is a song in field-cli's old one-file-per-track layout, which field-cli no longer reads — keep the song as a package, ${path}${SESSION_EXTENSION}/, or remove the directory`,
+        message: `isn't a song package, so field-cli doesn't read it — keep the song as a package, ${path}${SESSION_EXTENSION}/, or remove the directory`,
       });
       continue;
     }
-    const fill = version !== undefined ? packageFill(dir, version) : compactFill(source);
-    readSong(project, emptySong(project, dir), fill, source);
+    readSong(project, emptySong(project, dir), packageFill(dir, version), diskSource(dir));
   }
 
   validateProject(project);
@@ -520,8 +471,9 @@ export function emptySong(project: LoadedProject, dirAbs: string): LoadedSong {
 }
 
 // How a song's own files are read into it: its song.yaml, ledger,
-// tracks, and markers. A song package's fill and the one-file-per-track
-// fill each leave the same shape of song, which readSong finishes.
+// tracks, and markers. A song package's fill and the tests' compact fill
+// (src/testing/compact-song.ts) each leave the same shape of song, which
+// readSong finishes.
 export type SongFill = (project: LoadedProject, song: LoadedSong) => void;
 
 // The one pipeline every song is read through: its fill, then the time
@@ -540,37 +492,6 @@ export function readSong(project: LoadedProject, song: LoadedSong, fill: SongFil
   project.songs.push(song);
 }
 
-// One file per track: song.yaml, assets.yaml, tracks/<name>.yaml, and
-// markers.yaml, as `source` holds them.
-export function compactFill(source: SongSource): SongFill {
-  return (project, song) => {
-    // The casts on time-carrying files (song, tracks) are
-    // the load boundary of musical-time.md §1.6: their schemas parse the
-    // file types, whose time fields may be [bar, beat?, tick?] arrays;
-    // validate() resolves every array to a tick scalar (or diagnoses)
-    // before loadProject returns, which is what makes the resolved types
-    // true for every caller.
-    const missing = () => project.diagnostics.push({ file: song.dir, message: 'missing song.yaml' });
-    song.song = loadSongFile(project, song, source, 'song.yaml', { schema: songSchema, order: songOrder }, missing) as
-      | LoadedFile<Song>
-      | undefined;
-    song.assets = loadSongFile(project, song, source, 'assets.yaml', {
-      schema: assetsFileSchema,
-      order: assetsFileOrder,
-    });
-    for (const file of source.yamlFiles('tracks')) {
-      const track = loadSongFile(project, song, source, file, { schema: trackSchema, order: trackOrder }) as
-        | LoadedFile<Track>
-        | undefined;
-      if (track) song.tracks.push(track);
-    }
-    song.markers = loadSongFile(project, song, source, MARKERS_FILENAME, {
-      schema: markersFileSchema,
-      order: markersFileOrder,
-    });
-  };
-}
-
 // Every loaded file in declaration order, for generic passes like
 // formatting checks.
 export function allFiles(project: LoadedProject): LoadedFile<unknown>[] {
@@ -582,10 +503,8 @@ export function allFiles(project: LoadedProject): LoadedFile<unknown>[] {
     // canonical form of field-cli's: its takes and variants files and
     // its parts in notes/ (song-packages.md §9.16).
     ...project.songs.flatMap((s): (LoadedFile<unknown> | undefined)[] => [
-      ...(s.package === undefined ? [s.song, s.assets, s.markers] : []),
       ...s.genTakes.values(),
       ...s.recordTakes.values(),
-      ...(s.package === undefined ? s.tracks : []),
       ...s.parts.values(),
     ]),
   ];
@@ -627,12 +546,6 @@ export function validateProject(project: LoadedProject): void {
         push(project.shared.path, `asset "${asset.name}" ${resolved.problem}`);
       }
     }
-  }
-
-  const dirsByName = new Map<string, string[]>();
-  for (const song of project.songs) dirsByName.set(song.name, [...(dirsByName.get(song.name) ?? []), song.dir]);
-  for (const [name, dirs] of dirsByName) {
-    if (dirs.length > 1) push(dirs[1]!, ambiguousSong(name, dirs));
   }
 
   for (const song of project.songs) {
@@ -816,14 +729,10 @@ export function validateProject(project: LoadedProject): void {
       timeByTrack.set(track.data.name, { tempo, meter, rate: trackSampleRate });
     }
     for (const track of song.tracks) {
-      const expected = song.package === undefined ? basename(track.path, '.yaml') : track.data.name;
-      if (track.data.name !== expected) {
-        push(track.path, `name "${track.data.name}" must match filename "${expected}"`);
-      }
       if (track.data.name === RETIRED_OUTPUT_NAME) {
         push(
           track.path,
-          `"${RETIRED_OUTPUT_NAME}" is reserved — the song's output is "${SONG_OUTPUT_NAME}", so rename the file tracks/${SONG_OUTPUT_NAME}.yaml and its name`,
+          `"${RETIRED_OUTPUT_NAME}" is reserved — the song's output is "${SONG_OUTPUT_NAME}", so rename the track`,
         );
       }
       // The output track is the song, and the song's rate is song.yaml's
@@ -1770,8 +1679,8 @@ export async function verifyAssetHashes(project: LoadedProject): Promise<Diagnos
   return diagnostics;
 }
 
-// What a song's generated entries draw on, which a package keeps where
-// a song directory does: each generative entry's and record entry's takes,
+// What a song's generated entries draw on, as a package keeps it: each
+// generative entry's and record entry's takes,
 // by gen node name, a chosen MIDI take's notes, and the parts in notes/.
 function loadGenerated(project: LoadedProject, song: LoadedSong, source: SongSource): void {
   // Stitch each generative entry's takes in by gen node name. Two
@@ -1819,8 +1728,8 @@ export function packageFill(dirAbs: string, version: number): SongFill {
   return (project, song) => loadPackageSong(project, song, dirAbs, version);
 }
 
-// A song package read into the files Field's own layout holds, each
-// parsed by the schema the file would have, and each carrying the path
+// A song package read into field-cli's track model, each part of it
+// parsed by the schema its compact file would have, and each carrying the path
 // of the package file it came from, so a diagnostic names a file you can
 // open.
 function loadPackageSong(project: LoadedProject, song: LoadedSong, dirAbs: string, version: number): void {

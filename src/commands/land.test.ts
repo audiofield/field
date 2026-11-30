@@ -8,7 +8,7 @@ import { loadProject } from '../model/project.js';
 import { compactSong, writeCompactSong } from '../testing/compact-song.js';
 import { buildLabels } from './build.js';
 import { check } from './check.js';
-import { createSong, scaffoldSong } from './create.js';
+import { createSong } from './create.js';
 import { init } from './init.js';
 import { chooseTake, landAnyTake, landTake, readTransaction, recordNodeFor, trackOrigin } from './land.js';
 
@@ -279,52 +279,6 @@ describe('landTake', () => {
   });
 });
 
-// What an audio record entry's own window means, which a song package
-// can't hold: its track records with no entry, counted from its own
-// start. It goes with the old layout.
-describe('landTake in the old layout', () => {
-  it("counts started_at_samples from the record entry's own at, as the graph reads it", async () => {
-    // main places vox at song zero; the entry sits at bar 3 (192000
-    // samples). A take that began at bed sample 0 sounds at bar 1 — it
-    // was sung there — so the row counts back from the window: −192000.
-    // Reading the row the graph's way puts the clip at track sample 0,
-    // which is what minjudd's finding on #167 caught the writer and the
-    // reader disagreeing about (a bare entry hid it: window start 0).
-    rmSync(pkg, { recursive: true });
-    scaffoldSong(root, 'creek');
-    const writeTrack = (name: string, lines: string[]) =>
-      writeFileSync(join(root, 'songs/creek/tracks', `${name}.yaml`), [`name: ${name}`, ...lines, ''].join('\n'));
-    writeTrack('master', ['inputs:', '  - track: vox']);
-    writeTrack('vox', ['inputs:', '  - record:', '    at: [3]']);
-    const first = writeTransaction('take-20260907-120000', {
-      track: '//songs/creek/track:vox',
-      started_at_samples: 0,
-    });
-    const landedFirst = await landTake(root, first);
-    expect(landedFirst.row.started_at_samples).toBe(-192000);
-    expect(landedFirst.row.musical_position).toEqual([1]);
-    expect(landedFirst.placedAt).toBe(0);
-    let stem = await stemOf('vox');
-    expect(stem.length).toBe(4800);
-    expect(stem[0]).toBeCloseTo(1 / 100000, 9);
-
-    // And one sung at bar 3.2 (bed sample 216000): 24000 past the
-    // entry's window, placed at 216000 on the track.
-    const second = writeTransaction('take-20260907-120100', {
-      track: '//songs/creek/track:vox',
-      started_at_samples: 216000,
-    });
-    const landedSecond = await landTake(root, second);
-    expect(landedSecond.row.started_at_samples).toBe(24000);
-    expect(landedSecond.row.musical_position).toEqual([3, 2]);
-    expect(landedSecond.placedAt).toBe(216000);
-    stem = await stemOf('vox');
-    expect(stem.length).toBe(216000 + 4800);
-    expect(stem.subarray(0, 216000).every((s) => s === 0)).toBe(true);
-    expect(stem[216000]).toBeCloseTo(1 / 100000, 9);
-  });
-});
-
 describe('chooseTake', () => {
   it('raises the chosen take above the later one, and refuses names it does not have', async () => {
     writeTracks({ vox: ['inputs: []'] });
@@ -374,7 +328,7 @@ function writeMidiTransaction(id: string, take: Partial<MidiTake> & { track: str
 
 // A MIDI take lands into the package as the app's take of kind midi: its
 // notes and its takes file in its entry's folder, and its record in its
-// own, pinning the notes where the old layout's ledger did.
+// own, pinning the notes.
 describe('landMidiTake', () => {
   beforeEach(() => {
     writeFileSync(join(root, 'shared/instruments/pad.scd'), '// a voice\n');

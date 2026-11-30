@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path';
+import { basename, join, posix, relative, sep } from 'node:path';
 import { parseDocument } from 'yaml';
 import { readWavHeader } from '../audio/wav.js';
 import { isSlug } from '../ids.js';
@@ -28,13 +28,13 @@ import { convertFrames, FLICKS_PER_SECOND, flicksOf, framesOf } from './flicks.j
 // A song package, the layout the Field app saves a song in (docs/
 // project-model.md "Song packages"): a folder for each track, a file for
 // each lane, insert, part, comp, piece of audio, marker, and segment of
-// time. This reads one into the files Field's own layout would hold, so
-// the rest of Field loads it as any song. It reads as the app does,
+// time. This reads one into field-cli's track model, so the rest of
+// field-cli loads it as any song. It reads as the app does,
 // leniently: a key it doesn't know is ignored, and a value it can't use
 // reads as absent.
 
 // The first version in the package layout, and the newest this reader
-// knows. A song below the first is in Field's own layout.
+// knows.
 export const FIRST_PACKAGE_VERSION = 5;
 export const NEWEST_PACKAGE_VERSION = 17;
 // The version that moved the output's folder from tracks/main/ to
@@ -140,15 +140,23 @@ function isThere(abs: string): boolean {
 // which the loader parses and reports itself.
 const PACKAGE_FILE = /^(song\.yaml|app\.yaml|(time|comps|markers|part-deletions)\/[^/]+\.yaml|tracks\/.+\.yaml|audio\/[^/]+\/audio\.yaml)$/;
 
-// The version a song directory's files give: the larger of song.yaml's
-// and app.yaml's, as the app reads it, or undefined for a song in Field's
-// own layout, whose song.yaml has none.
+// The version a song package's files give: the larger of song.yaml's
+// and app.yaml's, as the app reads it. A directory is a package by its
+// name, songs/<name>.field/, so this is undefined for any other directory.
+// A package whose files give no version it can use, such as one whose
+// song.yaml isn't YAML, reads as the newest version, and the reader
+// reports what's wrong with the file.
 export function packageVersion(songDirAbs: string): number | undefined {
+  if (!basename(songDirAbs).endsWith(PACKAGE_EXTENSION)) return undefined;
   const own = readYaml(join(songDirAbs, 'song.yaml'))?.['version'];
   const app = readYaml(join(songDirAbs, 'app.yaml'))?.['version'];
   const version = Math.max(typeof own === 'number' ? own : 0, typeof app === 'number' ? app : 0);
-  return version >= FIRST_PACKAGE_VERSION ? version : undefined;
+  return version >= FIRST_PACKAGE_VERSION ? version : NEWEST_PACKAGE_VERSION;
 }
+
+// A song package's folder name ends in this, as the model's
+// SESSION_EXTENSION says.
+const PACKAGE_EXTENSION = '.field';
 
 const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 const int = (v: unknown): number | undefined => (Number.isSafeInteger(v) ? (v as number) : undefined);
@@ -229,8 +237,19 @@ export function trackFingerprint(folderAbs: string): string {
     for (const name of readdirSync(dir).sort()) {
       if (name.startsWith('.')) continue;
       const abs = join(dir, name);
-      if (statSync(abs).isDirectory()) walk(abs, `${rel}${name}/`);
-      else if (name.endsWith('.yaml')) files.push(`${rel}${name}\n${readFileSync(abs, 'utf8')}`);
+      // A name that's there but can't be read, such as a link to nowhere,
+      // counts as unreadable, which the reader reports against its file.
+      let text: string | undefined;
+      try {
+        if (statSync(abs).isDirectory()) {
+          walk(abs, `${rel}${name}/`);
+          continue;
+        }
+        if (name.endsWith('.yaml')) text = readFileSync(abs, 'utf8');
+      } catch {
+        if (name.endsWith('.yaml')) text = '\0unreadable';
+      }
+      if (text !== undefined) files.push(`${rel}${name}\n${text}`);
     }
   };
   if (existsSync(folderAbs)) walk(folderAbs, '');
@@ -2014,30 +2033,4 @@ function partOwners(
     winners.set(id, best.deletion ? undefined : best.path);
   }
   return winners;
-}
-
-// The song package a path lies in, if any: the song directory under
-// songs/ that holds it, when that song is a package.
-export function packageHolding(absPath: string): string | undefined {
-  let dir = resolve(absPath);
-  for (;;) {
-    const parent = dirname(dir);
-    if (parent === dir) return undefined;
-    if (basename(parent) === 'songs' && existsSync(join(parent, '..', 'field.yaml'))) {
-      return packageVersion(dir) !== undefined ? dir : undefined;
-    }
-    dir = parent;
-  }
-}
-
-// Nothing writes a song package yet (song-packages.md §2.6), so a
-// command that would write Field's own layout into one refuses first,
-// before it changes anything.
-export function refusePackageWrite(absPath: string, command: string): void {
-  const song = packageHolding(absPath);
-  if (song === undefined) return;
-  throw new Error(
-    `songs/${basename(song)} is a song package from the Field app, which ${command} can't write yet — ` +
-      'Field reads it, and the app edits it',
-  );
 }

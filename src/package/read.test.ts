@@ -11,7 +11,6 @@ import { init } from '../commands/init.js';
 import { timeHash } from './time.js';
 import { loadProject, type LoadedSong } from '../model/project.js';
 import type { InputEntry, Track } from '../schema/index.js';
-import { refusePackageWrite } from './read.js';
 import { bounceRenders } from './renders.js';
 
 // A song package as the Field app saves one: song.yaml at version 16, one
@@ -986,13 +985,6 @@ describe('reading a song package', () => {
       'songs/creek.field/audio/take-1/audio.yaml: warning: has sample_rate 0, which no file plays at — it plays nothing',
     );
     expect(audio('track-1')).toEqual([]);
-  });
-
-  it('refuses a write the command has no package form for, naming the package', () => {
-    expect(() => refusePackageWrite(join(pkg, 'audio/riff/takes.yaml'), 'field record')).toThrow(
-      "songs/creek.field is a song package from the Field app, which field record can't write yet",
-    );
-    expect(() => refusePackageWrite(join(root, 'songs/other/tracks/a.yaml'), 'field record')).not.toThrow();
   });
 
   describe.skipIf(binary === undefined)('rendered', () => {

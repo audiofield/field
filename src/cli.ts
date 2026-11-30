@@ -31,7 +31,6 @@ import {
   transportStatusLines,
 } from './commands/transport.js';
 import { check } from './commands/check.js';
-import { convertSong } from './commands/convert.js';
 import { createSong, createTrack } from './commands/create.js';
 import { fmt } from './commands/fmt.js';
 import { importAsset } from './commands/import.js';
@@ -453,18 +452,6 @@ song
     }
   });
 
-song
-  .command('convert <name>')
-  .description("rewrite a song as a song package, songs/<name>.field/, the layout the Field app opens")
-  .action((name: string) => {
-    try {
-      const { dir, version } = convertSong(requireRoot(), name);
-      process.stdout.write(`converted songs/${name} into ${dir}, version ${version}\n`);
-    } catch (err) {
-      fail(err);
-    }
-  });
-
 const track = program.command('track').description('manage tracks');
 track
   .command('create <song> <name>')
@@ -514,16 +501,6 @@ insert
                   // (Bugbot on #155).
                   defaultIndex,
                 ),
-              askId: async (prompt: string): Promise<string | undefined> => {
-                const { createInterface } = await import('node:readline/promises');
-                const rl = createInterface({ input: process.stdin, output: process.stdout });
-                try {
-                  const answer = await rl.question(`${prompt}: `);
-                  return answer.trim() === '' ? undefined : answer.trim();
-                } finally {
-                  rl.close();
-                }
-              },
             };
           })()
         : undefined;
@@ -544,9 +521,6 @@ insert
         `added ${p.name} (${p.format} ${p.identifier} ${p.version}) → ` +
           `${outcome.song}/${outcome.track} position ${outcome.position}/${outcome.chainLength} (${outcome.file})\n`,
       );
-      if (outcome.backfilled!.length > 0) {
-        process.stdout.write(`ids written on existing instances: ${outcome.backfilled!.join(', ')}\n`);
-      }
       // The handoff add-insert.md §5 records: once editor sessions
       // land (plugin-hosting.md chunk 3) this runs field open instead
       // of naming it.

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MidiTake } from '../audiod/protocol.js';
 import { buildLabels, explainLabel } from '../commands/build.js';
 import { check } from '../commands/check.js';
-import { createSong, createTrack, scaffoldSong } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { fmt } from '../commands/fmt.js';
 import { init } from '../commands/init.js';
 import { landMidiTake } from '../commands/land.js';
@@ -82,31 +82,6 @@ function editPart(name: string, from: string, to: string): void {
   expect(parts[name]).toContain(from);
   parts[name] = parts[name]!.replace(from, to);
 }
-// The song in the one-file-per-track layout, songs/creek/, for what a
-// package can't hold: it replaces the package, with keys placing the riff
-// at bar 17 as beforeEach places it, and oldTrack, oldPart, and oldEdit
-// change its files.
-function oldLayout(): void {
-  rmSync(join(root, 'songs/creek.field'), { recursive: true, force: true });
-  scaffoldSong(root, 'creek');
-  createTrack(root, 'creek', 'keys');
-  mkdirSync(join(root, 'songs/creek/notes'));
-  oldPart('riff', RIFF);
-  oldTrack('keys', ['instrument: pad', 'inputs:', '  - notes: riff', '    at: [17]']);
-}
-function oldTrack(name: string, lines: string[]): void {
-  writeFileSync(join(root, 'songs/creek/tracks', `${name}.yaml`), [`name: ${name}`, ...lines, ''].join('\n'));
-}
-function oldPart(name: string, text: string): void {
-  writeFileSync(join(root, 'songs/creek/notes', `${name}.yaml`), text);
-}
-function oldEdit(path: string, from: string, to: string): void {
-  const file = join(root, path);
-  const text = readFileSync(file, 'utf8');
-  expect(text).toContain(from);
-  writeFileSync(file, text.replace(from, to));
-}
-
 // Writes the song with keys' part looping. The writer doesn't write a
 // generated part's loop yet, but a package's part holds its entry as the
 // track file wrote it, and the reader plays that entry's loop, so the
@@ -235,37 +210,6 @@ describe('a placed part', () => {
     expect((await check(root)).diagnostics).toEqual([]);
     expect(await inputs('//songs/creek/track:keys')).toEqual(['//songs/creek/gen:keys']);
     expect(((await parameters('//songs/creek/track:keys'))['clips'] as unknown[]).length).toBe(32);
-  });
-
-  it('resolves each repetition of its loop where the repetition starts, so a tempo change reaches the later ones', async () => {
-    // A package's part across a tempo change plays at the samples it
-    // starts at, and the writer can't write a generated part's loop yet,
-    // so this loop stays in the one-file-per-track layout.
-    oldLayout();
-    oldPart('beat', ['length: [1]', 'notes:', '  - {at: [1, 2], length: [0, 1], note: C3}', 'controls: []', 'bends: []', ''].join('\n'));
-    createTrack(root, 'creek', 'pads');
-    oldTrack('keys', ['instrument: pad', 'inputs:', '  - notes: beat', '    at: [1]', '    duration: [3]', '    loop: {}']);
-    oldTrack('pads', ['instrument: pad', 'inputs:', '  - notes: beat', '    at: [2]']);
-    oldEdit('songs/creek/song.yaml', '      bpm: 120\n', '      bpm: 120\n    - at: 3840\n      bpm: 60\n');
-    expect((await check(root)).diagnostics).toEqual([]);
-    // Beat 2 is half a second into bar 1, at 120 bpm, and a second into
-    // bars 2 and 3, at 60.
-    expect((await events('//songs/creek/gen:keys')).notes.map((n) => n.at)).toEqual([24000]);
-    expect((await events('//songs/creek/gen:keys-2')).notes.map((n) => n.at)).toEqual([48000]);
-    await expect(explainLabel(root, '//songs/creek/gen:keys-3')).rejects.toThrow('no such label');
-    // Repetitions 2 and 3 resolve alike and play one render, the one the
-    // same part placed by hand at bar 2 has.
-    expect(await inputs('//songs/creek/track:keys')).toEqual(['//songs/creek/gen:keys', '//songs/creek/gen:keys-2']);
-    const stem = await parameters('//songs/creek/track:keys');
-    expect(stem['clips']).toEqual([
-      expect.objectContaining({ input: 0, start: 0 }),
-      expect.objectContaining({ input: 1, start: 96000 }),
-      expect.objectContaining({ input: 1, start: 96000 + 4 * 48000 }),
-    ]);
-    const repetition = await explainLabel(root, '//songs/creek/gen:keys-2');
-    expect(repetition.actionKey).toBe((await explainLabel(root, '//songs/creek/gen:pads')).actionKey);
-    await buildLabels(root, ['//songs/creek/track:keys', '//songs/creek/gen:pads'], runner);
-    expect(runs.sort()).toEqual(['keys', 'keys', 'keys-2']);
   });
 
   it('needs ids on two notes entries in one track, as any two generators do', () => {

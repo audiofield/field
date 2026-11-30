@@ -15,7 +15,7 @@ import { chooseTake, landTake } from './land.js';
 // `field choose <song>/<node> --take <take>` in a song package
 // (song-packages.md §9.16). An audio track's takes are the app's, kept in
 // a comp whose pick plays one, so choosing moves the pick; a MIDI record
-// entry keeps its takes file, which chooses as it does in the old layout.
+// entry keeps its takes file, which chooses by its `chosen`.
 
 let root: string;
 let pkg: string;

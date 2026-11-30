@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { init } from '../commands/init.js';
-import { createSong, scaffoldSong } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { check } from '../commands/check.js';
 import { fmt } from '../commands/fmt.js';
 import { buildLabels, explainLabel, queryDeps } from '../commands/build.js';
@@ -67,16 +67,6 @@ const checked = async () => {
   save();
   const result = await check(root);
   return { result, ...split(result.diagnostics) };
-};
-
-// Swaps the package for a song in the old layout, for what only a track
-// file can say, and writes a track file there.
-const oldLayout = () => {
-  rmSync(join(root, 'songs/opener.field'), { recursive: true });
-  scaffoldSong(root, 'opener');
-};
-const oldTrack = (name: string, lines: string[]) => {
-  writeFileSync(join(root, `songs/opener/tracks/${name}.yaml`), [`name: ${name}`, ...lines, ''].join('\n'));
 };
 
 // --- unit fixtures -------------------------------------------------------
@@ -519,26 +509,6 @@ describe('sends and receives in the schema', () => {
     expect(errors.join()).toContain('or receive:');
   });
 
-  it('fmt orders sends between inserts and inputs, values gain_db then tap', async () => {
-    // fmt formats a track file, which only the old layout has.
-    oldLayout();
-    oldTrack('keys', [
-      'inputs: []',
-      'sends:',
-      '  verb:',
-      '    tap: pre',
-      '    gain_db: -6',
-    ]);
-    const { formatted, errors } = fmt(root);
-    expect(errors).toEqual([]);
-    expect(formatted).toContain('songs/opener/tracks/keys.yaml');
-    const text = readFileSync(join(root, 'songs/opener/tracks/keys.yaml'), 'utf8');
-    expect(text).toBe(
-      ['name: keys', 'sends:', '  verb:', '    gain_db: -6', '    tap: pre', 'inputs: []', ''].join(
-        '\n',
-      ),
-    );
-  });
 });
 
 describe('cables render (nested-tracks.md §19 chunk 4)', () => {
@@ -687,44 +657,6 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
     const gain = Math.pow(10, -6 / 20);
     expect(audio.channels[0]![96000]).toBeCloseTo(gain, 5);
     expect(audio.channels[0]![0]).toBe(0);
-  });
-
-  it('a pre tap of the output track keeps the song extent (#126 review)', async () => {
-    // The extent is content, not an insert: a pre tap of `main` must
-    // truncate and fold exactly as the stem does, differing only by
-    // the inserts it omits. A package's output sends nowhere, and nothing
-    // places it, so this is a song in the old layout.
-    oldLayout();
-    writeFileSync(
-      join(root, 'songs/opener/song.yaml'),
-      [
-        'name: opener',
-        'length: 3840',
-        'time:',
-        '  tempo:',
-        '    - at: 0',
-        '      bpm: 120',
-        '  meter:',
-        '    - at: 0',
-        '      numerator: 4',
-        '      denominator: 4',
-        '',
-      ].join('\n'),
-    );
-    oldTrack('master', [
-      'sends:',
-      '  verb:',
-      '    tap: pre',
-      'inserts:',
-      '  - effect: limit',
-    ]);
-    oldTrack('space', ['inputs:', '  - receive: verb']);
-    oldTrack('album', ['inputs:', '  - track: master', '  - track: space']);
-    const specs: Record<string, unknown> = {};
-    await buildLabels(root, ['//songs/opener/track:space'], captureRunner(specs));
-    const tap = specs['//songs/opener/tap:master'] as StemSpec;
-    expect(tap.inserts).toBeUndefined();
-    expect(tap.length_samples).toBe(96000);
   });
 
   it('a tap node answers no level question — that answer is the track stem alone (#126 review)', async () => {

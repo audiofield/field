@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Document } from 'yaml';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { check } from './check.js';
-import { createSong, scaffoldSong } from './create.js';
+import { createSong } from './create.js';
 import { init } from './init.js';
 import { chooseVariant, generateVariants } from './generate.js';
 import { explainLabel } from './build.js';
@@ -35,7 +35,6 @@ beforeEach(() => {
   init({ dir: root, name: 'test-album' });
   createSong(root, 'opener');
   tracks = {};
-  directory = false;
   writeGenerateLeaf('keys', ['fake wav one', 'fake wav two'], { chosen: 1 });
 });
 
@@ -46,10 +45,7 @@ afterEach(() => {
 // The song's tracks so far, which writeTracks writes again as the
 // package with whatever the test adds.
 let tracks: Record<string, string>;
-// Whether opener is a song directory, for the few tests of what only
-// that layout has (directoryOpener).
-let directory: boolean;
-const songDir = () => join(root, directory ? 'songs/opener' : 'songs/opener.field');
+const songDir = () => join(root, 'songs/opener.field');
 function writeTracks(more: Record<string, string> = {}, opts: { allowErrors?: boolean } = {}): void {
   Object.assign(tracks, more);
   writeCompactSong(root, 'opener', { tracks }, opts);
@@ -85,21 +81,8 @@ function writeGenerateLeaf(
   writeFileSync(join(songDir(), 'audio', name, TAKES_FILENAME), stringifyDocument(takes));
   const request =
     'inputs:\n  - generative:\n      prompt: warm keys over still water\n      bpm: 96\n      duration_seconds: 10\n      bars: 4\n';
-  if (directory) {
-    mkdirSync(join(songDir(), 'tracks'), { recursive: true });
-    writeFileSync(join(songDir(), 'tracks', `${name}.yaml`), `name: ${name}\n${request}`);
-    return;
-  }
   // Takes with none chosen are an error the package still holds.
   writeTracks({ [name]: request }, { allowErrors: opts.chosen === undefined });
-}
-
-// Opener as a song directory holding the same leaf.
-function directoryOpener(): void {
-  rmSync(join(root, 'songs/opener.field'), { recursive: true });
-  directory = true;
-  scaffoldSong(root, 'opener');
-  writeGenerateLeaf('keys', ['fake wav one', 'fake wav two'], { chosen: 1 });
 }
 
 // The fixture's takes file, which most of these tests edit — the request
@@ -135,15 +118,6 @@ describe('generative requests in the project model', () => {
     const result = await check(root);
     expect(result.diagnostics).toEqual([]);
     expect(result.unformatted).toContain('songs/opener.field/audio/keys/variants.yaml');
-  });
-
-  it('diagnoses a name/filename mismatch', async () => {
-    // A package names each track by its folder, so only a song directory
-    // has a filename to mismatch.
-    directoryOpener();
-    const leafPath = join(songDir(), 'tracks/keys.yaml');
-    writeFileSync(leafPath, readFileSync(leafPath, 'utf8').replace('name: keys', 'name: pads'));
-    expect((await check(root)).diagnostics.some((d) => d.message.includes('must match filename'))).toBe(true);
   });
 
   it('diagnoses dangling files and bad chosen', async () => {

@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { check } from './check.js';
-import { createSong, scaffoldSong } from './create.js';
+import { createSong } from './create.js';
 import { chooseVariant, generateVariants } from './generate.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
@@ -212,32 +212,6 @@ describe('field generate: resolving the voice a line is generated in', () => {
     await expect(
       generateVariants(root, 'line', { ...voice, voiceRef: 'ref-voice' }),
     ).rejects.toThrow('is not a committed asset in creek');
-  });
-
-  it('refuses a name that two ledger rows answer to', async () => {
-    // A ledger with two `ref-voice` rows is schema-valid and check-red,
-    // but generation never reads diagnostics — so before this it took
-    // whichever row sorted first and wrote that arbitrary choice down as
-    // provenance (#61 review). Different bytes per row, so "the first
-    // one" is a genuinely different recording, not a tie.
-    //
-    // A package's ledger is its audio folders, one name each, so it can't
-    // hold two rows of one name: creek is a song directory here.
-    rmSync(join(root, 'songs/creek.field'), { recursive: true });
-    scaffoldSong(root, 'creek');
-    const other = 'a different voice entirely\n';
-    writeFileSync(join(root, 'songs/creek/audio/a.wav'), REF_BYTES);
-    writeFileSync(join(root, 'songs/creek/audio/b.wav'), other);
-    writeFileSync(
-      join(root, 'songs/creek/assets.yaml'),
-      `assets:\n  - name: ref-voice\n    file: audio/a.wav\n` +
-        `    sha256: ${sha256Text(REF_BYTES)}\n    bytes: ${REF_BYTES.length}\n` +
-        `  - name: ref-voice\n    file: audio/b.wav\n` +
-        `    sha256: ${sha256Text(other)}\n    bytes: ${other.length}\n`,
-    );
-    await expect(
-      generateVariants(root, 'line', { ...voice, voiceRef: 'ref-voice' }),
-    ).rejects.toThrow('matches 2 rows in the creek ledger');
   });
 
   it('refuses an ambiguous shared name too', async () => {
