@@ -111,7 +111,7 @@ describe('editing a song package', () => {
     write('tracks/bass/inserts/insert-a.yaml', '# saved: 1234\neffect: freeverb\nposition: 1\nmix: 0.3\n');
     const song = loadProject(root).songs[0]!;
     const origins = song.package!.origins!;
-    expect(origins.get('master')!.inputs).toEqual(['tracks/master/inputs/bass.yaml']);
+    expect(origins.get('master')!.inputs).toEqual([{ kind: 'lane', file: 'tracks/master/inputs/bass.yaml' }]);
     expect(origins.get('bass')!.inserts).toEqual([{ file: 'tracks/bass/inserts/insert-a.yaml', kind: 'field', effect: 'freeverb' }]);
 
     editPackageLane(pkg, 'tracks/master/inputs/bass.yaml', { gain_db: -6, pan: 0.25, mute: true });

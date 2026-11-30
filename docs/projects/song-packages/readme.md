@@ -14,12 +14,13 @@ Sends read and write as cables (§9.9), and generated parts carry their
 entries and bounce their renders to `renders/` (§9.7). Songs of several
 segments read and write through the full time order (§9.10), and
 loops crossfade in both programs and convert (§9.11), and `field ui`
-edits a package's mix. The reader reads field-cli's own keys for a
+edits a package's mix and moves, splits, and trims its clips (§9.14).
+The reader reads field-cli's own keys for a
 track's own time, a pan inside a track, a tempo ramp, and a MIDI take
 (§9.13). `field song create` makes a package, and bloom has moved (§9.4
 step 2). Tests writing their songs as packages, then retiring the old
-layout with `field song convert` (§9.12), clip edits in `field ui`, and
-time-stretched segments are next. Every session on the author's devices, ten
+layout with `field song convert` (§9.12), and time-stretched segments
+are next. Every session on the author's devices, ten
 at versions 16 and 17, passes `field check` and builds, and three tracks
 match the app's frame counts exactly (§8).
 
@@ -626,3 +627,81 @@ order exists, the reach that sets how far a source plays counts such a
 part at the slowest tempo and in the longest bars its track holds, so a
 cut inside its notes still cuts it. A kept tempo ramp places bar-anchored
 parts as well as notes, in a song of one record as in one of several.
+
+### 9.14 field ui edits a package's clips (2026-11-29)
+
+With the old layout going (§9.12), `field ui` moves, splits, and trims
+a clip in the package file it comes from, so it keeps the clip edits it
+had on a track file. A clip is one of three files, and the reader
+records which in each track's origins, by the clip's place in its
+inputs, as it records each lane's file for the mix:
+
+- **A lane** holds field-cli's window on its child, `at`, `duration`,
+  `source_offset`, `slip`, fades, and `loop`, in the entry's own units.
+- **A generated part** holds its entry under `entry:`, which plays as
+  it stands in a song of one time record.
+- **An audio part** is a clip only where it plays as exactly one
+  clip, whole: one window, from the part's own start for its own
+  length. The reader records where it placed the part, in frames at its
+  track's rate. A part that loops, that another part covers, or whose
+  comp switches takes under it plays as several clips or as part of
+  one, and maps to nothing, with the reason.
+
+Each edit runs the arithmetic `field ui` already uses on a track file
+(`applyMove`, `applySplit`, `applyStretch`) on the clip as a one-entry
+track file would hold it, then writes the result back:
+
+- A lane's window keys go back into the lane file as the edit spelled
+  them, so `at: [2]` stays an array and a comment on the line stays.
+- An audio part runs as an absolute entry in frames, from where the
+  reader placed it, and each edge it changes goes back in flicks, so the
+  part reads back at the frame the edit put it on. Its fades stay in
+  samples. A part with `anchor: bar` lands on the nearest tick first, so
+  the arithmetic runs on the grid, and its `bar` is set from where it
+  lands, with `at` kept in step, as §9.8 says a moved bar part is.
+- A generated part's entry is edited as a track file's, and its `at`,
+  `duration`, and `bar` follow from the edited entry, as a build keeps
+  them in step (§9.7).
+
+A split writes its second half as a file of its own. For a lane, that's
+`<child>.<n>.yaml`, the next free `n`, saying `track: <child>`, with the
+first's level, pan, and place. For an audio part, it's a part under a
+fresh id that places the same comp, keeps the first's `raised`, so it
+plays over and under what the first does, and drops `relocated`, since
+it never moved. Each half keeps the `over` ranges inside the window it
+plays, which a part's `slip` moves as it moves the part's audio, since a range the first kept past the cut would choose it where it no
+longer plays, and the parts raised above it would play there instead of
+the second half; a move moves the ranges with the part, and a trim keeps
+those inside what's left. For a generated part, it's a part whose entry has an
+`id` of its own, `part-2` or the first's id and `-2`, because each
+generator entry needs a name for its render. A fresh part id is one no
+part, comp, or erasure in the song holds.
+
+The stale guard is the one the mix uses: a gesture carries the track's
+fingerprint, which covers its lane and part files and the origins, and
+a stale one refreshes the view instead of writing. As for the mix, a
+write that adds an error is put back.
+
+`field ui` refuses, naming why, rather than guess:
+
+- **A part in a song of several time records,** whose `at` is a
+  position on its source, which the song may play anywhere, more than
+  once, or nowhere. Lanes still edit there.
+- **An audio part that loops,** which plays as a clip for each
+  repetition.
+- **An audio part another part covers,** or whose comp switches takes
+  under it, which plays as more than one clip or as part of one.
+- **A lane the output plays a stray track in,** which has no lane file
+  to write.
+- **What a track file refuses:** splitting or front-trimming a looped
+  clip, or a lane placing a track at another rate.
+- **Any edit to a part on a track at another rate** than the session's,
+  audio or generated, whose frames, and a generated entry's samples and
+  render, the view's samples don't count.
+- **Splitting a `generative:` or `record:` entry,** whose takes go by
+  its name, so its second half would have none.
+
+Rejected: rewriting a part's comp to move or cut what it plays, which
+the app shows as a different take; and editing the part behind a clip
+that plays only some of it, which would move audio the gesture didn't
+touch.

@@ -122,7 +122,9 @@ function extent(comp: Comp, low: Lowering, seen: Set<string>): number {
   return end;
 }
 
-function windowLength(p: Placement, low: Lowering, seen: Set<string> = new Set()): number | undefined {
+// A placement's length in frames: its own duration, or what it reaches of
+// its audio or its comp, or undefined where that isn't in the song.
+export function windowLength(p: Placement, low: Lowering, seen: Set<string> = new Set()): number | undefined {
   if (p.duration !== undefined) return p.duration;
   if ('audio' in p.child) return low.audio.get(p.child.audio)?.frames;
   const comp = low.comps.get(p.child.comp);
