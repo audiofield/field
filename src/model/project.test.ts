@@ -1,4 +1,5 @@
 import {
+  cpSync,
   existsSync,
   mkdtempSync,
   mkdirSync,
@@ -205,6 +206,54 @@ describe('songs that are not packages', () => {
       file: 'songs/creek.field/song.yaml',
       message: expect.stringMatching(/^invalid YAML/),
     });
+  });
+});
+
+// Another app can write the package layout under an extension of its own,
+// such as songs/creek.tune/ for the song creek.
+describe('packages under another extension', () => {
+  it('reads one as the song its name gives, and check passes', async () => {
+    createSong(root, 'creek');
+    renameSync(join(root, 'songs/creek.field'), join(root, 'songs/creek.tune'));
+    const project = loadProject(root);
+    expect(project.songs.map((s) => [s.name, s.dir, s.package?.version])).toEqual([['creek', 'songs/creek.tune', 16]]);
+    expect(await check(root)).toMatchObject({ ok: true, diagnostics: [] });
+  });
+
+  it("doesn't read one whose song.yaml gives no version of 5 or more", () => {
+    mkdirSync(join(root, 'songs/creek.bak'), { recursive: true });
+    writeFileSync(join(root, 'songs/creek.bak/song.yaml'), 'name: creek\nversion: 4\n');
+    const project = loadProject(root);
+    expect(project.songs).toEqual([]);
+    expect(project.diagnostics).toEqual([
+      {
+        file: 'songs/creek.bak',
+        message:
+          "isn't a song package, so field-cli doesn't read it — a directory under songs/ is one when its name ends in .field, or when its song.yaml says version: 5 or more",
+      },
+    ]);
+  });
+
+  it('takes a command that names the song into that package, not a new .field one', async () => {
+    createSong(root, 'creek');
+    renameSync(join(root, 'songs/creek.field'), join(root, 'songs/creek.tune'));
+    await importAsset(root, 'creek', wavFile(), 'kick');
+    expect(existsSync(join(root, 'songs/creek.field'))).toBe(false);
+    const project = loadProject(root);
+    expect(project.songs.map((s) => [s.dir, s.assets?.data.assets.map((a) => a.name)])).toEqual([['songs/creek.tune', ['kick']]]);
+  });
+
+  it('reports a second package that holds the same song, and reads only the first', () => {
+    createSong(root, 'creek');
+    cpSync(join(root, 'songs/creek.field'), join(root, 'songs/creek.tune'), { recursive: true });
+    const project = loadProject(root);
+    expect(project.songs.map((s) => s.dir)).toEqual(['songs/creek.field']);
+    expect(project.diagnostics).toEqual([
+      {
+        file: 'songs/creek.tune',
+        message: 'holds the song "creek", as songs/creek.field does, so field-cli doesn\'t read it — rename one of the two',
+      },
+    ]);
   });
 });
 

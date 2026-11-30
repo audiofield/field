@@ -24,6 +24,7 @@ import type { Cable } from '../model/cables.js';
 import { generatorFor, type GeneratorSpec } from '../generators/index.js';
 import { monoSources } from './mono.js';
 import type { ResampleSpec } from '../generators/resample.js';
+import { isSuperColliderInstrument } from '../generators/supercollider.js';
 import { stretcherFor, type StretchSpec } from '../generators/stretch.js';
 import { entryRef, generatorName, partRenders, placedWindow, planTrack } from '../generators/stem.js';
 import {
@@ -309,11 +310,22 @@ export function buildGraph(project: LoadedProject): Graph {
             sha256BySource.set(genRef(name), variant.sha256);
           }
         } else if (entry.notes !== undefined) {
+          const name = generatorName(entry, file.data.name);
+          // Notes through an instrument field-cli can't run play the render
+          // their part carries, committed content as a chosen take is. A
+          // part that carries none was muted where the package was read.
+          const carried = song.package?.carried?.get(name);
+          if (carried !== undefined) {
+            const label: Label = { pkg: `${pkgBase}/gen`, name };
+            nodes.set(formatLabel(label), { kind: 'generation', label, songDir: song.dir, file: carried.file, sha256: carried.sha256 });
+            sha256BySource.set(genRef(name), carried.sha256);
+            continue;
+          }
+          if (file.data.instrument !== undefined && !isSuperColliderInstrument(file.data.instrument)) continue;
           // A part, from where the entry places it and from where each
           // repetition of its loop starts; planTrack places each
           // repetition's render in its slot of the entry's window.
           const part = song.parts.get(entry.notes)!;
-          const name = generatorName(entry, file.data.name);
           const { renders, repetitions } = partRenders(part.data, entry, name, timeOf(file.data));
           for (const render of renders) {
             addVoiceRender(render.name, file.data, { part: part.path, events: render.events });

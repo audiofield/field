@@ -60,6 +60,15 @@ export function instrumentProgram(instrument: string): string {
   return programPath({ source: posix.extname(instrument) === '' ? `${instrument}.scd` : instrument });
 }
 
+// Whether an instrument names a SuperCollider program, which field-cli
+// runs: a name with no extension, or one ending in `.scd`. Another app's
+// instrument, such as a sample kit's file, is one field-cli can't run, so
+// its track's notes play from the renders their parts carry.
+export function isSuperColliderInstrument(instrument: string): boolean {
+  const extension = posix.extname(instrument);
+  return extension === '' || extension === '.scd';
+}
+
 // Field's own SuperCollider programs, beside the package's source.
 export function scScript(name: string): string {
   return join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'sc', name);

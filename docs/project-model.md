@@ -107,12 +107,21 @@ to a Mac and copy it into a project's `songs/` as it is. field-cli reads
 `field song create` makes a new one, and every command that writes into
 a song writes into its package.
 
-A directory under `songs/` whose name doesn't end in `.field`, such as
-a song left in field-cli's old one-file-per-track layout,
-`songs/<name>/`, is a song field-cli no longer reads
-(song-packages.md §9.12). `field check` reports it as an error that
-names the directory, and field-cli reads nothing in it, so a package
-beside it is still the song.
+Another app can save songs in the same layout under an extension of its
+own, such as `songs/creek.tune/`. field-cli reads a directory under any
+other extension as a package when its `song.yaml` or `app.yaml` says
+`version: 5` or more, and names its song by the directory's name without
+the extension, so `songs/creek.tune/` is the song `creek` too. A command
+that names a song, such as `field import creek`, writes into the
+package that holds it, whatever its extension. Two packages that hold
+one song name, such as `creek.field/` and `creek.tune/`, are an error on
+the second, and field-cli reads only the first.
+
+Any other directory under `songs/`, such as a song left in field-cli's
+old one-file-per-track layout, `songs/<name>/`, is a song field-cli no
+longer reads (song-packages.md §9.12). `field check` reports it as an
+error that names the directory, and field-cli reads nothing in it, so a
+package beside it is still the song.
 
 A session can carry files that Field doesn't read:
 
@@ -147,11 +156,12 @@ The app also writes two files that Field reads and checks:
 The app saves a session in a layout of its own, the song package, so
 that two devices editing one song offline write different files. Its
 `song.yaml` says `version: 16`, or 17 once a channel holds more than one
-EQ. field-cli knows a package by its folder's name, `<song>.field`, and
-reads it at the version its `song.yaml` and `app.yaml` give. A package
-whose files give no version of 5 or more, such as one whose `song.yaml`
-isn't valid YAML, reads as the newest version, and `field check` reports
-what's wrong with the file.
+EQ. field-cli knows a package by its folder's name, `<song>.field`, or,
+under another extension, by its version, and reads it at the version
+its `song.yaml` and `app.yaml` give. A `.field` package whose files give
+no version of 5 or more, such as one whose `song.yaml` isn't valid YAML,
+reads as the newest version, and `field check` reports what's wrong with
+the file.
 
 ```text
 songs/creek.field/

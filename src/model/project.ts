@@ -6,9 +6,17 @@ import { PROJECT_MANIFEST } from '../constants.js';
 import { readWavHeader } from '../audio/wav.js';
 import { generatorFor } from '../generators/index.js';
 import { entryRef, expandLoop, generatorName, mintsGenerator, partRenders, placedWindow } from '../generators/stem.js';
+import { isSuperColliderInstrument } from '../generators/supercollider.js';
 import { validateInstrument } from '../generators/voice-render.js';
 import { isSlug } from '../ids.js';
-import { type PackageOrigins, packageVersion, readPackage, trackFingerprint } from '../package/read.js';
+import {
+  type CarriedRender,
+  FIRST_PACKAGE_VERSION,
+  type PackageOrigins,
+  packageVersion,
+  readPackage,
+  trackFingerprint,
+} from '../package/read.js';
 import { markersFileOrder, markersFileSchema, type MarkersFile } from '../schema/markers.js';
 import { notesFileOrder, notesFileSchema, type NotesFile } from '../schema/notes.js';
 import { notesLength, placementAnchor, resolveNotes, takeAnchor } from '../time/notes.js';
@@ -87,8 +95,8 @@ export interface LoadedFile<T> {
 export interface LoadedSong {
   name: string;
   dir: string; // project-relative
-  // The label package, songs/<name>: a session package's directory
-  // carries `.field`, which no label spells (songPackageName).
+  // The label package, songs/<name>: a package's directory carries an
+  // extension, such as `.field`, which no label spells (songNameOfDir).
   pkg: string;
   song?: LoadedFile<Song> | undefined;
   // song.yaml's `time:`, surfaced beside the file it rides in.
@@ -111,9 +119,11 @@ export interface LoadedSong {
   // (song-packages.md): its files were read into the ones above, which
   // carry the package's paths and no text of their own. Nothing writes
   // a package yet, so every command that edits a song refuses one.
-  // A song package's version, and where each track's lanes and inserts
-  // come from in it, by track name.
-  package?: { version: number; origins?: Map<string, PackageOrigins> } | undefined;
+  // A song package's version, where each track's lanes and inserts
+  // come from in it, by track name, and the render each entry plays in
+  // place of its notes on a track whose instrument field-cli can't run,
+  // by the gen node it mints.
+  package?: { version: number; origins?: Map<string, PackageOrigins>; carried?: Map<string, CarriedRender> } | undefined;
   // The song's parts (sequencer.md §3.2): songs/<song>/notes/<name>.yaml,
   // keyed by name, whether or not an entry places them.
   parts: Map<string, LoadedFile<NotesFile>>;
@@ -151,17 +161,29 @@ export function findProjectRoot(from: string): string | undefined {
 // A session package (`songs/<slug>.field/`): the extension makes iOS show
 // and send the directory as one item, and Field reads it as the song
 // <slug>, so every label, selector, and `name:` spells the slug alone.
+// Another app can keep its songs as packages under an extension of its
+// own, which names the song the same way (packageVersion).
 export const SESSION_EXTENSION = '.field';
 
 export function songNameOfDir(dirName: string): string {
-  return dirName.endsWith(SESSION_EXTENSION) ? dirName.slice(0, -SESSION_EXTENSION.length) : dirName;
+  const extension = posix.extname(dirName);
+  return extension.length > 1 ? dirName.slice(0, -extension.length) : dirName;
 }
 
-// The directory that holds the song <name>, its package, for commands
-// that write into a song they were given by name.
+// The directory that holds the song <name>, for commands that write into
+// a song they were given by name: its package, whatever its extension,
+// or songs/<name>.field/ for a song that has none yet.
 export function songDirOf(root: string, name: string): string {
-  return join(root, 'songs', `${name}${SESSION_EXTENSION}`);
+  const songs = join(root, 'songs');
+  const held = existsSync(songs)
+    ? readdirSync(songs)
+        .sort()
+        .find((dir) => songNameOfDir(dir) === name && isPackageDir(join(songs, dir)))
+    : undefined;
+  return join(songs, held ?? `${name}${SESSION_EXTENSION}`);
 }
+
+const isPackageDir = (dirAbs: string): boolean => statSync(dirAbs).isDirectory() && packageVersion(dirAbs) !== undefined;
 
 // The loaded song <name>.
 export function songNamed(project: LoadedProject, name: string): LoadedSong | undefined {
@@ -385,9 +407,12 @@ export function committedFileResolver(
     const asset = assetFileByName.get(ref);
     if (asset !== undefined) return { base: song.dir, file: asset };
     // A generative entry's chosen take is committed content under its
-    // gen node's name.
+    // gen node's name, and so is the render a part carries for notes
+    // field-cli can't render.
     const gen = genRefName(ref);
     if (gen !== undefined) {
+      const carried = song.package?.carried?.get(gen);
+      if (carried !== undefined) return { base: song.dir, file: carried.file };
       const takes = song.genTakes.get(gen)?.data;
       const variant = takes?.chosen !== undefined ? takes.variants[takes.chosen - 1] : undefined;
       if (variant) return { base: song.dir, file: variant.file };
@@ -414,20 +439,36 @@ export function loadProject(root: string): LoadedProject {
         .filter((p) => statSync(p).isDirectory())
     : [];
 
+  const songByName = new Map<string, string>();
   for (const dir of songDirs) {
     const version = packageVersion(dir);
+    const path = projectPath(project.root, dir);
     // A directory under songs/ that isn't a package, such as a song left
     // in field-cli's old one-file-per-track layout, is a song field-cli
     // no longer reads (song-packages.md §9.12): it's an error naming the
     // directory, and nothing in it is read.
     if (version === undefined) {
-      const path = projectPath(project.root, dir);
       project.diagnostics.push({
         file: path,
-        message: `isn't a song package, so field-cli doesn't read it — keep the song as a package, ${path}${SESSION_EXTENSION}/, or remove the directory`,
+        message:
+          posix.extname(basename(dir)).length > 1
+            ? `isn't a song package, so field-cli doesn't read it — a directory under songs/ is one when its name ends in ${SESSION_EXTENSION}, or when its song.yaml says version: ${FIRST_PACKAGE_VERSION} or more`
+            : `isn't a song package, so field-cli doesn't read it — keep the song as a package, ${path}${SESSION_EXTENSION}/, or remove the directory`,
       });
       continue;
     }
+    // Packages under two extensions can hold one song name, and a label
+    // or a selector names a song by its name alone.
+    const name = songNameOfDir(basename(dir));
+    const first = songByName.get(name);
+    if (first !== undefined) {
+      project.diagnostics.push({
+        file: path,
+        message: `holds the song "${name}", as ${first} does, so field-cli doesn't read it — rename one of the two`,
+      });
+      continue;
+    }
+    songByName.set(name, path);
     readSong(project, emptySong(project, dir), packageFill(dir, version), diskSource(dir));
   }
 
@@ -762,9 +803,17 @@ export function validateProject(project: LoadedProject): void {
       const { tempo: trackTempo, meter: trackMeter } = timeByTrack.get(track.data.name)!;
 
       // Resolved by the render's own rule, so check and the build find
-      // the program the same way.
+      // the program the same way. Another app's instrument isn't a
+      // program to resolve: its parts play the renders they carry, which
+      // the package reader checks part by part.
       const instrument = track.data.instrument;
-      if (instrument !== undefined) {
+      if (instrument !== undefined && !isSuperColliderInstrument(instrument)) {
+        push(
+          track.path,
+          `${instrument} isn't a SuperCollider program, so field-cli plays this track's notes from the renders its parts carry, and can't render them again`,
+          'warning',
+        );
+      } else if (instrument !== undefined) {
         validateInstrument(instrument, {
           root: project.root,
           push: (message: string) => push(track.path, message),
@@ -1737,6 +1786,7 @@ function loadPackageSong(project: LoadedProject, song: LoadedSong, dirAbs: strin
   song.package = {
     version,
     origins: new Map(read.tracks.flatMap((t) => (t.origins !== undefined ? [[String(t.data['name']), t.origins] as const] : []))),
+    carried: read.carried,
   };
   project.diagnostics.push(...read.diagnostics);
   const parsed = <T>(path: string, data: unknown, schema: z.ZodType<T>, order: KeyOrder): LoadedFile<T> | undefined => {

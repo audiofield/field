@@ -103,6 +103,24 @@ inputs:
     at: [17]
 ```
 
+An instrument that isn't a SuperCollider program, a name whose
+extension is neither empty nor `.scd`, is another app's, such as a
+sample kit's file, `drums.sfz`. field-cli can't run it, so it
+plays each of the track's notes parts from the render the part carries
+in its package, `renders/<key>.wav` for the part's `render:` key, as
+committed audio. `field check` warns once for the track that field-cli
+can't render its parts again, and a build leaves each part and its
+render as the app wrote them. A part whose render isn't in `renders/`
+plays nothing, and `field check` warns for it. The app places such a
+part, so an entry that gives no `at` of its own plays where the part
+is: at its `bar` when it's anchored to one the song's time reaches,
+however the tempo has changed since, or else at its `at`, for its
+`duration`. Like an audio part, it plays only where the song plays its
+source: a part that starts before that plays from the same moment in
+its render, and one wholly outside it plays nothing, with a warning. An
+entry with no `id` takes its part's name as one, so each render has a
+name of its own.
+
 ## What an entry places
 
 Every entry in `inputs:` places one thing on the track's timeline, and
