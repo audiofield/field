@@ -7,7 +7,7 @@ import { bounceRenders } from './renders.js';
 import { yamlText } from './write.js';
 import { daemonBinary } from '../audiod/client.js';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
-import { buildLabels } from '../commands/build.js';
+import { buildLabels, explainLabel } from '../commands/build.js';
 import { check } from '../commands/check.js';
 import { convertSong } from '../commands/convert.js';
 import { createSong, createTrack } from '../commands/create.js';
@@ -471,6 +471,30 @@ describe('field song convert', () => {
     const ids = readdirSync(join(root, 'songs/creek.field/time')).map((n) => n.slice(0, -'.yaml'.length));
     expect([...ids].sort()).toEqual(['a', ...Array.from({ length: 10 }, (_, k) => `a-${String(k + 2).padStart(4, '0')}`)]);
     expect(loadProject(root).songs[0]!.time).toEqual(time);
+  });
+
+  it("plans a loop with every to dip where its file ends, and to crossfade where the file runs on", async () => {
+    const clips = async () =>
+      ((await explainLabel(root, '//songs/creek/track:keys')).parameters!['clips'] as { duration: number; fade_in: number; fade_out: number }[]).map(
+        (c) => [c.duration, c.fade_in, c.fade_out],
+      );
+    const loop = (name: string) => trackFile('creek', 'keys', ['inputs:', `  - audio: ${name}`, '    anchor: absolute', '    duration: 24000', '    loop:', '      every: 12000']);
+    await source('hit', 12000, () => 0.5);
+    await source('long', 30000, () => 0.5);
+    createTrack(root, 'creek', 'keys');
+    trackFile('creek', 'master', ['inputs:', '  - track: keys']);
+    // Nothing of the file is left past the first slot, so the seam dips.
+    loop('hit');
+    expect(await clips()).toEqual([
+      [12000, 0, 480],
+      [12000, 480, 0],
+    ]);
+    // Here the first repetition reads on into the file for the fade.
+    loop('long');
+    expect(await clips()).toEqual([
+      [12480, 0, 480],
+      [12000, 480, 0],
+    ]);
   });
 
   it("writes a cable as the app's send and one receive for each lane that plays the sender, and reads it back", async () => {

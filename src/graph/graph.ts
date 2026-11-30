@@ -382,20 +382,24 @@ export function buildGraph(project: LoadedProject): Graph {
       const songTempoEvents = song.time.tempo;
       const songMeterEvents = song.time.meter;
       const tempoMap = new TempoMap(songTempoEvents, songRate);
-      // Loops without `every` tile at the source's length, so the plan
-      // needs frame counts — but only for the sources such loops touch.
+      // Loops without `every` tile at the source's length, and every
+      // loop's seam crossfades into what's left of its source past a slot,
+      // so the plan needs frame counts for the sources loops touch. A file
+      // at another rate than its track, which only a loop with `every`
+      // may loop, converts to a length no header holds, so its seams dip.
       const framesBySource = new Map<string, number>();
       for (const track of renderable) {
         for (const entry of track.inputs) {
-          if (entry.loop?.enabled && entry.loop.every === undefined) {
-            const ref = entryRef(entry, track.name);
-            const committed = fileBySource(ref);
-            if (committed !== undefined && !framesBySource.has(ref)) {
-              framesBySource.set(
-                ref,
-                wavFrameCount(join(project.root, committed.base, committed.file)),
-              );
-            }
+          if (!entry.loop?.enabled) continue;
+          const ref = entryRef(entry, track.name);
+          const committed = fileBySource(ref);
+          if (committed === undefined || framesBySource.has(ref)) continue;
+          const path = join(project.root, committed.base, committed.file);
+          if (entry.loop.every === undefined) {
+            framesBySource.set(ref, wavFrameCount(path));
+          } else {
+            const header = readWavHeader(path);
+            if (header.sampleRate === (track.rate ?? songRate)) framesBySource.set(ref, header.frames);
           }
         }
       }

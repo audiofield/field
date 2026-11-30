@@ -236,8 +236,9 @@ to its hand-tiled equivalent. A `truncate` loop's seam crossfades for
 reads on into its source for the fade, or as much of it as half the
 next slot and the rest of the source allow, while the next fades in.
 Where nothing of the source is left past the slot, the seam dips out
-and back in instead, and a `fade` of 0 joins the repetitions with no
-fade.
+and back in instead, as it does where the plan can't know the source's
+length: a source that renders first, or a file at another rate than its
+track. A `fade` of 0 joins the repetitions with no fade.
 
 ### `resample` — minted at rate edges
 

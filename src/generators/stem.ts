@@ -310,7 +310,9 @@ export function expandLoop(
   // seam dips out and back in; a fade of 0 joins the repetitions with none.
   const seams = bounds.slice(0, -1).map((slotStart, k) => {
     const nextSlot = slotEnd(k + 1) - slotEnd(k);
-    const rest = sourceFrames === undefined ? Infinity : sourceFrames - (readOffset + slotEnd(k) - slotStart);
+    // A source whose length the plan doesn't know, one that renders first
+    // or converts at the edge, dips rather than fade past its end.
+    const rest = sourceFrames === undefined ? 0 : sourceFrames - (readOffset + slotEnd(k) - slotStart);
     return Math.max(0, Math.min(loop.fade, Math.floor(nextSlot / 2), rest));
   });
   return bounds.map((slotStart, k) => {
