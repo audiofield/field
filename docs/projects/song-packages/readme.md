@@ -535,10 +535,12 @@ Not yet:
   bounce leaves its `at` on its source as it was. A generated part with no
   window of its own reaches as far as what's left of its render after its
   read, by its current recipe: its chosen variant, its SuperCollider
-  render's declared length, or its notes part's own length. Only where
-  none says is the render a build bounced for it used, since that names
-  the recipe it was built from. A notes part with neither a length nor a
-  build reaches only its start.
+  render's declared length, or its notes part's own length, which a
+  notes file without one ends at its last note. Only where none says is
+  the render a build bounced for it used, since that names the recipe it
+  was built from. One with nothing after it in the song keeps no window
+  at all and plays its whole render, so no length from an older build
+  crops it.
 - **A tempo or meter change past everything the song places** plays
   nothing in the app, whose last addition reaches only as far as the
   furthest part or marker on its source, so it doesn't survive a round
