@@ -296,6 +296,26 @@ Field keeps what only it has in keys and files the app reads past:
   `every` and `fade` in flicks, whose comp holds the rest of the file
   from the placement's read, so a seam can crossfade into it.
 - An EQ holds `normalize: false`.
+- A track's `track.yaml` can hold its own `time:`, as a track file
+  does. field-cli places the track's notes through it, and measures a
+  notes part with no window of its own by it, counting each bar in the
+  meter that holds where the bar falls. Where the song's time cuts or
+  repeats, that part reaches as far as the track's own tempo plays it,
+  so a cut inside its notes still stops it.
+- A part can hold `pan` and `pan_law` inside its track, which field-cli
+  plays and the app plays without.
+- A tempo ramp, which the app plays as stretches each at its first
+  tempo, is the song's exact `time:` in `song.yaml` beside `time_sha256`,
+  a hash of the time records it holds for. field-cli plays that exact
+  time while the records are unchanged, and places a part anchored to its
+  bar by it too; once the app edits them, it plays what they say, and
+  `field check` warns that the ramp no longer holds.
+- A MIDI take is the app's take of `kind: midi`, `audio/<take>/audio.yaml`,
+  naming its notes file in its record entry's folder and pinning it with
+  `sha256` and `bytes`, while its entry's `takes.yaml` chooses among the
+  takes. field-cli adds it to the song's ledger and never places it as
+  audio; a part that holds the record entry plays the chosen take
+  through the track's instrument, reaching as far as the take does.
 - field-cli's own effects keep their kinds: `limit`, `plate`, `hall`,
   and `freeverb`, field-cli's Freeverb. `effect: reverb` is the Field
   app's reverb, another algorithm, which field-cli warns that it doesn't

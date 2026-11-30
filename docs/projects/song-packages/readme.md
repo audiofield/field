@@ -585,3 +585,32 @@ where its sound ends, over the 5 ms seam fade, in field-cli's own loops
 and in a package's, even where an import's file ends there. The Field app
 stopped such a sound at its file's end with no fade, so it is to fade it
 out too.
+
+### 9.12 The old layout goes whole (DECIDED, 2026-11-29, Justin)
+
+The loader for one file per track goes, and `field song convert` with it:
+no command reads or writes the old layout, and a song in it is no song.
+The tests, which wrote their songs in the old layout because one file a
+track is short to write, write packages instead, through helpers that
+write a package's files for a track, a placement, a take, or a cable.
+Conversion gains no more kinds of material on the way. Rejected:
+keeping the loader as convert's input alone, with tests converting what
+they write, which keeps two layouts' worth of code to move a song nobody
+has; and keeping both layouts loadable, which keeps two loaders in step
+forever.
+
+### 9.13 field-cli's own keys, read but not converted (2026-11-29)
+
+With the old layout going (§9.12), `field song convert` gains no more
+kinds of material, and the reader alone learns the keys a package needs
+for what only field-cli has, so commands that edit a package in place
+can write them: a track's own `time:` in `track.yaml`, a part's `pan` and
+`pan_law`, a song's exact `time:` beside `time_sha256` for a tempo ramp,
+and a MIDI take as the app's take of `kind: midi`, which the Field app is
+to skip rather than open the song read-only. A notes part on a track with
+its own time is measured by that time, as the build plays it: by its
+tempo, and bar by bar through its meter changes. Before the song's time
+order exists, the reach that sets how far a source plays counts such a
+part at the slowest tempo and in the longest bars its track holds, so a
+cut inside its notes still cuts it. A kept tempo ramp places bar-anchored
+parts as well as notes, in a song of one record as in one of several.
