@@ -1,0 +1,165 @@
+{
+ "version": 1,
+ "name": "Shared song packages",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 265,
+  "title": "Play a song package of several segments through its full time order, and write tempo and meter changes as the app's segments",
+  "head": "3d9f16c5dd14629e44b3673e71aa8042a04cf553",
+  "headRef": "time-order",
+  "base": "50371ec9ed0d0f9ee01d72b82aaa78a6159953e3",
+  "baseRef": "renders",
+  "basePr": 264
+ },
+ "overview": {
+  "summary": [
+   "A song package stores editing decisions as separate files so that changes can be shared between devices. Its time records can repeat, remove, move, or replace source material. This change makes the command-line reader play those records as a complete song instead of refusing a package with several records.",
+   "The reader first resolves the records into an ordered sequence of source stretches, then places each part and marker wherever its source plays. The writer takes the opposite path: it writes each interval between tempo or meter changes as a segment, keeping audio on its original source positions.",
+   "The review requests changes for four reproduced failures: segment IDs change playback order at ten sections; rounding can create conflicting time events; a fully cut song crashes during loading; and recording still writes positions as if the song had only one segment."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Time and placement terms",
+    "html": "<ul class=\"tight\"><li><b>Source:</b> the original timeline that holds parts and markers.</li><li><b>Segment:</b> a time record that adds, removes, or replaces source material.</li><li><b>Stretch:</b> one uninterrupted source range in the resolved playback order.</li><li><b>Flick:</b> the package time unit, with 705600000 flicks per second.</li><li><b>Tick:</b> musical time, with 960 ticks per quarter note.</li></ul>"
+   },
+   {
+    "id": "checks",
+    "title": "Review evidence and limits",
+    "html": "<ul class=\"tight\"><li>Read all nine changed files and traced validation, rendering, repeated builds, generated parts, and recording.</li><li>193 package and timing tests pass, as do the build, type check, and plan validation. Plan validation reports the existing Projector template warning.</li><li>Independent temporary songs reproduce all four findings, including native audio rendering before and after conversion.</li><li>Time-stretched segments remain silent with a warning. Physical audio devices and phone playback were not exercised.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "time-core",
+   "title": "Resolve the song playback order",
+   "kicker": "Exact source ranges become an ordered song",
+   "intro": [
+    "A source is the original timeline on which audio parts sit. An addition inserts a source range into the song; a removal cuts a named range; and a replacement takes over material previously held by another segment. The new time core resolves these records into stretches, each with its source range, song position, tempo, meter, and speed.",
+    "Replacement chains preserve old names after editing records are compacted. Anchors follow the replacement that owns their material, while missing anchors and anchor cycles place material at the end. Integer arithmetic follows the package rounding rules so that repeated edits agree about exact boundaries."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "Ran all 96 time-core tests, covering replacement ownership, compacted chains, repeated passes, removals, anchor cycles, bar lines, source windows, and integer limits."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/package/time.ts",
+     "note": "New core parses time records, resolves source ownership and playback order, and maps source windows and bar lines into the song."
+    },
+    {
+     "path": "src/package/time.test.ts",
+     "note": "New behavioral cases exercise the time core with concrete segment and source positions.",
+     "collapsed": true
+    }
+   ]
+  },
+  {
+   "id": "read-playback",
+   "title": "Read parts through every played stretch",
+   "kicker": "Audio windows, markers, and musical positions follow the resolved order",
+   "intro": [
+    "A part places a comp, which chooses audio from takes, on a source timeline. The reader now maps that source through each stretch that plays it. A repeated range plays its parts twice, a cut range contributes no audio, and markers appear on every played pass.",
+    "Arrangement lowering moves and trims each part window to its stretch before applying its slip. It then resolves overlapping parts and picks and adds seam fades. The reader also converts each stretch into tempo and meter events for the existing graph and transport; off-grid meter changes move to a later bar with a warning."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "All reader, arrangement integration, package edit/record, writer, and timing tests passed in the 193-test focused run. Independent package and landing probes exposed the three reader-side flags below."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/package/arrangement.ts",
+     "note": "Cuts each root part to the source stretches that play it before expanding loops, resolving picks, and making file windows.",
+     "checks": [
+      {
+       "kind": "context",
+       "text": "The source stretch trims the grid window before slip moves its audio. The resulting audio may extend past the stretch after slip."
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.ts",
+     "note": "Builds time order, places audio and markers through its stretches, and derives the song tempo and meter maps.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 183,
+       "text": "Recording now accepts edited songs, but landing still adds song time to the first source origin. After cutting one second from source seconds 1–2, a take captured at song frame 96000 reloads at frame 48000. Map landing through the playback order or refuse arming until it is supported."
+      },
+      {
+       "kind": "flag",
+       "line": 750,
+       "text": "Rounding can create multiple events at one boundary. At 120 BPM, 4/4, 3/4, and 5/4 stretches beginning at 0, 1, and 1.5 seconds produce two meter changes at tick 3840 and throw in MeterMap. Sub-tick tempo changes likewise collide. Coalesce mapped transitions before constructing the maps."
+      },
+      {
+       "kind": "flag",
+       "line": 768,
+       "text": "Removing an entire addition leaves no stretches and returns empty tempo and meter arrays. TempoMap then throws before the project can check. Keep valid tick-zero maps for an empty playback order while leaving its audio silent."
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.test.ts",
+     "note": "Adds concrete playback cases for doubled bars, removed bars, tempo replacements, repeated markers, and unsupported speed changes.",
+     "collapsed": true
+    }
+   ]
+  },
+  {
+   "id": "write-segments",
+   "title": "Write tempo and meter as segments",
+   "kicker": "Conversion expresses the musical timeline in package time files",
+   "intro": [
+    "The command-line song model stores tempo and meter as events in musical ticks. Conversion now splits that timeline at every event and writes a plain addition for each interval, with source positions calculated through the tempo map. An interval that starts inside a bar records the next bar line as its downbeat.",
+    "All additions are anchored at the start and rely on their IDs to play in chronological order. Keeping this order is necessary for audio to remain on the same song positions when the package is read again."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "note": "Replaces the single time record with one interval per tempo or meter change.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 429,
+       "text": "The tenth section is named a-10, which sorts before a-2 under the package ID rules. A ten-tempo-section conversion changed 120,121,…,129 to 120,129,121,…,128. Native rendering moved audible input from frame 1000000 to about frame 259518, and a repeated build retained that output. Generate IDs whose order follows the intervals."
+      }
+     ]
+    },
+    {
+     "path": "src/package/write.test.ts",
+     "note": "Adds a three-interval conversion round trip that checks tempo, meter, and placement samples.",
+     "collapsed": true
+    }
+   ]
+  },
+  {
+   "id": "docs",
+   "title": "Record the supported behavior",
+   "kicker": "Living documentation and the plan describe full time-order playback",
+   "intro": [
+    "The project model now describes how repeated, cut, and replaced source material plays, how markers and musical positions follow it, and how conversion writes tempo and meter changes. The plan records this layer as built and lists the remaining support gaps.",
+    "Time stretching remains unsupported, so stretches at another speed play silence with a warning. Bar positions on repeated sources still count through song time rather than independently on the original source; that limitation is explicitly recorded."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "docs/project-model.md",
+     "note": "Updates the current package read/write contract and its time-stretching limitation.",
+     "collapsed": true
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Records the completed time-order layer in §9.10, including source stretches, event conversion, writing, and the remaining gaps.",
+     "collapsed": true
+    }
+   ]
+  }
+ ]
+}
