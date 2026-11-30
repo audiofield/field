@@ -1,0 +1,117 @@
+{
+ "version": 1,
+ "name": "Song package fixtures",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 280,
+  "title": "Read every song through one pipeline, and write a test's compact song as a song package",
+  "head": "10a510fba842ebfa80c91ed7db76157d2e01e5f5",
+  "headRef": "test-songs",
+  "base": "94ecc6442093ba1e37a8410c5693881b08473066",
+  "baseRef": "writer-gaps",
+  "basePr": 279
+ },
+ "overview": {
+  "summary": [
+   "Song packages keep a song in a directory that the Field app can open. This layer lets tests describe a song in compact YAML while the commands under test read a package written by the existing package writer.",
+   "The production loader first gains one pipeline for both layouts. The gain tests are the first migration; the compact production loader and the other fixture migrations remain later work."
+  ],
+  "cards": [
+   {
+    "id": "validation",
+    "title": "What the review checked",
+    "html": "<ul class=\"tight\"><li><b>Affected checks.</b> All 191 focused tests passed at the earlier head. After the clean rebase, the 9 helper and gain tests, typechecking, and project-plan validation passed again.</li><li><b>Assertion fidelity.</b> Mutations that break mono preservation and track replacement both failed the intended tests.</li><li><b>Remaining finding.</b> A dangling output-track link now passes the project check, unlike the exact base.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "loader",
+   "title": "One pipeline loads each song",
+   "kicker": "The file source and layout fill meet before generated material and validation.",
+   "intro": [
+    "A fill reads the song header, asset ledger, tracks, and markers into the loaded song. A source supplies file text and directory listings, so the remaining steps can load generated takes, recorded takes, and notes without knowing which layout supplied them.",
+    "Production songs use a disk source. The new test helper supplies compact YAML from memory and falls back to the existing package for supporting files. Validation still runs once after the project has its songs."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The loader, session-package, and live-notes tests passed at the earlier head. At the new head, exact-base controls still match normal songs, invalid song shapes, and notes diagnostics."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/model/project.ts",
+     "note": "Separates parsing from disk access, adds the source and fill contracts, and routes both layouts through readSong.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 296,
+       "text": "A dangling tracks/master.yaml link is listed by yamlFiles but treated as absent by existsSync. Two calls to check pass at this head with no diagnostics; the exact base reports an unreadable output-track file."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "fixtures",
+   "title": "Compact fixtures become packages",
+   "kicker": "Tests keep short YAML inputs and use the existing package writer.",
+   "intro": [
+    "compactSong loads and validates one fixture in memory, which lets a test inspect schema diagnostics without writing a package. writeCompactSong sends the loaded song through packageFiles, refuses errors by default, and replaces package YAML while keeping media and other supporting files.",
+    "Defaults supply the song name, 120 BPM in 4/4, track names, and an output track that places tracks which no other track places. The asset ledger can come from an existing package, so a fixture can reuse audio imported before the helper runs."
+   ],
+   "checks": [
+    {
+     "kind": "context",
+     "text": "Asset validation still reads bytes from disk. The pilot imports its audio first; supplying new asset bytes only through files is an optional improvement raised by the review."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/testing/compact-song.ts",
+     "note": "Defines compact fixture texts, layers them over package files, and replaces a package through packageFiles."
+    },
+    {
+     "path": "src/testing/compact-song.test.ts",
+     "note": "Checks package round trips, track replacement, retained audio, extra notes, error refusal, and reads that leave disk unchanged.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 50,
+       "text": "The rewrite test failed when track-directory removal was disabled, because the old track remained in the reloaded package."
+      }
+     ]
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Records the decision to preserve compact test syntax while routing fixtures through the package writer."
+    }
+   ]
+  },
+  {
+   "id": "gain",
+   "title": "Gain tests read song packages",
+   "kicker": "The pilot retains pan-law, validation, and rendered-level checks.",
+   "intro": [
+    "The gain tests now create a package, import their mono tone, and replace their track recipe through writeCompactSong. The pan-law assertion still depends on the source remaining mono after the gain insert.",
+    "A gain outside the compact schema range is inspected through compactSong, because package loading clamps the app gain range. The rendered test still checks a lower sample level and a limiter after a positive gain."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/graph/gain.test.ts",
+     "note": "Moves the fixture setup to packages and keeps the invalid-gain check in memory.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 53,
+       "text": "The pan-law assertion failed when gain was removed from mono-preserving effects. The unmodified native render test passed, including the limiter assertion."
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

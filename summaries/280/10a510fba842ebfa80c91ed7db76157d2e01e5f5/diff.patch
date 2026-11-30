@@ -1,0 +1,694 @@
+diff --git a/docs/projects/song-packages/readme.md b/docs/projects/song-packages/readme.md
+index 29a49b70..7caf5858 100644
+--- a/docs/projects/song-packages/readme.md
++++ b/docs/projects/song-packages/readme.md
+@@ -614,6 +614,17 @@ they write, which keeps two layouts' worth of code to move a song nobody
+ has; and keeping both layouts loadable, which keeps two loaders in step
+ forever.
+ 
++The tests' half changed on 2026-11-29. The tests keep writing compact
++one-file-per-track YAML, because it is short to write, and a test helper, `writeCompactSong` in
++`src/testing/compact-song.ts`, writes it as a package through the writer
++`field song convert` uses, `packageFiles`. Production still keeps no
++reader of the old layout. The helper reads its texts in memory through
++the pipeline every song loads through, `readSong`, so a test reads its
++song as field-cli reads any other, and the compact fill and the writer
++move into test code when the loader goes. Rejected: a helper for each
++kind of package file, which would need a second writer kept in step with
++`packageFiles`.
++
+ ### 9.13 field-cli's own keys, read but not converted (2026-11-29)
+ 
+ With the old layout going (§9.12), `field song convert` gains no more
+diff --git a/src/graph/gain.test.ts b/src/graph/gain.test.ts
+index 4caf6e44..7c71989d 100644
+--- a/src/graph/gain.test.ts
++++ b/src/graph/gain.test.ts
+@@ -1,14 +1,15 @@
+-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
++import { mkdtempSync, rmSync } from 'node:fs';
+ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { daemonBinary } from '../audiod/client.js';
+ import { readWav, writeWavFloat32 } from '../audio/wav.js';
+ import { buildLabels, explainLabel } from '../commands/build.js';
+-import { check } from '../commands/check.js';
+-import { scaffoldSong, createTrack } from '../commands/create.js';
++import { createSong } from '../commands/create.js';
+ import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
++import { diagnosticErrors } from '../model/project.js';
++import { compactSong, writeCompactSong } from '../testing/compact-song.js';
+ 
+ // `gain` sets a level inside a chain, so what follows it hears the
+ // signal at that level.
+@@ -26,7 +27,7 @@ let root: string;
+ beforeEach(async () => {
+   root = mkdtempSync(join(tmpdir(), 'field-gain-'));
+   init({ dir: root, name: 'gain' });
+-  scaffoldSong(root, 'creek');
++  createSong(root, 'creek');
+   const path = join(root, '..', `field-gain-${Date.now()}.wav`);
+   writeWavFloat32(path, 48000, [new Float32Array(4800).fill(0.5)]);
+   try {
+@@ -34,27 +35,31 @@ beforeEach(async () => {
+   } finally {
+     rmSync(path, { force: true });
+   }
+-  createTrack(root, 'creek', 'a');
+ });
+ 
+ afterEach(() => {
+   rmSync(root, { recursive: true, force: true });
+ });
+ 
+-const chain = (lines: string[]) =>
+-  writeFileSync(join(root, 'songs/creek/tracks/a.yaml'), ['name: a', 'inserts:', ...lines, 'inputs:', '  - audio: tone', ''].join('\n'));
++// The track a, playing the tone through the chain the lines spell.
++const track = (chain: string[]) => ['inserts:', ...chain, 'inputs:', '  - audio: tone'];
++const chain = (lines: string[], master?: string[]) =>
++  writeCompactSong(root, 'creek', { tracks: { a: track(lines), ...(master !== undefined ? { master } : {}) } });
+ 
+ describe('the gain insert', () => {
+   it('keeps a mono track mono through a gain, so its pan law still applies', async () => {
+-    chain(['  - effect: gain', '    gain_db: -3']);
+-    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: a\n    pan: 0.5\n    pan_law: equal_power\n');
++    chain(['  - effect: gain', '    gain_db: -3'], ['inputs:', '  - track: a', '    pan: 0.5', '    pan_law: equal_power']);
+     const clips = (await explainLabel(root, '//songs/creek/track:master')).parameters?.['clips'] as { pan_law?: string }[];
+     expect(clips).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
+   });
+ 
+   it('refuses a level outside −96 to +24 dB', async () => {
+-    chain(['  - effect: gain', '    gain_db: 30']);
+-    expect((await check(root)).ok).toBe(false);
++    // A package can't hold the level: the app's gain stops at +12 dB, and
++    // the reader keeps it there. So the track's own file is what refuses it.
++    const { project } = compactSong(root, 'creek', { tracks: { a: track(['  - effect: gain', '    gain_db: 30']) } });
++    expect(diagnosticErrors(project.diagnostics)).toContainEqual(
++      expect.objectContaining({ file: 'songs/creek.field/tracks/a.yaml', message: expect.stringContaining('inserts.0.gain_db') }),
++    );
+   });
+ 
+   describe.skipIf(binary === undefined)('rendered', () => {
+diff --git a/src/model/project.ts b/src/model/project.ts
+index 9f604d8b..2e69925f 100644
+--- a/src/model/project.ts
++++ b/src/model/project.ts
+@@ -227,6 +227,32 @@ function loadFile<T>(
+     project.diagnostics.push({ file: path, message: `unreadable: ${(err as Error).message}` });
+     return undefined;
+   }
++  return parseFile(project, path, raw, spec);
++}
++
++// A song's file from its source, by its path in the song: undefined, with
++// no diagnostic, when the source holds no such file.
++function loadSongFile<T>(
++  project: LoadedProject,
++  song: LoadedSong,
++  source: SongSource,
++  rel: string,
++  spec: FileSpec<T>,
++  onMissing?: () => void,
++): LoadedFile<T> | undefined {
++  const path = posix.normalize(`${song.dir}/${rel}`);
++  let raw: string | undefined;
++  try {
++    raw = source.text(rel);
++  } catch (err) {
++    project.diagnostics.push({ file: path, message: `unreadable: ${(err as Error).message}` });
++    return undefined;
++  }
++  if (raw === undefined) onMissing?.();
++  return raw === undefined ? undefined : parseFile(project, path, raw, spec);
++}
++
++function parseFile<T>(project: LoadedProject, path: string, raw: string, spec: FileSpec<T>): LoadedFile<T> | undefined {
+   const doc = parseDocument(raw);
+   if (doc.errors.length > 0) {
+     project.diagnostics.push({ file: path, message: `invalid YAML: ${doc.errors[0]!.message}` });
+@@ -250,6 +276,30 @@ function loadFile<T>(
+   return { path, data: parsed.data, raw, order: spec.order };
+ }
+ 
++// Where a song's files come from, by their slash-separated path in the
++// song: a directory on disk, or a test's texts in memory. `text` answers
++// undefined for a file that isn't there, and throws for one that is but
++// can't be read.
++export interface SongSource {
++  text(rel: string): string | undefined;
++  // The song-relative paths of the YAML files directly in a directory,
++  // sorted, leaving out dotfiles.
++  yamlFiles(rel: string): string[];
++}
++
++// A song directory on disk, with `field ui`'s pending edit in place of
++// the file it edits.
++export function diskSource(dirAbs: string): SongSource {
++  return {
++    text(rel) {
++      const abs = join(dirAbs, rel);
++      if (!existsSync(abs)) return undefined;
++      return pendingOverride?.path === resolve(abs) ? pendingOverride.text : readFileSync(abs, 'utf8');
++    },
++    yamlFiles: (rel) => yamlFiles(join(dirAbs, rel)).map((f) => posix.join(rel, basename(f))),
++  };
++}
++
+ // Dotfiles are editor debris, not project files: Emacs writes a dangling
+ // symlink named `.#track.yaml` while a buffer is unsaved, which ends in
+ // .yaml and would otherwise be loaded — under `build --watch` that turns
+@@ -277,12 +327,11 @@ export function takesPath(songDir: string, genName: string): string {
+ // a project ships in.
+ function loadEntryTakes(
+   project: LoadedProject,
+-  songDirAbs: string,
++  song: LoadedSong,
++  source: SongSource,
+   genName: string,
+ ): LoadedFile<GenerativeTakes> | undefined {
+-  const abs = takesPath(songDirAbs, genName);
+-  if (!existsSync(abs)) return undefined;
+-  const loaded = loadFile(project, abs, {
++  const loaded = loadSongFile(project, song, source, `audio/${genName}/${TAKES_FILENAME}`, {
+     schema: generativeTakesSchema,
+     order: generativeTakesOrder,
+   });
+@@ -306,12 +355,14 @@ export function recordTakesPath(songDir: string, name: string): string {
+ 
+ function loadRecordTakes(
+   project: LoadedProject,
+-  songDirAbs: string,
++  song: LoadedSong,
++  source: SongSource,
+   name: string,
+ ): LoadedFile<RecordTakes> | undefined {
+-  const abs = recordTakesPath(songDirAbs, name);
+-  if (!existsSync(abs)) return undefined;
+-  const loaded = loadFile(project, abs, { schema: recordTakesSchema, order: recordTakesOrder });
++  const loaded = loadSongFile(project, song, source, `audio/${name}/${RECORD_TAKES_FILENAME}`, {
++    schema: recordTakesSchema,
++    order: recordTakesOrder,
++  });
+   if (!loaded) return undefined;
+   if (loaded.data.record !== name) {
+     project.diagnostics.push({
+@@ -389,6 +440,28 @@ export function loadProject(
+ }
+ 
+ function loadProjectFiles(root: string): LoadedProject {
++  const project = projectContext(root);
++  const songsDir = join(project.root, 'songs');
++  const songDirs = existsSync(songsDir)
++    ? readdirSync(songsDir)
++        .sort()
++        .map((name) => join(songsDir, name))
++        .filter((p) => statSync(p).isDirectory())
++    : [];
++
++  for (const dir of songDirs) {
++    const source = diskSource(dir);
++    const version = packageVersion(dir);
++    const fill = version !== undefined ? packageFill(dir, version) : compactFill(source);
++    readSong(project, emptySong(project, dir), fill, source);
++  }
++
++  validateProject(project);
++  return project;
++}
++
++// A project with its manifest and shared ledger read, and no songs yet.
++export function projectContext(root: string): LoadedProject {
+   const project: LoadedProject = { root: resolve(root), songs: [], diagnostics: [] };
+ 
+   project.manifest = loadFile(project, join(project.root, PROJECT_MANIFEST), {
+@@ -403,86 +476,75 @@ function loadProjectFiles(root: string): LoadedProject {
+       order: assetsFileOrder,
+     });
+   }
++  return project;
++}
+ 
+-  const songsDir = join(project.root, 'songs');
+-  const songDirs = existsSync(songsDir)
+-    ? readdirSync(songsDir)
+-        .sort()
+-        .map((name) => join(songsDir, name))
+-        .filter((p) => statSync(p).isDirectory())
+-    : [];
+-
+-  for (const dir of songDirs) {
+-    const name = songNameOfDir(basename(dir));
+-    const song: LoadedSong = {
+-      name,
+-      dir: projectPath(project.root, dir),
+-      pkg: `songs/${name}`,
+-      tracks: [],
+-      genTakes: new Map(),
+-      recordTakes: new Map(),
+-      parts: new Map(),
+-      takeNotes: new Map(),
+-      cables: [],
+-    };
++// The song a directory holds, before any of its files are read.
++export function emptySong(project: LoadedProject, dirAbs: string): LoadedSong {
++  const name = songNameOfDir(basename(dirAbs));
++  return {
++    name,
++    dir: projectPath(project.root, dirAbs),
++    pkg: `songs/${name}`,
++    tracks: [],
++    genTakes: new Map(),
++    recordTakes: new Map(),
++    parts: new Map(),
++    takeNotes: new Map(),
++    cables: [],
++  };
++}
+ 
+-    const version = packageVersion(dir);
+-    if (version !== undefined) {
+-      loadPackageSong(project, song, dir, version);
+-      loadGenerated(project, song, dir);
+-      project.songs.push(song);
+-      continue;
+-    }
++// How a song's own files are read into it: its song.yaml, ledger,
++// tracks, and markers. A song package's fill and the one-file-per-track
++// fill each leave the same shape of song, which readSong finishes.
++export type SongFill = (project: LoadedProject, song: LoadedSong) => void;
++
++// The one pipeline every song is read through: its fill, then the time
++// its song.yaml carries and what its generated entries draw on from
++// `source`, and then the song joins the project. validateProject runs
++// once every song is read.
++export function readSong(project: LoadedProject, song: LoadedSong, fill: SongFill, source: SongSource): void {
++  fill(project, song);
++  // The song's maps ride song.yaml; `time` here is the loaded copy so
++  // consumers never reach through the file shape.
++  song.time = song.song?.data.time;
++  if (song.song && song.time === undefined) {
++    project.diagnostics.push({ file: song.song.path, message: 'missing time: (tempo and meter)' });
++  }
++  loadGenerated(project, song, source);
++  project.songs.push(song);
++}
+ 
++// One file per track: song.yaml, assets.yaml, tracks/<name>.yaml, and
++// markers.yaml, as `source` holds them.
++export function compactFill(source: SongSource): SongFill {
++  return (project, song) => {
+     // The casts on time-carrying files (song, tracks) are
+     // the load boundary of musical-time.md §1.6: their schemas parse the
+     // file types, whose time fields may be [bar, beat?, tick?] arrays;
+     // validate() resolves every array to a tick scalar (or diagnoses)
+     // before loadProject returns, which is what makes the resolved types
+     // true for every caller.
+-    const songYaml = join(dir, 'song.yaml');
+-    if (existsSync(songYaml)) {
+-      song.song = loadFile(project, songYaml, { schema: songSchema, order: songOrder }) as
+-        | LoadedFile<Song>
+-        | undefined;
+-    } else {
+-      project.diagnostics.push({ file: song.dir, message: 'missing song.yaml' });
+-    }
+-
+-    // The song's maps ride song.yaml; `time` here is the loaded copy so
+-    // consumers never reach through the file shape.
+-    song.time = song.song?.data.time;
+-    if (song.song && song.time === undefined) {
+-      project.diagnostics.push({ file: song.song.path, message: 'missing time: (tempo and meter)' });
+-    }
+-
+-
+-    const assetsYaml = join(dir, 'assets.yaml');
+-    if (existsSync(assetsYaml)) {
+-      song.assets = loadFile(project, assetsYaml, {
+-        schema: assetsFileSchema,
+-        order: assetsFileOrder,
+-      });
+-    }
+-
+-    for (const file of yamlFiles(join(dir, 'tracks'))) {
+-      const track = loadFile(project, file, { schema: trackSchema, order: trackOrder }) as
++    const missing = () => project.diagnostics.push({ file: song.dir, message: 'missing song.yaml' });
++    song.song = loadSongFile(project, song, source, 'song.yaml', { schema: songSchema, order: songOrder }, missing) as
++      | LoadedFile<Song>
++      | undefined;
++    song.assets = loadSongFile(project, song, source, 'assets.yaml', {
++      schema: assetsFileSchema,
++      order: assetsFileOrder,
++    });
++    for (const file of source.yamlFiles('tracks')) {
++      const track = loadSongFile(project, song, source, file, { schema: trackSchema, order: trackOrder }) as
+         | LoadedFile<Track>
+         | undefined;
+       if (track) song.tracks.push(track);
+     }
+-    loadGenerated(project, song, dir);
+-
+-    const markersYaml = join(dir, MARKERS_FILENAME);
+-    if (existsSync(markersYaml)) {
+-      song.markers = loadFile(project, markersYaml, { schema: markersFileSchema, order: markersFileOrder });
+-    }
+-
+-    project.songs.push(song);
+-  }
+-
+-  validate(project);
+-  return project;
++    song.markers = loadSongFile(project, song, source, MARKERS_FILENAME, {
++      schema: markersFileSchema,
++      order: markersFileOrder,
++    });
++  };
+ }
+ 
+ // Every loaded file in declaration order, for generic passes like
+@@ -508,7 +570,7 @@ export function allFiles(project: LoadedProject): LoadedFile<unknown>[] {
+ 
+ // Semantic checks beyond per-file schemas: identity rules, tempo/meter
+ // validity, referential integrity, and canonical formatting.
+-function validate(project: LoadedProject): void {
++export function validateProject(project: LoadedProject): void {
+   const push = (file: string, message: string, severity?: 'warning') =>
+     project.diagnostics.push({ file, message, ...(severity !== undefined ? { severity } : {}) });
+   const root = project.root;
+@@ -1687,7 +1749,7 @@ export async function verifyAssetHashes(project: LoadedProject): Promise<Diagnos
+ // What a song's generated entries draw on, which a package keeps where
+ // a song directory does: each generative entry's and record entry's takes,
+ // by gen node name, a chosen MIDI take's notes, and the parts in notes/.
+-function loadGenerated(project: LoadedProject, song: LoadedSong, dir: string): void {
++function loadGenerated(project: LoadedProject, song: LoadedSong, source: SongSource): void {
+   // Stitch each generative entry's takes in by gen node name. Two
+   // entries minting one name is a collision diagnosed in the check
+   // pass; loading the same file twice here is merely idempotent.
+@@ -1695,11 +1757,11 @@ function loadGenerated(project: LoadedProject, song: LoadedSong, dir: string): v
+     for (const entry of track.data.inputs) {
+       if (entry.generative !== undefined) {
+         const name = generatorName(entry, track.data.name);
+-        const takes = loadEntryTakes(project, dir, name);
++        const takes = loadEntryTakes(project, song, source, name);
+         if (takes) song.genTakes.set(name, takes);
+       } else if (entry.record !== undefined) {
+         const name = generatorName(entry, track.data.name);
+-        const takes = loadRecordTakes(project, dir, name);
++        const takes = loadRecordTakes(project, song, source, name);
+         if (takes) song.recordTakes.set(name, takes);
+       }
+     }
+@@ -1712,16 +1774,27 @@ function loadGenerated(project: LoadedProject, song: LoadedSong, dir: string): v
+     if (take === undefined || !isMidiTakeRow(take)) continue;
+     const asset = song.assets?.data.assets.find((a) => a.name === take.asset);
+     const { path } = asset !== undefined ? resolveAssetFile(project.root, song.dir, asset.file) : {};
+-    const notes = path !== undefined ? loadFile(project, path, { schema: notesFileSchema, order: notesFileOrder }) : undefined;
++    const notes =
++      path !== undefined
++        ? loadSongFile(project, song, source, projectPath(join(project.root, song.dir), path), {
++            schema: notesFileSchema,
++            order: notesFileOrder,
++          })
++        : undefined;
+     if (notes) song.takeNotes.set(take.asset, notes);
+   }
+ 
+-  for (const file of yamlFiles(join(dir, 'notes'))) {
+-    const part = loadFile(project, file, { schema: notesFileSchema, order: notesFileOrder });
+-    if (part) song.parts.set(basename(file, '.yaml'), part);
++  for (const file of source.yamlFiles('notes')) {
++    const part = loadSongFile(project, song, source, file, { schema: notesFileSchema, order: notesFileOrder });
++    if (part) song.parts.set(posix.basename(file, '.yaml'), part);
+   }
+ }
+ 
++// A song package's files, read as the fill below describes.
++export function packageFill(dirAbs: string, version: number): SongFill {
++  return (project, song) => loadPackageSong(project, song, dirAbs, version);
++}
++
+ // A song package read into the files Field's own layout holds, each
+ // parsed by the schema the file would have, and each carrying the path
+ // of the package file it came from, so a diagnostic names a file you can
+@@ -1745,7 +1818,6 @@ function loadPackageSong(project: LoadedProject, song: LoadedSong, dirAbs: strin
+     return { path, data: result.data, raw: '', order };
+   };
+   song.song = parsed(`${song.dir}/song.yaml`, read.song, songSchema, songOrder) as LoadedFile<Song> | undefined;
+-  song.time = song.song?.data.time;
+   song.assets = parsed(`${song.dir}/audio`, { assets: read.assets }, assetsFileSchema, assetsFileOrder);
+   for (const track of read.tracks) {
+     const loaded = parsed(track.path, track.data, trackSchema, trackOrder) as LoadedFile<Track> | undefined;
+diff --git a/src/testing/compact-song.test.ts b/src/testing/compact-song.test.ts
+new file mode 100644
+index 00000000..f40c92b5
+--- /dev/null
++++ b/src/testing/compact-song.test.ts
+@@ -0,0 +1,75 @@
++import { existsSync, mkdtempSync, rmSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { writeWavFloat32 } from '../audio/wav.js';
++import { createSong } from '../commands/create.js';
++import { importAsset } from '../commands/import.js';
++import { init } from '../commands/init.js';
++import { diagnosticErrors, loadProject } from '../model/project.js';
++import { compactSong, writeCompactSong } from './compact-song.js';
++
++let root: string;
++
++beforeEach(async () => {
++  root = mkdtempSync(join(tmpdir(), 'field-compact-'));
++  init({ dir: root, name: 'album' });
++  createSong(root, 'creek');
++  const path = join(root, '..', `field-compact-${Date.now()}.wav`);
++  writeWavFloat32(path, 48000, [new Float32Array(4800).fill(0.5)]);
++  try {
++    await importAsset(root, 'creek', path, 'riff');
++  } finally {
++    rmSync(path, { force: true });
++  }
++});
++
++afterEach(() => {
++  rmSync(root, { recursive: true, force: true });
++});
++
++const tracks = () => new Map(loadProject(root).songs.find((s) => s.name === 'creek')!.tracks.map((t) => [t.data.name, t.data]));
++
++describe('writeCompactSong', () => {
++  it('writes a package that reads back as the song, with the output placing each top track', () => {
++    writeCompactSong(root, 'creek', {
++      tracks: { keys: ['inputs:', '  - track: hook'], hook: ['inputs:', '  - audio: riff'], bass: 'inputs: []\n' },
++    });
++    const project = loadProject(root);
++    expect(diagnosticErrors(project.diagnostics)).toEqual([]);
++    expect(project.songs.map((s) => s.dir)).toEqual(['songs/creek.field']);
++    const read = tracks();
++    expect(read.get('keys')).toMatchObject({ inputs: [expect.objectContaining({ track: 'hook' })] });
++    expect(read.get('hook')!.inputs).toEqual([expect.objectContaining({ audio: 'riff' })]);
++    expect(read.get('master')!.inputs.map((e) => e.track)).toEqual(['keys', 'bass']);
++  });
++
++  it('replaces the YAML of an earlier write and keeps its audio', () => {
++    writeCompactSong(root, 'creek', { tracks: { a: ['inputs:', '  - audio: riff'] } });
++    writeCompactSong(root, 'creek', { tracks: { b: ['inputs:', '  - audio: riff'] } });
++    expect([...tracks().keys()].sort()).toEqual(['b', 'master']);
++    expect(existsSync(join(root, 'songs/creek.field/audio/riff/riff.wav'))).toBe(true);
++  });
++
++  it('writes other files as they are', () => {
++    writeCompactSong(root, 'creek', { files: { 'notes/hum.yaml': ['notes:', '  - at: 0', '    length: 480', '    note: 60'] } });
++    expect(loadProject(root).songs[0]!.parts.has('hum')).toBe(true);
++  });
++
++  it('refuses a song with errors', () => {
++    expect(() => writeCompactSong(root, 'creek', { tracks: { a: ['inputs:', '  - audio: nothing'] } })).toThrow(/doesn't load/);
++  });
++});
++
++describe('compactSong', () => {
++  it("reports a track file's diagnostics at the package's path", () => {
++    const { project } = compactSong(root, 'creek', { tracks: { a: ['inputs:', '  - audio: 3'] } });
++    expect(diagnosticErrors(project.diagnostics)).toContainEqual(expect.objectContaining({ file: 'songs/creek.field/tracks/a.yaml' }));
++  });
++
++  it('reads the song without writing it', () => {
++    const { song } = compactSong(root, 'creek', { tracks: { a: ['inputs:', '  - audio: riff'] } });
++    expect(song.tracks.map((t) => t.data.name)).toEqual(['a', 'master']);
++    expect([...tracks().keys()]).toEqual(['master']);
++  });
++});
+diff --git a/src/testing/compact-song.ts b/src/testing/compact-song.ts
+new file mode 100644
+index 00000000..0404a067
+--- /dev/null
++++ b/src/testing/compact-song.ts
+@@ -0,0 +1,167 @@
++import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
++import { dirname, join, posix } from 'node:path';
++import { parse, parseDocument } from 'yaml';
++import { SONG_OUTPUT_NAME } from '../labels.js';
++import {
++  compactFill,
++  diagnosticErrors,
++  diskSource,
++  emptySong,
++  formatDiagnostic,
++  projectContext,
++  readSong,
++  SESSION_EXTENSION,
++  validateProject,
++  type LoadedProject,
++  type LoadedSong,
++  type SongSource,
++} from '../model/project.js';
++import { packageVersion, readPackage } from '../package/read.js';
++import { packageFiles, yamlText } from '../package/write.js';
++
++// A test's song, written in the compact one-file-per-track YAML and kept
++// as a song package, songs/<name>.field/, through the writer field-cli
++// keeps for that (packageFiles).
++//
++// Each text is a string or a list of lines. The texts describe the whole
++// song:
++//
++// - `song` is song.yaml. A missing `name:` is the song's, and a missing
++//   `time:` is 120 BPM in 4/4.
++// - `tracks` maps each track's name to its file, whose `name:` defaults to
++//   that name. Without a `master`, the output places at 0 each track that
++//   no other track places, as `field track create` does.
++// - `assets` is assets.yaml. Without it, the song's ledger is the one the
++//   package already holds, such as the audio `field import` put there.
++// - `markers` is markers.yaml.
++// - `files` holds any other file by its path in the song, such as
++//   notes/<part>.yaml or audio/<gen>/variants.yaml. The loader reads these
++//   from the texts first and the package on disk second, and
++//   writeCompactSong writes them into the package as they are.
++export interface CompactTexts {
++  song?: Text;
++  tracks?: Record<string, Text>;
++  assets?: Text;
++  markers?: Text;
++  files?: Record<string, Text | Buffer>;
++}
++
++type Text = string | string[];
++
++// The song the texts describe, loaded and validated as field-cli loads a
++// song, at the package's paths, so a test can assert its diagnostics
++// without writing anything. The project holds this song alone.
++export function compactSong(root: string, name: string, texts: CompactTexts): { project: LoadedProject; song: LoadedSong } {
++  const { project, song } = load(root, name, texts);
++  return { project, song };
++}
++
++// Writes the song the texts describe as songs/<name>.field/, replacing
++// the package's YAML and keeping its audio, renders, and artwork. It
++// throws when a text doesn't parse, when the song has errors (unless
++// `allowErrors`), and when the writer can't hold something the song has
++// (Unwritable). To test an input the schema refuses, write a valid song
++// and then edit the package file. Returns the package's directory.
++export function writeCompactSong(root: string, name: string, texts: CompactTexts, opts: { allowErrors?: boolean } = {}): string {
++  const { project, song, parseErrors } = load(root, name, texts);
++  const errors = opts.allowErrors ? parseErrors : diagnosticErrors(project.diagnostics);
++  if (errors.length > 0) throw new Error(`${song.dir} doesn't load:\n${errors.map(formatDiagnostic).join('\n')}`);
++  const { files } = packageFiles(project, song);
++
++  const dir = join(project.root, song.dir);
++  for (const path of ['song.yaml', 'app.yaml', 'time', 'tracks', 'comps', 'markers']) {
++    rmSync(join(dir, path), { recursive: true, force: true });
++  }
++  if (existsSync(join(dir, 'audio'))) {
++    for (const item of readdirSync(join(dir, 'audio'), { withFileTypes: true })) {
++      if (item.isDirectory()) rmSync(join(dir, 'audio', item.name, 'audio.yaml'), { force: true });
++    }
++  }
++  const write = (path: string, content: string | Buffer) => {
++    mkdirSync(dirname(join(dir, path)), { recursive: true });
++    writeFileSync(join(dir, path), content);
++  };
++  for (const [path, text] of files) write(path, text);
++  for (const [path, content] of Object.entries(texts.files ?? {})) write(path, Buffer.isBuffer(content) ? content : lines(content));
++  return dir;
++}
++
++function load(root: string, name: string, texts: CompactTexts) {
++  const project = projectContext(root);
++  const dirAbs = join(project.root, 'songs', `${name}${SESSION_EXTENSION}`);
++  const song = emptySong(project, dirAbs);
++  const source = layered(compactFiles(dirAbs, song.dir, name, texts), diskSource(dirAbs));
++  readSong(project, song, compactFill(source), source);
++  const parseErrors = diagnosticErrors(project.diagnostics);
++  validateProject(project);
++  return { project, song, parseErrors };
++}
++
++// The compact files the texts make, by their path in the song.
++function compactFiles(dirAbs: string, songDir: string, name: string, texts: CompactTexts): Map<string, string> {
++  const files = new Map<string, string>();
++  for (const [path, content] of Object.entries(texts.files ?? {})) {
++    if (!Buffer.isBuffer(content)) files.set(posix.normalize(path), lines(content));
++  }
++
++  const songDoc = parseDocument(texts.song !== undefined ? lines(texts.song) : '{}');
++  if (songDoc.errors.length === 0) {
++    if (!songDoc.has('name')) songDoc.set('name', name);
++    if (!songDoc.has('time')) {
++      songDoc.set('time', { tempo: [{ at: 0, bpm: 120 }], meter: [{ at: 0, numerator: 4, denominator: 4 }] });
++    }
++  }
++  files.set('song.yaml', songDoc.errors.length === 0 ? songDoc.toString() : lines(texts.song!));
++
++  if (texts.assets !== undefined) {
++    files.set('assets.yaml', lines(texts.assets));
++  } else {
++    const version = packageVersion(dirAbs);
++    const assets = version !== undefined ? readPackage(dirAbs, songDir, version).assets : [];
++    if (assets.length > 0) files.set('assets.yaml', yamlText({ assets }));
++  }
++
++  const tracks = new Map(Object.entries(texts.tracks ?? {}).map(([track, text]) => [track, lines(text)]));
++  if (!tracks.has(SONG_OUTPUT_NAME)) {
++    const placed = new Set([...tracks.values()].flatMap(placedTracks));
++    const top = [...tracks.keys()].filter((t) => !placed.has(t));
++    tracks.set(SONG_OUTPUT_NAME, yamlText({ inputs: top.map((track) => ({ track })) }));
++  }
++  for (const [track, text] of tracks) {
++    const doc = parseDocument(text);
++    const named = doc.errors.length === 0 && doc.contents !== null && !doc.has('name') ? `name: ${track}\n${text}` : text;
++    files.set(`tracks/${track}.yaml`, named);
++  }
++
++  if (texts.markers !== undefined) files.set('markers.yaml', lines(texts.markers));
++  return files;
++}
++
++// The tracks a track file's lanes place.
++function placedTracks(text: string): string[] {
++  try {
++    const inputs = (parse(text) as { inputs?: { track?: unknown }[] } | null)?.inputs;
++    return Array.isArray(inputs) ? inputs.flatMap((e) => (typeof e?.track === 'string' ? [e.track] : [])) : [];
++  } catch {
++    return [];
++  }
++}
++
++// The compact files, over the package on disk for anything else, such as
++// a generation's takes. The compact files are the song's whole
++// song.yaml, ledger, tracks, and markers, so the package's never show.
++function layered(files: Map<string, string>, disk: SongSource): SongSource {
++  const owned = (rel: string) => ['song.yaml', 'assets.yaml', 'markers.yaml'].includes(rel) || rel.startsWith('tracks/');
++  return {
++    text: (rel) => files.get(posix.normalize(rel)) ?? (owned(posix.normalize(rel)) ? undefined : disk.text(rel)),
++    yamlFiles(rel) {
++      const dir = posix.normalize(rel);
++      const own = [...files.keys()].filter((k) => posix.dirname(k) === dir && k.endsWith('.yaml') && !posix.basename(k).startsWith('.'));
++      return [...new Set([...own, ...(dir === 'tracks' ? [] : disk.yamlFiles(rel))])].sort();
++    },
++  };
++}
++
++function lines(text: Text): string {
++  return typeof text === 'string' ? text : `${text.join('\n')}\n`;
++}
