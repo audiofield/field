@@ -584,4 +584,3 @@ where its sound ends, over the 5 ms seam fade, in field-cli's own loops
 and in a package's, even where an import's file ends there. The Field app
 stopped such a sound at its file's end with no fade, so it is to fade it
 out too.
-
