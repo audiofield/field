@@ -1,0 +1,134 @@
+{
+ "version": 1,
+ "name": "Package mix editing",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 269,
+  "title": "Edit a song package's mix in field ui, in the files the Field app keeps it in",
+  "head": "fd58630c43eb6699eb99156fe8eec5e292d57297",
+  "headRef": "ui-package-mix",
+  "base": "8d12d927ec9032dbe5c9dde6e542675aedeb8466",
+  "baseRef": "main"
+ },
+ "overview": {
+  "summary": [
+   "A song package stores each lane and insert in its own YAML file so the Field app can share edits across devices. The CLI already plays these packages, but its web UI refuses every edit. This change lets you adjust a lane's level, pan, and mute, and add, edit, or remove supported effects in their original files.",
+   "The loader now remembers the file behind each editable item. The server uses that information to update one file, reload the project to check the result, and restore the original bytes if the write adds an error. Clip timing, EQ settings, level inserts, and hosted plugin settings remain outside this change."
+  ],
+  "cards": [
+   {
+    "id": "review",
+    "title": "Three fixes remain",
+    "html": "<ul class=\"tight\"><li><b>Stale gestures.</b> Package requests ignore the snapshot hash, so a repeated removal can delete another insert.</li><li><b>Effect order.</b> The UI passes an out-of-range append index, putting a new effect before an existing chain.</li><li><b>Comments.</b> Editing a scalar insert value discards its inline annotation.</li></ul>"
+   },
+   {
+    "id": "validation",
+    "title": "Validation performed",
+    "html": "<p>All 439 distinct focused tests pass, including the native-dependent cases after configuring the matching daemon. CLI and UI builds, typecheck, and plan validation pass. A real WebSocket session reproduces the stale removal and append-order defects; a YAML round trip reproduces the comment loss.</p>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "sources",
+   "title": "Keep the file behind each item",
+   "kicker": "Provenance survives the package-to-track translation",
+   "intro": [
+    "The package reader presents the rest of the CLI with ordinary tracks, even though the package stores a lane or effect in a separate file. It now keeps an origin alongside each input and insert: its original package path and, for inserts, the kind of settings that file holds.",
+    "The loaded song exposes these origins by track name. Derived audio clips and master-section effects have no single editable source, so their positions carry no origin."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "Traced origin indexes through lane sorting, insert conversion, and appended cable receives. The package tests pass with the added provenance."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/package/read.ts",
+     "note": "Record lane paths and insert kinds while constructing the playable tracks."
+    },
+    {
+     "path": "src/model/project.ts",
+     "note": "Expose the origins beside the loaded package version, keyed by track name."
+    },
+    {
+     "path": "src/package/read.test.ts",
+     "note": "Check the package version without requiring its metadata to contain only that field.",
+     "collapsed": true
+    }
+   ]
+  },
+  {
+   "id": "writes",
+   "title": "Edit one package file",
+   "kicker": "Shared validation and writers preserve surrounding YAML",
+   "intro": [
+    "Lane edits set or remove level, pan, and mute keys in the lane file. Supported effect edits validate only the settings the gesture sends, then write those keys in the effect file. Removing an insert deletes its file.",
+    "The shared insert writer also chooses a position before the lane's fader and pan when an effect is appended. This keeps the app's chain order aligned with the CLI, which applies the lane level after the track."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/ui-edits.ts",
+     "note": "Share fresh effect settings and schema validation with package edits."
+    },
+    {
+     "path": "src/package/edit.ts",
+     "note": "Add lane/effect edit and removal helpers, and bound an appended position by lane controls.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 207,
+       "text": "A fresh scalar node replaces the previous one and loses its inline comment. Editing mix: 0.3 # keep the vocal dry to 0.5 removes the annotation; the track-file editor preserves it."
+      }
+     ]
+    },
+    {
+     "path": "src/package/edit.test.ts",
+     "note": "Exercise source provenance, minimal YAML edits, removal, and insertion before lane controls.",
+     "collapsed": true
+    }
+   ]
+  },
+  {
+   "id": "ui",
+   "title": "Route mix gestures into the package",
+   "kicker": "The WebSocket handler selects package edits before track-file edits",
+   "intro": [
+    "The web UI sends a file path, an item index, and a hash of the snapshot it displayed. The server now resolves package origins first, calls the matching writer, and broadcasts a fresh snapshot after a successful write.",
+    "Unsupported package gestures return a specific refusal. A write that adds a diagnostic restores the saved file content; existing project errors do not block an otherwise valid mix edit."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/ui.ts",
+     "note": "Route package lane and insert operations through the new source map and checked write path.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 556,
+       "text": "Package requests never validate their supplied hash, and snapshots hash empty synthetic track text. A real WebSocket sequence sent the same index-0 removal twice and deleted two different insert files. Fingerprint the package sources and reject stale gestures before resolving indexes."
+      },
+      {
+       "kind": "flag",
+       "line": 749,
+       "text": "MAX_SAFE_INTEGER is not an append index for this helper: both neighboring entries are absent. Adding Freeverb to Hall at position 2 and Limit at position 3 writes position 1 and plays Freeverb first. Use the actual chain length or normalize the index."
+      }
+     ]
+    },
+    {
+     "path": "docs/project-model.md",
+     "note": "Describe supported package mix gestures and the edits that still refuse.",
+     "collapsed": true
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Record package mix editing in the in-progress plan while leaving clip edits and other remaining work explicit.",
+     "collapsed": true
+    }
+   ]
+  }
+ ]
+}
