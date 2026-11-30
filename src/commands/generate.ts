@@ -35,14 +35,12 @@ import {
   generativeTakesOrder,
   generativeTakesSchema,
   TAKES_FILENAME,
-  trackOrder,
   trackSchema,
   type GenerativeTakes,
 } from '../schema/index.js';
 import { barTicks, TempoMap } from '../time/tempo.js';
 import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
 import { addPackageTrack } from '../package/edit.js';
-import { packageVersion } from '../package/read.js';
 import { yamlText } from '../package/write.js';
 
 const execFileAsync = promisify(execFile);
@@ -382,10 +380,9 @@ export async function generateVariants(
     throw new Error(`no such song "${options.song}"`);
   }
   const songDir = songDirOf(root, options.song);
-  // A package keeps a generation's takes where a song directory does,
-  // and a new request's track as a folder with the entry as its part.
-  const inPackage = packageVersion(songDir) !== undefined;
-  const scaffold = inPackage ? join(songDir, 'tracks', name) : join(songDir, 'tracks', `${name}.yaml`);
+  // A package keeps a generation's takes in audio/<name>/, and a new
+  // request's track as a folder with the entry as its part.
+  const scaffold = join(songDir, 'tracks', name);
   const outputDir = join(songDir, 'audio', name);
   // Where the request comes from: a generative entry minting this name
   // if one exists (§18 step 3), the flags otherwise — the create path,
@@ -449,7 +446,7 @@ export async function generateVariants(
     );
   }
   if (entryFill === undefined) {
-    // The create path writes tracks/<name>.yaml, so the file, the gen
+    // The create path writes the track tracks/<name>/, so the folder, the gen
     // node name, and the bare name must all be free — an existing track
     // of that name would be overwritten, another track's generator would
     // collide in gen:, and an existing takes directory would be written
@@ -634,25 +631,18 @@ export async function generateVariants(
           ],
         };
         trackSchema.parse(raw);
-        if (inPackage) {
-          // The track, with a lane at the end of the output's, and the
-          // entry as its one part (song-packages.md §9.7).
-          addPackageTrack(songDir, name);
-          mkdirSync(join(scaffold, 'parts'), { recursive: true });
-          writeFileSync(join(scaffold, 'parts', `${name}.yaml`), yamlText({ at: 0, entry: raw.inputs[0] }));
-        } else {
-          const doc = new Document(raw);
-          mkdirSync(join(songDir, 'tracks'), { recursive: true });
-          canonicalizeDocument(doc, trackOrder);
-          writeFileSync(scaffold, stringifyDocument(doc));
-        }
+        // The track, with a lane at the end of the output's, and the
+        // entry as its one part (song-packages.md §9.7).
+        addPackageTrack(songDir, name);
+        mkdirSync(join(scaffold, 'parts'), { recursive: true });
+        writeFileSync(join(scaffold, 'parts', `${name}.yaml`), yamlText({ at: 0, entry: raw.inputs[0] }));
       }
 
       return {
         recipePath:
           entryFill !== undefined
             ? entryFill.trackPath
-            : projectPath(root, inPackage ? join(scaffold, 'parts', `${name}.yaml`) : scaffold),
+            : projectPath(root, join(scaffold, 'parts', `${name}.yaml`)),
         files,
         seeds: response.seeds,
         model: response.model,

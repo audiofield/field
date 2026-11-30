@@ -28,16 +28,18 @@ project/
 │   ├── plugins/          # things that change sound: chains and presets
 │   └── assets.yaml       # the shared ledger: //shared/asset:<name>
 ├── songs/
-│   └── <song>/
-│       ├── song.yaml     # name, time (tempo + meter), rate, length, loop
-│       ├── tracks/       # one file per track: inserts and its inputs
+│   └── <song>.field/     # a song package, in the Field app's layout
+│       ├── song.yaml     # name, rate, version, length, loop
+│       ├── time/         # the song's segments: tempo and meter
+│       ├── tracks/       # a folder per track: its lanes, parts, and inserts
+│       ├── comps/        # what each audio part places
 │       ├── notes/        # one file per part: notes in bars and beats
 │       ├── audio/        # ALL committed song sound (LFS): recorded,
 │       │                 # imported, generated — a directory per item
-│       │                 # (audio/<name>/), takes and their pins
-│       │                 # beside the bytes (project-layout.md §4.11)
-│       ├── assets.yaml   # the song's ledger
-│       ├── markers.yaml  # named positions, in samples (optional)
+│       │                 # (audio/<name>/), each pinned in its
+│       │                 # audio.yaml beside the bytes
+│       ├── markers/      # named positions, in samples (optional)
+│       ├── renders/      # each generated part's render, for the app
 │       └── artwork.jpg   # the song's image (optional)
 ├── .snapshots/           # the Field app's song captures, gitignored
 └── .field/               # unversioned: cache, recording transactions, sockets
@@ -81,8 +83,8 @@ an address.
 
 ### Song directories
 
-Song directories are a workspace, not a library. `tracks/` holds one
-file per track — every definition is a track: an effect is an insert on
+Song directories are a workspace, not a library. `tracks/` holds a
+folder per track — every definition is a track: an effect is an insert on
 one, a render or a generative request is an entry in one (see
 [tracks.md](tracks.md)) — while `audio/` holds *all* of a song's
 committed sound: recorded, imported, or generated, the producer is
@@ -98,17 +100,19 @@ nothing else.
 The Field app on iPhone and iPad saves each song as a session package,
 a song directory named `songs/<slug>.field/`. iOS shows and sends a
 directory with that extension as one item, so you can AirDrop a session
-to a Mac and copy it into a project's `songs/` as it is. Field reads
+to a Mac and copy it into a project's `songs/` as it is. field-cli reads
 `songs/creek.field/` as the song `creek`: its `song.yaml` says
 `name: creek`, and its labels and selectors spell the slug alone, as in
-`field play creek/track:master`. A project can't hold `songs/creek/` and
-`songs/creek.field/` at once, because both would be the song `creek`.
-`field song create` makes a new song as a package, and
-`field song convert` moves a song in the one-file-per-track layout above
-into one. Commands that write into a song, such as `field track create` and
-`field import`, write into whichever of the two directories holds it.
-While both exist, `field check` reports the pair, and those commands
-refuse to write into either one until you keep one.
+`field play creek/track:master`. Every song is a package:
+`field song create` makes a new one, and every command that writes into
+a song writes into its package.
+
+A directory under `songs/` whose name doesn't end in `.field`, such as
+a song left in field-cli's old one-file-per-track layout,
+`songs/<name>/`, is a song field-cli no longer reads
+(song-packages.md §9.12). `field check` reports it as an error that
+names the directory, and field-cli reads nothing in it, so a package
+beside it is still the song.
 
 A session can carry files that Field doesn't read:
 
@@ -143,8 +147,11 @@ The app also writes two files that Field reads and checks:
 The app saves a session in a layout of its own, the song package, so
 that two devices editing one song offline write different files. Its
 `song.yaml` says `version: 16`, or 17 once a channel holds more than one
-EQ, and Field reads any song whose version is 5 or more as a package.
-A song whose `song.yaml` has no `version` is in Field's own layout.
+EQ. field-cli knows a package by its folder's name, `<song>.field`, and
+reads it at the version its `song.yaml` and `app.yaml` give. A package
+whose files give no version of 5 or more, such as one whose `song.yaml`
+isn't valid YAML, reads as the newest version, and `field check` reports
+what's wrong with the file.
 
 ```text
 songs/creek.field/
@@ -168,9 +175,9 @@ songs/creek.field/
 └── part-deletions/       # which copy of a moved or erased part plays
 ```
 
-Field reads the package into the song its own layout would hold, so
-`field check`, `field build`, `field play`, and `field arrangement` work
-on it as on any song:
+field-cli reads the package into its track model
+([tracks.md](tracks.md)), so `field check`, `field build`, `field play`,
+and `field arrangement` work on it:
 
 - **The output** is the track `master`, which a package keeps in
   `tracks/master/`, or in `tracks/main/` before version 16. Every other
@@ -207,10 +214,9 @@ on it as on any song:
   `gain`, then a `limit` at its `ceiling_db`. An EQ whose bands are all
   bells or shelves at 0 dB plays nothing, so it isn't an insert.
 - **The song's ledger** is the pins in each `audio.yaml`, so
-  `field check` verifies every file as it verifies `assets.yaml`. A
-  record that leaves out `sample_rate`, `bit_depth`, `channels`, or
-  `frames` plays by its WAV's own header, as a ledger row without them
-  does.
+  `field check` verifies every file against its pin. A record that
+  leaves out `sample_rate`, `bit_depth`, `channels`, or `frames` plays by
+  its WAV's own header.
 - **Markers** keep their positions, in samples at the song's rate.
 - **The song's `length`**, field-cli's own key in `song.yaml`, reaches
   the time order as a part does, so a tempo or meter change past the end
@@ -218,7 +224,7 @@ on it as on any song:
 
 Some of what a hand edit can leave in a package is an error that
 `field check` reports, naming its file, and `field build` refuses to
-build past, as it refuses the same mistake in a track file:
+build past:
 
 - a package file field-cli reads, such as a `track.yaml`, a lane, a
   part, a comp, or an `audio.yaml`, that isn't valid YAML, can't be
@@ -265,18 +271,17 @@ another speed:
   generated part, a notes part, a MIDI take, or a part anchored to its
   bar plays unstretched from where the stretch puts its start.
 
-Every song is moving to the package layout (song-packages.md §9). Today
-`field song convert <song>` rewrites one of Field's songs as a package,
-`songs/<song>.field/`, with its tracks, lanes, EQs and other inserts,
-`audio:` placements, markers, and `length` and `loop`. Its audio stays
-where it is. The command refuses, naming each one, what a package can't
-hold yet:
+field-cli's tests describe a song in a compact form, one file per track
+in the shape [tracks.md](tracks.md) shows, and
+`src/testing/compact-song.ts` writes it as a package through the package
+writer, `packageFiles` in `src/package/write.ts`. No command reads or
+writes the compact form. The writer refuses, naming each one, what a
+package can't hold yet:
 
 - a `record:` entry on the output; one whose takes have none chosen, as
-  `field check` refuses it, so choose one with `field choose` first; and
-  one whose chosen take is silent, before its slip or after its end,
-  where another of its takes sounds, since a pick plays another take
-  where its own has nothing;
+  `field check` refuses it; and one whose chosen take is silent, before
+  its slip or after its end, where another of its takes sounds, since a
+  pick plays another take where its own has nothing;
 - a `supercollider:`, `generative:`, or `notes:` entry that loops, or
   that sits on the output, where a package places only tracks;
 - a cable to or from the output, with one end, with a level or a window
@@ -288,7 +293,19 @@ hold yet:
   at another rate, or that overlaps another on its track, and a
   placement of a shared asset that loops.
 
-Field keeps what only it has in keys and files the app reads past:
+Two things the compact form can say don't survive a package:
+
+- **`fade_in: 0`.** An `audio:` part plays the Field app's fade-in of up
+  to 5 ms, 240 samples at 48 kHz, as the app does, so a compact entry
+  with no fade-in plays with that one in a package.
+- **A second root.** A package's output places every track that no
+  other track places, so every track reaches the output. A track that
+  reaches only another root, such as a `bed` nothing places, and a level
+  answer through more than one root (`reaches()` in
+  `src/model/levels.ts`), exist only in a song the tests read in memory
+  with `compactSong`.
+
+field-cli keeps what only it has in keys and files the app reads past:
 
 - A lane holds Field's window on the child, such as `at` and `fade_in`,
   beside the app's level and pan. A second placement of one child is a
@@ -302,8 +319,8 @@ Field keeps what only it has in keys and files the app reads past:
   anchored to its time, the default, and stays put when the tempo
   changes. Both programs follow the same rule (song-packages.md §9.8).
 - A `supercollider:`, `generative:`, or `notes:` entry is a part with
-  no `comp`, named for its generator, that holds the entry as the track
-  file wrote it under `entry:`, beside the `at`, `duration`, gain, and
+  no `comp`, named for its generator, that holds the entry under
+  `entry:`, beside the `at`, `duration`, gain, and
   mute the Field app places a render with, and a musical entry's
   `anchor: bar` and `bar`. The entry places itself, so its musical window
   still follows the tempo. The parts in `notes/` and
@@ -348,7 +365,10 @@ Field keeps what only it has in keys and files the app reads past:
   `monitoring`, and `console_preset`, even where an `audio:` placement
   also plays it, and the entry's `takes.yaml` goes. An entry with no
   takes yet is a part with no `comp` holding the entry under `entry:`,
-  named for its generator, so it reads back as the same entry.
+  named for its generator, so it reads back as the same entry. This is
+  how the package writer holds a test's `record:` entry; a command
+  records an audio track of a package with no entry (see `field record`
+  below).
 - A `record:` entry on a track with an instrument records MIDI, which
   the app can't play yet, so it's a part holding the entry, as a render's
   is, and `field build` bounces its voice render to `renders/` and keeps
@@ -362,8 +382,7 @@ Field keeps what only it has in keys and files the app reads past:
   `every` and `fade` in flicks, whose comp holds the rest of the file
   from the placement's read, so a seam can crossfade into it.
 - An EQ holds `normalize: false`.
-- A track's `track.yaml` can hold its own `time:`, as a track file
-  does. The track's placements in bars are parts anchored to their
+- A track's `track.yaml` can hold its own `time:`. The track's placements in bars are parts anchored to their
   time, since the app would count their bars in the song's meter, and a
   build or an edit in `field ui` keeps them so. field-cli places the
   track's notes through it, and measures a
@@ -393,14 +412,14 @@ Field keeps what only it has in keys and files the app reads past:
 The Field app opens a song with an effect kind it doesn't know
 read-only, until it learns to pass one through (song-packages.md §9.5).
 
-Some of the commands that edit a song write a package in place, each
-writing only the files it changes, so what the app wrote around them
-stays as it was:
+The commands that edit a song write its package in place, each writing
+only the files it changes, so what the app wrote around them stays as it
+was:
 
 - **`field track create`** writes the track's folder and a lane at the
   end of the output's.
 - **`field import`** copies the file into `audio/<name>/` and pins it in
-  the `audio.yaml` beside it, since a package has no `assets.yaml`.
+  the `audio.yaml` beside it.
 - **`field insert`** writes the insert's own file, with a `position`
   between its neighbours'.
 
@@ -422,19 +441,19 @@ stays as it was:
   go in the entry's folder, `audio/<entry>/<take>.notes.yaml`, with a
   row in its `takes.yaml` that chooses it, and its record is the app's
   take of `kind: midi` in `audio/<take>/audio.yaml`, naming the notes
-  file and pinning it with `sha256` and `bytes` where the old layout's
-  ledger pinned it (song-packages.md §9.16).
+  file and pinning it with `sha256` and `bytes` (song-packages.md
+  §9.16).
 
 - **`field generate`** writes a generation's takes in
-  `audio/<name>/`, as in a song directory. A new request makes a track
+  `audio/<name>/`. A new request makes a track
   with a lane at the end of the output's, whose one part holds the
   `generative:` entry, at the song's start.
 - **`field choose`** picks a generation's take in its
   `variants.yaml`, and a MIDI record entry's take in its `takes.yaml`.
   For an audio track, `<song>/<track>` names the track, or a record
   entry on it with no takes of its own, and the take must be one
-  recorded on it. A comp on the track that holds the take
-  and picks among its takes, as a converted record entry's does, has
+  recorded on it. A comp on the track that holds the take and picks
+  among its takes, as the package writer writes a record entry's, has
   each pick moved onto the take, keeping the comp and its other takes. A
   take `field record` landed is a comp of its own with no pick. Either
   way, the parts that place the take are raised above the track's other
@@ -466,7 +485,7 @@ stays as it was:
     follow the window it plays, its `slip` included: a move moves them,
     a split gives each half the ones inside it, and a trim keeps the
     ones inside what's left.
-  - A generated part's `entry:`, edited as a track file's entry, and the
+  - A generated part's `entry:`, edited as its window says, and the
     `at`, `duration`, and `bar` the Field app places its render with. A
     split's second half is a part of its own whose entry has an `id` of
     its own, so its render has a name of its own.
@@ -475,8 +494,8 @@ stays as it was:
   part that loops, one that another part covers or whose comp switches
   takes under it, any part in a song whose time has several records, and
   a lane the output plays a stray track in, which has no lane file. It
-  also refuses what it refuses in a track file: splitting or front-trimming
-  a looped clip or a track at another rate, and any edit to a part, audio
+  also refuses splitting or front-trimming a looped clip or a track at
+  another rate, and any edit to a part, audio
   or generated, on a track at another rate than the session's. It doesn't split a
   `generative:` or `record:` entry, whose takes go by its name.
 
@@ -485,21 +504,12 @@ package to its canonical form: its parts in `notes/`, and each
 `takes.yaml` and `variants.yaml` under `audio/`. They leave the app's
 own files alone.
 
-While the tests still write songs in the one-file-per-track layout,
-field-cli loads a song in it. A switch, `oldLayoutSongs.refused` in
-`src/model/project.ts`, makes such a song, `songs/<name>/` without the
-`.field` extension, a `field check` error that names its directory, and
-reads nothing from it, so the package is the song even beside it. The
-switch is off by default and set only by tests until the old layout's
-loader goes (song-packages.md §9.16).
-
 ## Tracks
 
 The track is the structural primitive: structure, local time, and the
-mixer are one tree of track files, and the song itself is the track
-named `master`. The track file, its entry kinds, placement, nesting,
-levels, local time and rate, and sends are described in
-[tracks.md](tracks.md).
+mixer are one tree of tracks, and the song itself is the track named
+`master`. The track, its entry kinds, placement, nesting, levels, local
+time and rate, and sends are described in [tracks.md](tracks.md).
 
 ## Timeline and tempo
 
@@ -592,13 +602,14 @@ several) is part of the recording work still to come.
 
 Audio files are never edited in place; all placement and editing is
 metadata. All audio/MIDI assets are content-addressed: each scope's
-ledger — a song's `assets.yaml`, or `shared/assets.yaml` with the
-identical shape — binds a readable asset name to its file path, SHA-256,
-and size, plus, for WAVs, the header's facts (`sample_rate`,
-`bit_depth`, `channels`, `frames`), recorded at import and verified by
-`check` against the file it already hashes (multi-rate.md decision 5).
+ledger — a song's, the `audio.yaml` in each folder of its package's
+`audio/`, or `shared/assets.yaml` — binds a readable asset name to its
+file path, SHA-256, and size, plus, for WAVs, the header's facts
+(`sample_rate`, `bit_depth`, `channels`, `frames`), recorded at import
+and verified by `check` against the file it already hashes
+(multi-rate.md decision 5).
 
-`field import <file>` is what writes a ledger entry. Importing a rate
+`field import <file>` is what writes a song's pin. Importing a rate
 the song does not run at asks first, because a mismatch is a
 conversion cost someone should pay knowingly.
 
@@ -634,20 +645,23 @@ A deliberate generation is a request and a record, in two places.
 
 ### The request
 
-The request is a `generative:` entry in a track file, carrying `prompt:`
-(music) or `text:` (voice) plus duration and conditioning. It is shared,
-committed, and never modified by generation: `field generate` and
-`field choose` leave the track file untouched, byte for byte.
+The request is a `generative:` entry, held under `entry:` in a part of
+its track, carrying `prompt:` (music) or `text:` (voice) plus duration
+and conditioning. It is shared, committed, and never modified by
+generation: `field generate` and `field choose` leave the part's entry
+untouched, byte for byte.
 
 ```yaml
-# songs/creek/tracks/still-water-keys.yaml (abridged)
-name: still-water-keys
-inputs:
-  - generative:
-      prompt: dreamy electric piano chords, sparse and warm, minor key, ambient, gentle
-      bpm: 96
-      duration_seconds: 10
-      bars: 4
+# songs/creek.field/tracks/still-water-keys/parts/still-water-keys.yaml (abridged)
+anchor: bar
+bar: [1]
+at: 0
+entry:
+  generative:
+    prompt: dreamy electric piano chords, sparse and warm, minor key, ambient, gentle
+    bpm: 96
+    duration_seconds: 10
+    bars: 4
 ```
 
 A request with no takes is legal, and is how a project ships when its
@@ -663,7 +677,7 @@ node's name. One entry per take, each carrying the model name and
 version that produced it, its seed, its output hash, and when it ran:
 
 ```yaml
-# songs/creek/audio/still-water-keys/variants.yaml
+# songs/creek.field/audio/still-water-keys/variants.yaml
 gen: still-water-keys
 chosen: 1
 variants:
@@ -684,74 +698,66 @@ across GPU and framework versions.
 ## Recorded takes
 
 A recorded take is the generative pattern with a person where the model
-was ([projects/recording/readme.md](projects/recording/readme.md) §1):
-a `record:` entry in a track file asks for a performance, and the takes
-beside the audio say which performances exist and which one plays.
+was ([projects/recording/readme.md](projects/recording/readme.md) §1).
 
-This section describes the one-file-per-track layout. In a song package
-an audio track records with no entry, and its takes are the app's. A
-MIDI track keeps the entry and its `takes.yaml` as described here, with
-the entry in a part that holds it and each take pinned in its own
-`audio/<take>/audio.yaml` instead of the ledger (see
-[Song packages](#song-packages)).
+An audio track of a song package records as the Field app's tracks do,
+with nothing to ask for the performance: each take is the app's take,
+its WAV and its record in `audio/<take>/`, a comp that places the file,
+and a part raised over the track's other parts, so the newest take
+plays on top (see [Song packages](#song-packages)). `field choose`
+raises an earlier take's part again.
+
+A track with an instrument records MIDI into a `record:` entry, and the
+takes beside the audio say which performances exist and which one
+plays. The rest of this section describes that entry.
 
 ### The entry
 
-The entry carries no device or input — bare `- record:` — because the
+The entry carries no device or input — bare `record:` — because the
 device and input you record through are facts about your machine, not
-the song (recording.md §4). The track's `instrument:` decides the kind
-of take: with one, the entry records MIDI instead of audio (see "MIDI
-takes" below). It places like every other entry: `at`, `duration`,
-`gain_db`, and the rest apply to the window the takes fill. It never
-loops.
+the song (recording.md §4). A package holds it under `entry:` in a part
+of its track, which `field record` writes before the track's first
+take. It places like every other entry: `at`, `duration`, `gain_db`,
+and the rest apply to the window the takes fill. It never loops.
 
 ```yaml
-# songs/creek/tracks/lead-vocal.yaml
-name: lead-vocal
-inputs:
-  - record:
+# songs/creek.field/tracks/keys/parts/keys.yaml (abridged)
+at: 0
+entry:
+  record:
 ```
 
 An entry with no takes yet builds as silence, and `field check` says so
 as a warning rather than an error, so you can place the track and loop
-the mix before the first take exists. `field record creek/track:lead-vocal`
+the mix before the first take exists. `field record creek/track:keys`
 is what fills it.
 
 ### The record
 
 The record is `audio/<name>/takes.yaml`, where `<name>` is the record
 node's name — the track's, or `<track>-<id>` when the entry carries an
-`id`. One row per take. The bytes pin in the song's ledger under the
-take's name, where imported audio pins, so the row carries the record
-and never a hash:
+`id`. One row per take. Each take pins in its own record,
+`audio/<take>/audio.yaml`, as an import pins, so the row carries the
+record and never a hash:
 
 ```yaml
-# songs/creek/audio/lead-vocal/takes.yaml
-record: lead-vocal
-chosen: take-20260907-143012
+# songs/creek.field/audio/keys/takes.yaml
+record: keys
+chosen: take-20261010-143012
 takes:
-  - asset: take-20260907-143012
+  - asset: take-20261010-143012
     started_at_samples: 806400
+    started_at_ticks: 0
     musical_position: [17]
-    latency: 270
-    device: Apollo Twin X
-    input: 1
-    monitoring: apollo-direct
-    console_preset: vocal-tracking
-    recorded_at: 2026-09-07T14:30:12.000-04:00
+    latency: 512
+    sources:
+      - Field Keys
+    recorded_at: 2026-10-10T14:30:12.000-04:00
 ```
 
-`started_at_samples` is where the take's first sample sits on the
-recording track's timeline, counted from the record entry's own `at`
-(zero for a bare entry) at the track's rate, and `latency` is how far
-the capture ran behind it — the device's declared round trip, input
-plus output. The take sounds at the entry's window start plus their
-difference and nothing else; `musical_position` records what the song's
-map said at capture and is never arithmetic. Moving the entry's `at`
-moves its takes with it, as every other entry's content moves. `field
-record` writes the row when a take lands,
-choosing it, and `field choose creek/lead-vocal --take <name>` moves
-`chosen` the way `--variant` moves a gen node's.
+`field record` writes the row when a take lands, choosing it, and
+`field choose creek/keys --take <name>` moves `chosen` the way
+`--variant` moves a gen node's.
 
 Request and record are separate files because they answer to different
 owners: the request is shared, while the takes and the pick are what
@@ -767,23 +773,22 @@ on `field keys` or a controller, and you hear it through that
 instrument ([projects/keyboard-instrument/readme.md](projects/keyboard-instrument/readme.md)
 §12, [projects/sequencer/readme.md](projects/sequencer/readme.md) §2.4).
 The instrument is the track's `instrument:` ([tracks.md](tracks.md)
-"A track file"). Its program must answer `FIELD_MODE=voice`.
+"A track"), in its `track.yaml`. Its program must answer
+`FIELD_MODE=voice`.
 
 ```yaml
-# songs/creek/tracks/keys.yaml
+# songs/creek.field/tracks/keys/track.yaml
 name: keys
 instrument: pad
-inputs:
-  - record:
 ```
 
 A MIDI take is a notes file, `audio/<name>/<take>.notes.yaml`, pinned
-in the ledger like any take, in the format a part has (see "Parts"
+in its record like any take, in the format a part has (see "Parts"
 below): one flow row per note, controller change, and pitch bend, in
 scalar ticks from the take's start.
 
 ```yaml
-# songs/creek/audio/keys/take-20261010-143012.notes.yaml
+# songs/creek.field/audio/keys/take-20261010-143012.notes.yaml
 length: 3840
 notes:
   - {at: 0, length: 960, note: 60, velocity: 100}
@@ -799,8 +804,8 @@ what you hear, which runs behind the playhead by that much. A note you
 press that early in the take's first moments starts with the take. The
 row's `started_at_ticks` is where the take starts, in ticks after the
 record entry's `at`, and the take plays from there. So moving the
-entry's `at` moves the take by the same musical distance, as it moves
-an audio take, and the take follows a tempo edit as a part does.
+entry's `at` moves the take by the same musical distance, and the take
+follows a tempo edit as a part does.
 `started_at_samples`, `latency`, and `musical_position`, where the take
 started on its track in the track's own time, stay in the row as the
 record of where the take was captured.
@@ -811,13 +816,12 @@ daemon chased from `field keys` and from every control change after the
 arm ([audio-engine.md](audio-engine.md) "MIDI capture"). The render
 applies them before a note at 0. A note still held when the take
 stopped lasts to its end, and `channel` appears only when it is not 1.
-Its row carries `sources`, the MIDI inputs the take listened to, where
-an audio row carries `device` and `input`.
+Its row carries `sources`, the MIDI inputs the take listened to.
 
 A notes file that carries `sample_rate:` is a take recorded before takes
 landed in ticks. Its times are samples at that rate, and it plays as it
 was recorded: at the entry's window start plus `started_at_samples`
-less `latency`, as an audio take does, wherever the tempo moves.
+less `latency`, wherever the tempo moves.
 
 The build renders the chosen take through the track's instrument as a
 `gen:` node named like the record node, and the entry places that
@@ -835,7 +839,8 @@ a take, copy it into a part.
 `field generate <song>/<name>` fills the request that gen node name
 means, writing numbered variant WAVs and `variants.yaml` under
 `audio/<name>/`. With content flags and a brand-new name, it scaffolds a
-leaf track carrying the entry — the shape every request lives in.
+leaf track whose one part holds the entry — the shape every request
+lives in.
 Running it against a request that already has takes is refused, not
 merged: nothing ever regenerates mechanically.
 
@@ -862,14 +867,14 @@ hashes, and `field fmt` covers them.
 
 ## Parts
 
-A part is a notes file you write: `songs/<song>/notes/<name>.yaml`, by
+A part is a notes file you write: `songs/<song>.field/notes/<name>.yaml`, by
 hand, with an agent, by copying a take, or from a SuperCollider pattern
 with `field sc notes`. A `- notes: <name>` entry places it on a track,
 which plays it through the track's instrument
 ([projects/sequencer/readme.md](projects/sequencer/readme.md) §2.2).
 
 ```yaml
-# songs/creek/notes/riff.yaml
+# songs/creek.field/notes/riff.yaml
 length: [2]
 notes:
   - {at: [1], length: [0, 1], note: C3, velocity: 110}
@@ -923,11 +928,11 @@ entry has not moved since you recorded the take, that is the take's
 `musical_position`. Then mute the record entry:
 
 ```console
-$ cp songs/creek/audio/keys/take-20261015-143012.notes.yaml songs/creek/notes/keys-verse.yaml
+$ cp songs/creek.field/audio/keys/take-20261015-143012.notes.yaml songs/creek.field/notes/keys-verse.yaml
 ```
 
 ```yaml
-# songs/creek/tracks/keys.yaml
+# the track keys, as field-cli reads it
 name: keys
 instrument: pad
 inputs:
@@ -937,6 +942,10 @@ inputs:
     notes: keys-verse
     at: [10, 2]
 ```
+
+In the package, the record entry's part says `muted: true`, and the
+`notes:` entry is a part of its own beside it, `parts/keys-verse.yaml`,
+holding the entry under `entry:`.
 
 The part resolves to the take's events, so its render has the take's
 action key and comes from the cache. The take stays pinned and

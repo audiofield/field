@@ -13,34 +13,30 @@ real-time recording runtime and an agent-native control layer.
 
 ## What that looks like
 
-A track is a YAML file. This one plays a generated electric-piano
-phrase and sends it to a shared reverb:
+A song is a song package, `songs/<song>.field/`, in the layout the
+Field app on iPhone and iPad writes, so the same files open on the phone
+and build on the Mac. Each track is a folder of small YAML files. In
+creek, `keys` plays a generated electric-piano phrase and sends it to a
+shared reverb:
 
 ```yaml
-# songs/creek/tracks/keys.yaml (abridged)
-name: keys
-sends:
-  keys-verb:
-    gain_db: -14
-inputs:
-  - track: still-water-keys
-    at: [1]
-    duration: [4]
+# songs/creek.field/tracks/keys/inserts/keys-verb.yaml
+effect: send
+position: 1
+power: true
+gain_db: -14
+destination: space
 ```
 
 The song's structure is tracks placing tracks — creek is three passes
-of a four-bar phrase, and the file says so:
+of a four-bar phrase, and the output's lanes say so, one file each:
 
 ```yaml
-# songs/creek/tracks/master.yaml (abridged)
-name: master
-inputs:
-  - track: phrase
-    at: [1]
-  - track: phrase
-    at: [5]
-  - track: phrase
-    at: [9]
+# songs/creek.field/tracks/master/inputs/phrase.2.yaml
+track: phrase
+position: 2
+number: 2
+at: 15360
 ```
 
 Everything is buildable, and everything explains itself. The reverb

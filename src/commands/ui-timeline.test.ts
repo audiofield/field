@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { writeWavFloat32 } from '../audio/wav.js';
 import { loadProject } from '../model/project.js';
-import { createSong, createTrack, scaffoldSong } from './create.js';
+import { createSong } from './create.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
 import { projectTimeline } from './ui-timeline.js';
@@ -33,16 +33,6 @@ describe('timeline lanes', () => {
     await importAudio();
   });
 
-  // creek as a song directory, for what only a track file has: a receive
-  // in its inputs:, and a record entry with no takes yet. A package keeps
-  // a receive in a file of its own, outside the lanes' order, and holds a
-  // record entry only by its takes.
-  const directoryCreek = async () => {
-    rmSync(join(root, 'songs/creek.field'), { recursive: true });
-    scaffoldSong(root, 'creek');
-    await importAudio();
-  };
-
   afterEach(() => {
     rmSync(root, { recursive: true, force: true });
   });
@@ -54,30 +44,6 @@ describe('timeline lanes', () => {
     const loaded = project.songs.find((s) => s.name === song)!;
     return projectTimeline(root, loaded, 48000, 96000, 8).lanes;
   }
-
-  it('names a placement by its index in inputs:, past a receive ahead of it', async () => {
-    await directoryCreek();
-    writeFileSync(
-      join(root, 'songs/creek/tracks/master.yaml'),
-      ['name: master', 'inputs:', '  - receive: verb', '  - audio: riff', '  - audio: pad', ''].join('\n'),
-    );
-    expect(lanesOf().map((l) => [l.name, l.entry])).toEqual([
-      ['riff', 1],
-      ['pad', 2],
-    ]);
-  });
-
-  it("does the same for a placed track's children", async () => {
-    await directoryCreek();
-    createTrack(root, 'creek', 'keys');
-    writeFileSync(
-      join(root, 'songs/creek/tracks/keys.yaml'),
-      ['name: keys', 'inputs:', '  - receive: verb', '  - audio: pad', ''].join('\n'),
-    );
-    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), ['name: master', 'inputs:', '  - track: keys', ''].join('\n'));
-    const [keys] = lanesOf();
-    expect(keys?.children?.map((l) => [l.name, l.entry])).toEqual([['pad', 1]]);
-  });
 
   it('names a record entry by its generator name, not by its position', () => {
     // A record entry with no takes yet is a part holding the entry, in

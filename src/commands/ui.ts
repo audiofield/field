@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { dirname, extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseDocument } from 'yaml';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { z } from 'zod';
 import { liveInputsFor } from '../audiod/live-inputs.js';
@@ -12,38 +11,26 @@ import { AudiodClient } from '../audiod/client.js';
 import { BUILD_UI, INSTALL_UI } from '../remedies.js';
 import type { CompiledSession } from '../graph/live.js';
 import { compileSession } from '../graph/live.js';
-import { readWavHeader } from '../audio/wav.js';
 import { sha256Text } from '../hash.js';
-import { sharedAssetName, SONG_OUTPUT_NAME } from '../labels.js';
-import { formatDiagnostic, loadProject, type Diagnostic, type LoadedProject } from '../model/project.js';
-import {
-  applyEdit,
-  applyInsertAdd,
-  applyInsertEdit,
-  applyInsertRemove,
-  applyMove,
-  applySplit,
-  applyStretch,
-  checkInsertEdit,
-  freshInsert,
-} from './ui-edits.js';
+import { SONG_OUTPUT_NAME } from '../labels.js';
+import { formatDiagnostic, loadProject, type Diagnostic, type LoadedProject, type LoadedSong } from '../model/project.js';
+import { checkInsertEdit, freshInsert } from './ui-edits.js';
 import type { UiSnapshot } from './ui-protocol.js';
 import { ownerClock, projectTimeline } from './ui-timeline.js';
 import { formatPosition, musicalContext, type MusicalContext } from './transport.js';
 import { watchLiveSession } from './watch-live.js';
 import { addPackageInsert, editPackageInsert, editPackageLane, packageChain, removePackageInsert } from '../package/edit.js';
 import { editPackageClip, type ClipGesture } from './ui-package.js';
-import { packageHolding } from '../package/read.js';
 import type { Insert } from '../schema/index.js';
 
 // `field ui <song>` (ui.md): a local web face over what already exists —
 // the project's YAML and the daemon's socket — served from field's own
 // process, because that is where every write path and the daemon bridge
 // already live. The browser gets static assets and one WebSocket; the
-// files stay the source of truth, so a fader gesture ends as `gain_db`
-// written through the same comment-preserving Document machinery every
-// other editor uses, and the existing watch loop carries it into the
-// live session exactly as a hand edit would.
+// files stay the source of truth, so a fader gesture ends as a level
+// written into the song package's file for that lane, and the existing
+// watch loop carries it into the live session exactly as a hand edit
+// would.
 //
 // Musical time is projected in the view, never in the daemon (playback.md
 // §3.6: samples cross the socket, music does not). The snapshot carries
@@ -403,135 +390,19 @@ export async function runUi(root: string, songName: string, options: UiOptions =
     },
   );
 
-  // Shared by edit, move, split, and stretch: the placement a message
-  // names, resolved to its owner file and that file's text, with the
-  // stale guard enforced. The guard hashes the text the model was parsed
-  // from (owner.raw), so a handler that passes the stale check can trust
-  // the parsed entry and the text to describe the same bytes. A null
-  // return means the socket was already answered.
-  const resolvePlacement = async (
-    socket: WebSocket,
-    msg: { file?: string | undefined; sha256: string; entry: number },
-  ) => {
-    const { project, song, main } = mainFile();
-    // Resolved against the song's own track paths, never joined: a
-    // client-supplied path reaching join(root, …) is a traversal, and
-    // this socket accepts writes.
-    const owner =
-      msg.file === undefined ? main : song.tracks.find((t) => t.path === msg.file);
-    if (owner === undefined) {
-      socket.send(JSON.stringify({ type: 'error', message: `no such track file: ${msg.file}` }));
-      return null;
-    }
-    const absolute = join(root, owner.path);
-    const raw = owner.raw;
-    if (sha256Text(raw) !== msg.sha256) {
-      // Stale base: the file moved underneath this view. Refresh rather
-      // than write through — placement ids are optional and duplicates
-      // legal, so re-anchoring by name is not always possible (ui.md §4).
-      socket.send(JSON.stringify({ type: 'error', message: 'file changed underneath — refreshed' }));
-      await pushSnapshot();
-      return null;
-    }
-    const doc = parseDocument(raw);
-    if (doc.getIn(['inputs', msg.entry], true) === undefined) {
-      socket.send(JSON.stringify({ type: 'error', message: `no input ${msg.entry} — refreshed` }));
-      await pushSnapshot();
-      return null;
-    }
-    return { project, song, owner, absolute, raw };
-  };
-
-  // A placement resolved far enough to edit: what resolvePlacement
-  // hands back, named so the helpers below can take it whole.
-  type Resolved = NonNullable<Awaited<ReturnType<typeof resolvePlacement>>>;
-
-  // Every write this view makes goes through here. The edit functions
-  // keep one file in the spelling a person would type, but only the
-  // loader knows the rules that span files: no displacement on a
-  // receiver's path, one render name per generator entry, fades inside
-  // their window. So the edited text is loaded as it would be, and a
-  // write that would add an error is refused with that error rather
-  // than turning the song red with only a hand edit to undo it. Errors
-  // the project already had do not block.
-  const writeChecked = (
-    socket: WebSocket,
-    project: LoadedProject,
-    absolute: string,
-    text: string,
-  ): boolean => {
-    const isError = (d: Diagnostic) => d.severity !== 'warning';
-    const before = new Set(project.diagnostics.filter(isError).map(formatDiagnostic));
-    const added = loadProject(root, { override: { path: absolute, text } })
-      .diagnostics.filter(isError)
-      .find((d) => !before.has(formatDiagnostic(d)));
-    if (added !== undefined) {
-      socket.send(JSON.stringify({ type: 'error', message: `not written: ${added.message}` }));
-      return false;
-    }
-    // A song package's clips are written through its own files, by
-    // packageClip, never as a track file inside it.
-    const holding = packageHolding(absolute);
-    if (holding !== undefined) {
-      socket.send(JSON.stringify({ type: 'error', message: 'not written: this file is in a song package, which the UI writes through its own files' }));
-      return false;
-    }
-    writeFileSync(absolute, text);
-    return true;
-  };
-
   // The owner's own time, falling back to the song's — the same rule the
   // timeline renders by (nested-tracks.md §13), so a clip lands exactly
   // where the drag showed it.
-  const localMaps = ({ owner, song }: Pick<Resolved, 'owner' | 'song'>) =>
+  const localMaps = ({ owner, song }: { owner: LoadedSong['tracks'][number]; song: LoadedSong }) =>
     ownerClock(owner, song, loaded.sample_rate);
-
-  // `source_offset` addresses the source's own samples, and both the
-  // split and the front-trim advance it by a distance measured in
-  // session samples — the same number only when the source runs at the
-  // session rate. So a cross-rate placement is refused rather than
-  // edited quietly into the wrong place, which is the one thing this
-  // surface must never write. Returns the refusal's wording, naming the
-  // gesture, or null when there is nothing to refuse.
-  const crossRateRefusal = (
-    { song, project }: Pick<Resolved, 'song' | 'project'>,
-    entry: { track?: string | undefined; audio?: string | undefined },
-    verb: string,
-  ): string | null => {
-    const placedTrack =
-      entry.track !== undefined ? song.tracks.find((t) => t.data.name === entry.track) : undefined;
-    if (placedTrack?.data.rate !== undefined && placedTrack.data.rate !== loaded.sample_rate) {
-      return `a cross-rate track cannot be ${verb} yet`;
-    }
-    if (entry.audio !== undefined) {
-      const shared = sharedAssetName(entry.audio);
-      const ledger =
-        shared !== undefined
-          ? project?.shared?.data.assets.find((a) => a.name === shared)
-          : song.assets?.data.assets.find((a) => a.name === entry.audio);
-      // Older ledgers record no sample_rate, and the graph then reads the
-      // file's WAV header (graph.ts sourceRate); so does this check, or a
-      // 44.1 kHz asset in such a ledger would pass as same-rate.
-      let rate = ledger?.sample_rate;
-      if (ledger !== undefined && rate === undefined) {
-        try {
-          rate = readWavHeader(join(root, shared !== undefined ? 'shared' : song.dir, ledger.file)).sampleRate;
-        } catch {
-          rate = undefined;
-        }
-      }
-      if (rate !== undefined && rate !== loaded.sample_rate) {
-        return `a cross-rate clip cannot be ${verb} yet`;
-      }
-    }
-    return null;
-  };
 
   // A song package's mix is spread over the files the Field app keeps it
   // in, a lane's level in its parent's inputs/ and each insert in its own
-  // file, so an edit writes that one file. As writeChecked does for a
-  // track file, the song is loaded again after the write, and a write that
-  // adds an error is put back as it was.
+  // file, so an edit writes that one file. Only the loader knows the rules
+  // that span files, so the song is loaded again after the write, and a
+  // write that adds an error is put back as it was, refused with that
+  // error rather than turning the song red with only a hand edit to undo
+  // it. Errors the project already had do not block.
   const packageWrite = async (socket: WebSocket, project: LoadedProject, files: string[], change: () => void) => {
     const isError = (d: Diagnostic) => d.severity !== 'warning';
     const before = new Set(project.diagnostics.filter(isError).map(formatDiagnostic));
@@ -558,14 +429,18 @@ export async function runUi(root: string, songName: string, options: UiOptions =
   // them, so a stale gesture refreshes rather than edits what's there now.
   const packageTrack = async (socket: WebSocket, file: string | undefined, sha256: string) => {
     const { project, song, main } = mainFile();
-    if (song.package === undefined) return undefined;
+    // Resolved against the song's own track paths, never joined: a
+    // client-supplied path reaching join(root, …) is a traversal, and
+    // this socket accepts writes.
     const owner = file === undefined ? main : song.tracks.find((t) => t.path === file);
-    const origins = owner !== undefined ? song.package.origins?.get(owner.data.name) : undefined;
+    const origins = owner !== undefined ? song.package?.origins?.get(owner.data.name) : undefined;
     if (owner === undefined || origins === undefined) {
       socket.send(JSON.stringify({ type: 'error', message: `no such track file: ${file}` }));
       return null;
     }
     if (sha256Text(owner.raw) !== sha256) {
+      // Stale base: the files moved underneath this view. Refresh rather
+      // than write through (ui.md §4).
       socket.send(JSON.stringify({ type: 'error', message: 'file changed underneath — refreshed' }));
       await pushSnapshot();
       return null;
@@ -574,16 +449,14 @@ export async function runUi(root: string, songName: string, options: UiOptions =
   };
   // A clip in a song package is a lane, a generated part, or an audio
   // part, each in a file of its own (ui-package.ts), so a move, split, or
-  // stretch writes that file, and a split a second one beside it. True
-  // when the song is a package and the socket has its answer.
+  // stretch writes that file, and a split a second one beside it.
   const packageClip = async (
     socket: WebSocket,
     msg: { file?: string | undefined; sha256: string; entry: number },
     gesture: ClipGesture,
-  ): Promise<boolean> => {
+  ): Promise<void> => {
     const pkg = await packageTrack(socket, msg.file, msg.sha256);
-    if (pkg === undefined) return false;
-    if (pkg === null) return true;
+    if (pkg === null) return;
     const result = editPackageClip(
       {
         songDir: pkg.dir,
@@ -599,7 +472,7 @@ export async function runUi(root: string, songName: string, options: UiOptions =
     if (!result.ok) {
       socket.send(JSON.stringify({ type: 'error', message: result.message }));
       if (result.refresh) await pushSnapshot();
-      return true;
+      return;
     }
     await packageWrite(socket, pkg.project, [...result.files.keys()], () => {
       for (const [file, text] of result.files) {
@@ -607,246 +480,84 @@ export async function runUi(root: string, songName: string, options: UiOptions =
         writeFileSync(file, text);
       }
     });
-    return true;
   };
 
+  // No daemon push after a write: the watch loop owns carrying file edits
+  // into the session, for the UI exactly as for a hand edit in an editor.
+  // The *view* does not wait for it, though. The file is written, so a
+  // snapshot taken then is authoritative, and taking it at once is what
+  // makes a click feel like it landed — waiting for the watch put a
+  // debounce and a recompile between pressing M and seeing it, and let an
+  // in-flight recompile answer first with the old value.
   const handleEdit = async (socket: WebSocket, msg: z.infer<typeof editSchema>) => {
     const pkg = await packageTrack(socket, msg.file, msg.sha256);
     if (pkg === null) return;
-    if (pkg !== undefined) {
-      const origin = pkg.origins.inputs[msg.entry];
-      const lane = origin?.kind === 'lane' ? origin.file : undefined;
-      if (lane === undefined) {
-        socket.send(
-          JSON.stringify({ type: 'error', message: "not written: in a song package, the UI sets a lane's level, pan, and mute, and not a clip's yet" }),
-        );
-        return;
-      }
-      await packageWrite(socket, pkg.project, [join(pkg.dir, lane)], () => editPackageLane(pkg.dir, lane, msg.set));
+    const origin = pkg.origins.inputs[msg.entry];
+    const lane = origin?.kind === 'lane' ? origin.file : undefined;
+    if (lane === undefined) {
+      socket.send(
+        JSON.stringify({ type: 'error', message: "not written: in a song package, the UI sets a lane's level, pan, and mute, and not a clip's yet" }),
+      );
       return;
     }
-    const resolved = await resolvePlacement(socket, msg);
-    if (resolved === null) return;
-    const { project, absolute, raw } = resolved;
-    const result = applyEdit(raw, msg.entry, msg.set);
-    if (!result.ok) {
-      socket.send(JSON.stringify({ type: 'error', message: result.message }));
-      return;
-    }
-    if (!writeChecked(socket, project, absolute, result.text)) return;
-    // No daemon push here: the watch loop owns carrying file edits into
-    // the session, for the UI exactly as for a hand edit in an editor.
-    //
-    // The *view* does not wait for it, though. The file is written, so a
-    // snapshot taken now is authoritative, and taking it here is what
-    // makes a click feel like it landed — waiting for the watch put a
-    // debounce and a recompile between pressing M and seeing it, and let
-    // an in-flight recompile answer first with the old value.
-    await pushSnapshot();
+    await packageWrite(socket, pkg.project, [join(pkg.dir, lane)], () => editPackageLane(pkg.dir, lane, msg.set));
   };
 
-  const handleMove = async (socket: WebSocket, msg: z.infer<typeof moveSchema>) => {
-    if (await packageClip(socket, msg, { op: 'move', delta: msg.delta })) return;
-    const resolved = await resolvePlacement(socket, msg);
-    if (resolved === null) return;
-    const { owner, absolute, raw } = resolved;
-    // The parsed entry, not the YAML node: the model rewrote musical
-    // arrays to tick scalars at load, which is the shape applyMove's
-    // window arithmetic takes — and the sha guard just proved the
-    // parse describes these exact bytes.
-    const entry = owner.data.inputs[msg.entry];
-    if (entry === undefined) {
-      socket.send(JSON.stringify({ type: 'error', message: `no input ${msg.entry} — refreshed` }));
-      await pushSnapshot();
-      return;
-    }
-    const { tempo, meter } = localMaps(resolved);
-    const result = applyMove(raw, msg.entry, entry, msg.delta, tempo, meter);
-    if (!result.ok) {
-      socket.send(JSON.stringify({ type: 'error', message: result.message }));
-      return;
-    }
-    if (!writeChecked(socket, resolved.project, absolute, result.text)) return;
-    await pushSnapshot();
-  };
+  const handleMove = (socket: WebSocket, msg: z.infer<typeof moveSchema>) =>
+    packageClip(socket, msg, { op: 'move', delta: msg.delta });
 
-  const handleSplit = async (socket: WebSocket, msg: z.infer<typeof splitSchema>) => {
-    if (await packageClip(socket, msg, { op: 'split', offset: msg.offset })) return;
-    const resolved = await resolvePlacement(socket, msg);
-    if (resolved === null) return;
-    const { owner, absolute, raw } = resolved;
-    const entry = owner.data.inputs[msg.entry];
-    if (entry === undefined) {
-      socket.send(JSON.stringify({ type: 'error', message: `no input ${msg.entry} — refreshed` }));
-      await pushSnapshot();
-      return;
-    }
-    // A loop tiles its window; the two halves of a tiling are not two
-    // tilings, so a looped clip does not split.
-    if (entry.loop !== undefined) {
-      socket.send(JSON.stringify({ type: 'error', message: 'a looped clip cannot be split — remove the loop first' }));
-      return;
-    }
-    const refusal = crossRateRefusal(resolved, entry, 'split');
-    if (refusal !== null) {
-      socket.send(JSON.stringify({ type: 'error', message: refusal }));
-      return;
-    }
-    const { tempo, meter } = localMaps(resolved);
-    const result = applySplit(raw, msg.entry, entry, msg.offset, tempo, meter);
-    if (!result.ok) {
-      socket.send(JSON.stringify({ type: 'error', message: result.message }));
-      if (result.refresh) await pushSnapshot();
-      return;
-    }
-    if (!writeChecked(socket, resolved.project, absolute, result.text)) return;
-    await pushSnapshot();
-  };
+  const handleSplit = (socket: WebSocket, msg: z.infer<typeof splitSchema>) =>
+    packageClip(socket, msg, { op: 'split', offset: msg.offset });
 
-  const handleStretch = async (socket: WebSocket, msg: z.infer<typeof stretchSchema>) => {
-    if (await packageClip(socket, msg, { op: 'stretch', edge: msg.edge, offset: msg.offset })) return;
-    const resolved = await resolvePlacement(socket, msg);
-    if (resolved === null) return;
-    const { owner, absolute, raw } = resolved;
-    const entry = owner.data.inputs[msg.entry];
-    if (entry === undefined) {
-      socket.send(JSON.stringify({ type: 'error', message: `no input ${msg.entry} — refreshed` }));
-      await pushSnapshot();
-      return;
-    }
-    // Only the front edge touches the source, so only it inherits
-    // split's two refusals. The end edge is window arithmetic and
-    // nothing else, which is why it is offered on every clip: dragging
-    // the end of a looped placement is how its window grows another
-    // repetition — the gesture, not a hazard.
-    if (msg.edge === 'start') {
-      if (entry.loop !== undefined) {
-        socket.send(
-          JSON.stringify({
-            type: 'error',
-            message: 'a looped clip cannot be trimmed at the front — remove the loop first',
-          }),
-        );
-        return;
-      }
-      const refusal = crossRateRefusal(resolved, entry, 'trimmed');
-      if (refusal !== null) {
-        socket.send(JSON.stringify({ type: 'error', message: refusal }));
-        return;
-      }
-    }
-    const { tempo, meter } = localMaps(resolved);
-    const result = applyStretch(raw, msg.entry, entry, msg.edge, msg.offset, tempo, meter);
-    if (!result.ok) {
-      socket.send(JSON.stringify({ type: 'error', message: result.message }));
-      if (result.refresh) await pushSnapshot();
-      return;
-    }
-    if (!writeChecked(socket, resolved.project, absolute, result.text)) return;
-    await pushSnapshot();
-  };
+  const handleStretch = (socket: WebSocket, msg: z.infer<typeof stretchSchema>) =>
+    packageClip(socket, msg, { op: 'stretch', edge: msg.edge, offset: msg.offset });
 
   // Insert ops: the same resolution discipline as placements, against
-  // the placed track's own file. The chain lives on the track, so the
-  // stale guard is the track file's hash — a lane carries it as
-  // trackSha256 precisely so these ops can hold it.
-  const resolveTrackFile = async (
-    socket: WebSocket,
-    msg: { file: string; sha256: string },
-  ) => {
-    const { project, song } = mainFile();
-    const owner = song.tracks.find((t) => t.path === msg.file);
-    if (owner === undefined) {
-      socket.send(JSON.stringify({ type: 'error', message: `no such track file: ${msg.file}` }));
-      return null;
-    }
-    const absolute = join(root, owner.path);
-    const raw = owner.raw;
-    if (sha256Text(raw) !== msg.sha256) {
-      socket.send(JSON.stringify({ type: 'error', message: 'file changed underneath — refreshed' }));
-      await pushSnapshot();
-      return null;
-    }
-    return { project, song, owner, absolute, raw };
-  };
-
-  // The shared tail of every insert op: run the pure edit against the
-  // resolved file, report failure, or write and push.
-  const runInsertOp = async (
-    socket: WebSocket,
-    { project, absolute }: { project: LoadedProject; absolute: string },
-    result: ReturnType<typeof applyInsertRemove>,
-  ) => {
-    if (!result.ok) {
-      socket.send(JSON.stringify({ type: 'error', message: result.message }));
-      if (result.refresh) await pushSnapshot();
-      return;
-    }
-    if (!writeChecked(socket, project, absolute, result.text)) return;
-    await pushSnapshot();
-  };
-
+  // the placed track's own files. The stale guard is the track's hash — a
+  // lane carries it as trackSha256 precisely so these ops can hold it.
   const handleInsertAdd = async (socket: WebSocket, msg: z.infer<typeof insertAddSchema>) => {
     const pkg = await packageTrack(socket, msg.file, msg.sha256);
     if (pkg === null) return;
-    if (pkg !== undefined) {
-      // At the chain's end, ahead of the lane's fader and pan.
-      const id = `insert-${randomUUID()}`;
-      const track = pkg.owner.data.name;
-      const file = join(pkg.dir, 'tracks', track === SONG_OUTPUT_NAME ? 'master' : track, 'inserts', `${id}.yaml`);
-      await packageWrite(socket, pkg.project, [file], () => {
-        addPackageInsert(pkg.dir, track, freshInsert(msg.effect) as Insert, packageChain(pkg.dir, track).length, id);
-      });
-      return;
-    }
-    const resolved = await resolveTrackFile(socket, msg);
-    if (resolved === null) return;
-    await runInsertOp(socket, resolved, applyInsertAdd(resolved.raw, msg.effect));
+    // At the chain's end, ahead of the lane's fader and pan.
+    const id = `insert-${randomUUID()}`;
+    const track = pkg.owner.data.name;
+    const file = join(pkg.dir, 'tracks', track === SONG_OUTPUT_NAME ? 'master' : track, 'inserts', `${id}.yaml`);
+    await packageWrite(socket, pkg.project, [file], () => {
+      addPackageInsert(pkg.dir, track, freshInsert(msg.effect) as Insert, packageChain(pkg.dir, track).length, id);
+    });
   };
 
   const handleInsertEdit = async (socket: WebSocket, msg: z.infer<typeof insertEditSchema>) => {
     const pkg = await packageTrack(socket, msg.file, msg.sha256);
     if (pkg === null) return;
-    if (pkg !== undefined) {
-      const origin = pkg.origins.inserts[msg.entry];
-      // field-cli's own effects keep their settings as their file's keys;
-      // an EQ keeps banks the app writes, which this edit would lose.
-      if (origin === undefined || origin.kind !== 'field') {
-        socket.send(
-          JSON.stringify({ type: 'error', message: "not written: in a song package, the UI edits field-cli's own effects, and not an EQ, a level, or a plugin yet" }),
-        );
-        return;
-      }
-      const checked = checkInsertEdit(origin.effect, msg.set);
-      if (!checked.ok) {
-        socket.send(JSON.stringify({ type: 'error', message: checked.message }));
-        return;
-      }
-      await packageWrite(socket, pkg.project, [join(pkg.dir, origin.file)], () =>
-        editPackageInsert(pkg.dir, origin.file, checked.values, checked.defaults),
+    const origin = pkg.origins.inserts[msg.entry];
+    // field-cli's own effects keep their settings as their file's keys;
+    // an EQ keeps banks the app writes, which this edit would lose.
+    if (origin === undefined || origin.kind !== 'field') {
+      socket.send(
+        JSON.stringify({ type: 'error', message: "not written: in a song package, the UI edits field-cli's own effects, and not an EQ, a level, or a plugin yet" }),
       );
       return;
     }
-    const resolved = await resolveTrackFile(socket, msg);
-    if (resolved === null) return;
-    await runInsertOp(socket, resolved, applyInsertEdit(resolved.raw, msg.entry, msg.set));
+    const checked = checkInsertEdit(origin.effect, msg.set);
+    if (!checked.ok) {
+      socket.send(JSON.stringify({ type: 'error', message: checked.message }));
+      return;
+    }
+    await packageWrite(socket, pkg.project, [join(pkg.dir, origin.file)], () =>
+      editPackageInsert(pkg.dir, origin.file, checked.values, checked.defaults),
+    );
   };
 
   const handleInsertRemove = async (socket: WebSocket, msg: z.infer<typeof insertRemoveSchema>) => {
     const pkg = await packageTrack(socket, msg.file, msg.sha256);
     if (pkg === null) return;
-    if (pkg !== undefined) {
-      const origin = pkg.origins.inserts[msg.entry];
-      if (origin === undefined) {
-        socket.send(JSON.stringify({ type: 'error', message: "not written: this insert comes from the master section, which the UI can't remove" }));
-        return;
-      }
-      await packageWrite(socket, pkg.project, [join(pkg.dir, origin.file)], () => removePackageInsert(pkg.dir, origin.file));
+    const origin = pkg.origins.inserts[msg.entry];
+    if (origin === undefined) {
+      socket.send(JSON.stringify({ type: 'error', message: "not written: this insert comes from the master section, which the UI can't remove" }));
       return;
     }
-    const resolved = await resolveTrackFile(socket, msg);
-    if (resolved === null) return;
-    await runInsertOp(socket, resolved, applyInsertRemove(resolved.raw, msg.entry));
+    await packageWrite(socket, pkg.project, [join(pkg.dir, origin.file)], () => removePackageInsert(pkg.dir, origin.file));
   };
 
   // File-writing messages run one at a time, each read, hash check, and

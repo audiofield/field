@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels } from '../commands/build.js';
-import { createSong, createTrack, scaffoldSong } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { compileSession } from '../graph/live.js';
@@ -321,17 +321,5 @@ describe('compiling a session with inputs (live-supercollider.md chunk 1)', () =
         ],
       }),
     ).rejects.toThrow('input "mic" is named twice');
-  });
-
-  // A package places each track it holds under its output, so only the
-  // old layout can hold a track under nothing.
-  it('refuses an input on a track that sits under nothing', async () => {
-    init({ dir: root, name: 'live-bus' });
-    scaffoldSong(root, 'creek');
-    for (const name of ['keys', 'stray']) createTrack(root, 'creek', name);
-    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: keys\n');
-    await expect(compileSession(root, 'creek', { inputs: [{ track: 'stray', input: 'mic' }] })).rejects.toThrow(
-      '"stray" is not under master, so input "mic" would not be heard',
-    );
   });
 });

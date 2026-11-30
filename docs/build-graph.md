@@ -191,8 +191,8 @@ generator's.
 
 Every track is buildable as `//songs/<song>/track:<name>` without
 declaring anything, an empty one rendering as the silence it contains,
-because the track file **is** the declaration. What a track file says —
-entry kinds, placement, nesting, levels, local time and rate, sends — is
+because the track **is** the declaration. What a track says — entry
+kinds, placement, nesting, levels, local time and rate, sends — is
 [tracks.md](tracks.md); this section is how the graph renders one.
 
 The stem places its entries through the tempo map (`at`, source offset,

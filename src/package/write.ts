@@ -13,9 +13,11 @@ import { sharedFileSamples } from './read.js';
 import { timeHash } from './time.js';
 
 // A song written as a song package (song-packages.md §9): the files the
-// Field app reads, holding everything the song's own layout held that the
+// Field app reads, holding everything the loaded song holds that the
 // package has a place for. What it has no place for yet is refused, by
-// name, before a file is written, so a conversion never drops material.
+// name, before a file is written, so a write never drops material. The
+// test helper (src/testing/compact-song.ts) writes a test's compact song
+// through it.
 
 // The version a package Field writes says: the output in tracks/master/,
 // and 17 once a channel holds more than one EQ or the output holds one.
@@ -26,7 +28,7 @@ export interface PackageFiles {
   version: number;
   // Package-relative paths to their text.
   files: Map<string, string>;
-  // Files the song's own layout keeps that the package holds another way,
+  // Files the compact layout keeps that the package holds another way,
   // such as a record entry's takes.yaml, whose takes become the app's.
   drop: string[];
 }

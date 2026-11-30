@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { arrangement, arrangementJson } from './arrangement.js';
 import { check } from './check.js';
-import { createSong, scaffoldSong } from './create.js';
+import { createSong } from './create.js';
 import { init } from './init.js';
 import { writeCompactSong } from '../testing/compact-song.js';
 
@@ -165,12 +165,7 @@ describe('field arrangement', () => {
     expect(arrangement(root, 'creek')).toContain('nothing placed');
   });
 
-  it('refuses a song that has no output track, naming the rule', () => {
-    // A package always reads an output, from tracks/master/ or without
-    // it, so only a song directory can lack one.
-    scaffoldSong(root, 'brook');
-    rmSync(join(root, 'songs/brook/tracks/master.yaml'));
-    expect(() => arrangement(root, 'brook')).toThrow('has no track named "master"');
+  it('refuses a song that does not exist', () => {
     expect(() => arrangement(root, 'ghost')).toThrow('no such song');
   });
 });

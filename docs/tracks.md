@@ -6,34 +6,79 @@ an insert on a track, a submix is a track placing other tracks, and the
 song itself is the track named `master`. Structure, local time, and the
 mixer are all the same tree.
 
-This page describes the track file and the tree it builds. For how
+This page describes the track model and the tree it builds. For how
 tracks become buildable stems — action keys, caching, conversion nodes —
 see [build-graph.md](build-graph.md).
 
-## A track file
+## A track
 
-This page writes a track as one file, `songs/<song>/tracks/<name>.yaml`,
-the layout `field song convert` reads. A song package, which
-`field song create` makes, keeps the same track as `tracks/<name>/track.yaml`
-with a file for each input, insert, and send
-([project-model.md](project-model.md)); its keys mean what they mean here.
-A track has at most six keys besides its name: `instrument:`, `rate:`,
-`time:`, `inserts:`, `sends:`, and the one list every track has —
-`inputs:`. As [`examples/bloom`](../examples/bloom/README.md)'s `keys` was
-written before bloom moved to packages:
+field-cli reads each track of a song package into one map of keys, and
+this page writes a track in that shape. A track has at most six keys
+besides its name: `instrument:`, `rate:`, `time:`, `inserts:`, `sends:`,
+and the one list every track has — `inputs:`. Here is
+[`examples/bloom`](../examples/bloom/README.md)'s `keys`, as field-cli
+reads it:
 
 ```yaml
-# songs/creek/tracks/keys.yaml
+# the track keys, as field-cli reads it
 name: keys
 sends:
   keys-verb:
     gain_db: -14
 inputs:
-  - id: keys-loop-p4t2n
-    track: still-water-keys
+  - track: still-water-keys
     at: [1]
     duration: [4]
 ```
+
+### How a song package holds a track
+
+A song package, `songs/<song>.field/`, keeps a track as the folder
+`tracks/<name>/`, in the files the Field app writes, and field-cli reads
+those files into the keys above
+([project-model.md](project-model.md) "Song packages"):
+
+- **`track.yaml`** holds the track's name and its own keys, such as
+  `instrument:`, `rate:`, and `time:`.
+- **`inputs/<child>.yaml`** is one lane, a `track:` entry placing the
+  track `<child>`: its level, pan, and mute, and field-cli's window on
+  the child, such as `at` and `duration`.
+- **`parts/<id>.yaml`** places a comp of audio, an `audio:` entry, or
+  holds a generated entry, a `supercollider:`, `generative:`, `notes:`,
+  or `record:` entry, under `entry:`.
+- **`inserts/<id>.yaml`** is one insert, ordered by its `position`. A
+  send is an insert with `effect: send`.
+- **`receives/cable-<hash>.yaml`** is one instance of a send the track
+  hears, which field-cli reads as a `receive:` entry.
+
+bloom's `keys` is these files:
+
+```yaml
+# songs/creek.field/tracks/keys/track.yaml
+name: keys
+type: group
+```
+
+```yaml
+# songs/creek.field/tracks/keys/inputs/still-water-keys.yaml
+position: 1
+number: 1
+duration: 15360
+```
+
+```yaml
+# songs/creek.field/tracks/keys/inserts/keys-verb.yaml
+effect: send
+position: 1
+power: true
+gain_db: -14
+destination: space
+```
+
+field-cli's tests write a song in the compact form this page shows, one
+file per track, and `src/testing/compact-song.ts` writes it as a song
+package through the package writer, so a test can say in a few lines what
+the package's files hold. No command reads or writes the compact form.
 
 There is no `type:` — every track is audio — and no track-level
 `gain_db` or `pan`; levels live on the placement that consumes the track
@@ -48,7 +93,7 @@ instrument, the track's `record:` entry records MIDI; without one, it
 records audio.
 
 ```yaml
-# songs/creek/tracks/keys.yaml
+# the track keys, as field-cli reads it
 name: keys
 instrument: pad
 inputs:
@@ -65,8 +110,9 @@ the kind lives in the field name, never in a value prefix:
 
 - **`track: <name>`** — another track's render. This is the nesting
   edge: the whole tree below the named track joins this one.
-- **`audio: <name>`** — committed bytes, from the song's ledger, or the
-  one cross-scope spelling `audio: //shared/asset:<name>`.
+- **`audio: <name>`** — committed bytes, from the song's ledger, the
+  `audio.yaml` of each folder in its `audio/`, or the one cross-scope
+  spelling `audio: //shared/asset:<name>`.
 - **`supercollider:`** — an inline render: `source:` (the program),
   `seed`, `duration`, `channels`. The render is minted as its own
   `gen:` node, cached and addressable like any rule.
@@ -77,14 +123,16 @@ the kind lives in the field name, never in a value prefix:
 - **`record:`** — a performance to record, always spelled bare
   `- record:`. On a track with an `instrument:` it records what is
   played on `field keys` or a controller, and you hear it through that
-  instrument; on a track without one it records audio.
+  instrument. A song package's track without one records audio with no
+  entry, as the Field app's tracks do, and each take is a part of its
+  own.
   `field record` fills its takes, the entry plays the chosen one where
   it was played, counted from the entry's `at`, so moving the entry
   moves its takes, and an entry with no takes yet plays silence.
   A MIDI take sounds through a `gen:` node the build renders from it.
   `check` refuses `instrument:` under `record:` and says to move it to
   the track. See [project-model.md](project-model.md) "Recorded takes".
-- **`notes: <name>`** — a part, `songs/<song>/notes/<name>.yaml`,
+- **`notes: <name>`** — a part, `songs/<song>.field/notes/<name>.yaml`,
   played through the track's instrument. The build renders it as a
   `gen:` node and places the render as the entry says. `check` refuses
   it on a track with no instrument, and names a part that does not
@@ -165,7 +213,7 @@ creek is the working example: the song is three passes of a four-bar
 phrase, and the structure says so directly —
 
 ```yaml
-# songs/creek/tracks/master.yaml (abridged)
+# the track master, as field-cli reads it (abridged)
 name: master
 inputs:
   - track: phrase
@@ -190,7 +238,7 @@ value for both. The parent applies the level while summing, outside the
 child's own render, which is how nesting keeps stems pre-fader: mixing
 decisions never invalidate rendered stems.
 
-A file that still sets a track-level `gain_db` is told where the level
+A track that still sets a track-level `gain_db` is told where the level
 went rather than having it quietly ignored.
 
 `pan` is a balance, not a constant-power pan: it attenuates the opposite
@@ -221,7 +269,7 @@ Field app on iOS writes `pan_law: equal_power` on a lane that pans that
 way.
 
 ```yaml
-# songs/creek/tracks/master.yaml
+# the track master, as field-cli reads it
 inputs:
   - track: lead-vocal
     pan: -0.3
@@ -270,8 +318,9 @@ nonzero `latency:` back from the scan inventory (`field plugins scan`).
 Or skip the hand edit: `field insert add <track> [plugin]` writes the
 entry already pinned — with an incremental-search chooser over the
 inventory when no plugin is named, an order chooser when the chain
-already has inserts (`--at <position|end>` scripts it), and id prompts
-when the chain would repeat a plugin
+already has inserts (`--at <position|end>` scripts it). When the chain
+would repeat a plugin, it refuses until each existing instance has an
+`id:` in its file, and `--id` names the new one
 ([projects/add-insert/readme.md](projects/add-insert/readme.md)).
 State beyond the parameter list lives in a content-addressed blob under
 `shared/plugins/`, referenced as `state: <short-hash>` and resolved by
@@ -300,7 +349,7 @@ the great majority of tracks that declare no `time:` at all.
 Inheritance is **from the song, never from the parent that places it**:
 a track can have two parents and renders exactly once, so "bar 2" inside
 it has to mean one thing no matter who consumes it. Every `at` in one
-track file is in that one track's time.
+track is in that one track's time.
 
 The two timelines are never reconciled as maps. A track renders to
 samples in its own time from its own sample 0; its parent's `at`
@@ -320,7 +369,7 @@ generators").
 
 ## The output track
 
-The track named `master` is the song's output, `tracks/master.yaml`,
+The track named `master` is the song's output, `tracks/master/`,
 named as music and the Field app on iOS name it. The name `main`, which
 the output had before, is reserved, so `field check` fails a track
 called `main` and says to rename it `master`. It carries the song's
@@ -359,7 +408,7 @@ receiving track carries `- receive: <label>` among its `inputs:`. One
 label links exactly one send to exactly one receive, like a patch cable.
 
 ```yaml
-# songs/tall-grass/tracks/drums.yaml (abridged)
+# the track drums, as field-cli reads it (abridged)
 name: drums
 sends:
   drum-verb:
@@ -371,7 +420,7 @@ inputs:
 ```
 
 ```yaml
-# songs/tall-grass/tracks/room.yaml (abridged)
+# the track room, as field-cli reads it (abridged)
 name: room
 inserts:
   - effect: freeverb
@@ -444,4 +493,4 @@ tweak re-renders the receiver and whatever consumes it, never the
 sender: in creek, a reverb-send tweak rebuilds `space` and `master` while
 every other stem stays a cache hit. `field explain` shows a cable from
 either end, because the edge's gain is part of a level answer neither
-track file holds in full.
+track holds in full.

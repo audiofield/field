@@ -74,6 +74,9 @@ type Recorded =
 
 function startWatch(patterns: string[], extra: Partial<WatchOptions> = {}) {
   const events: Recorded[] = [];
+  // Each event the watch found unchanged and built nothing for, with how
+  // many events came before it.
+  const unchanged: { filename: string; after: number }[] = [];
   const abort = new AbortController();
   const done = watchBuild(
     root,
@@ -83,9 +86,10 @@ function startWatch(patterns: string[], extra: Partial<WatchOptions> = {}) {
       onOutcomes: (outcomes, changed) => events.push({ kind: 'outcomes', outcomes, changed }),
       onDiagnostics: (lines) => events.push({ kind: 'diagnostics', lines }),
       onError: (err, phase) => events.push({ kind: 'error', message: err.message, phase }),
+      onUnchanged: (filename) => unchanged.push({ filename, after: events.length }),
     },
   );
-  return { events, abort, done };
+  return { events, unchanged, abort, done };
 }
 
 // Waits for the watch to stop emitting: two consecutive windows with no
@@ -402,6 +406,54 @@ describe('watchBuild', { timeout: 20_000 }, () => {
     );
     if (moved.kind !== 'outcomes') return;
     expect(moved.changed.map((o) => o.label)).toEqual(['//songs/creek/track:pad-eq']);
+
+    abort.abort();
+    await done;
+  });
+
+  it("takes its bounce's writes for its own, and still builds an edit to the part it wrote", async () => {
+    // A build writes into a song package: the generated part takes its
+    // render's key, and renders/ takes the render. FSEvents reports those
+    // writes as it reports an edit, so a watch that took them for one
+    // would build twice for every pass that bounced.
+    writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
+    writeCompactSong(root, 'creek', {
+      tracks: { tone: 'inputs:\n  - supercollider:\n      source: tone.scd\n      seed: 1\n      duration: 1\n' },
+    });
+    const partFile = join('songs/creek.field', 'tracks/tone/parts/tone.yaml');
+    const part = join(root, partFile);
+    const render = () => readFileSync(part, 'utf8').split('\n')[0];
+    const outcomes = (events: Recorded[]) => events.filter((e) => e.kind === 'outcomes');
+    const { events, unchanged, abort, done } = startWatch(['//songs/creek/track:master']);
+    await until(() => events.find((e) => e.kind === 'outcomes'));
+
+    // A user's new seed in the part's entry builds, and the bounce writes
+    // the new render's key into that part. Returns how many events there
+    // were up to the edit's report.
+    const reseed = async (from: number, to: number): Promise<number> => {
+      const after = events.length;
+      const was = render();
+      writeFileSync(part, readFileSync(part, 'utf8').replace(`seed: ${from}`, `seed: ${to}`));
+      const moved = await until(() => {
+        const at = events.findIndex((e, i) => i >= after && e.kind === 'outcomes' && e.changed.length > 0);
+        return at === -1 ? undefined : at;
+      });
+      const report = events[moved];
+      expect(report?.kind === 'outcomes' && report.changed.map((o) => o.label)).toContain('//songs/creek/gen:tone');
+      expect(render()).not.toBe(was);
+      return moved + 1;
+    };
+    const reported = await reseed(1, 2);
+
+    // FSEvents reports the bounce's rewrite of the part after the build
+    // reports, and the watch finds it unchanged, so no build follows: one
+    // would begin a debounce after the event.
+    await until(() => unchanged.find((u) => u.filename === partFile && u.after >= reported));
+    await new Promise((r) => setTimeout(r, 400)); // 8x the debounce
+    expect(outcomes(events.slice(reported))).toEqual([]);
+
+    // The part the bounce just wrote is still the user's to edit.
+    await reseed(2, 3);
 
     abort.abort();
     await done;
