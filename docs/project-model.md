@@ -207,8 +207,25 @@ on it as on any song:
   `gain`, then a `limit` at its `ceiling_db`. An EQ whose bands are all
   bells or shelves at 0 dB plays nothing, so it isn't an insert.
 - **The song's ledger** is the pins in each `audio.yaml`, so
-  `field check` verifies every file as it verifies `assets.yaml`.
+  `field check` verifies every file as it verifies `assets.yaml`. A
+  record that leaves out `sample_rate`, `bit_depth`, `channels`, or
+  `frames` plays by its WAV's own header, as a ledger row without them
+  does.
 - **Markers** keep their positions, in samples at the song's rate.
+- **The song's `length`**, field-cli's own key in `song.yaml`, reaches
+  the time order as a part does, so a tempo or meter change past the end
+  of what's placed still plays and the song keeps its length.
+
+Some of what a hand edit can leave in a package is an error that
+`field check` reports, naming its file, and `field build` refuses to
+build past, as it refuses the same mistake in a track file:
+
+- a package file field-cli reads, such as a `track.yaml`, a lane, a
+  part, a comp, or an `audio.yaml`, that isn't valid YAML, can't be
+  read, or holds a list or a single value where a map of keys belongs;
+- a part whose `comp` isn't in `comps/`;
+- a comp, played by a part, that places audio with no `audio.yaml` in
+  `audio/`.
 
 Some of what the app plays, Field doesn't play yet, and `field check`
 warns about each one, naming its file. The song still builds without it:

@@ -25,6 +25,8 @@ audio stretched (§9.15). MIDI takes record and land into a package,
 `field choose` picks a package's take, plugin pins go in insert files,
 `field fmt` covers field-cli's own files there, and a song left in the
 old layout is an error behind a switch until the loader goes (§9.16).
+A package also holds a shared asset's placement and a record entry with
+no takes, and reports what a hand edit breaks in it (§9.17).
 Every session on the author's devices, ten
 at versions 16 and 17, passes `field check` and builds, and three tracks
 match the app's frame counts exactly (§8).
@@ -930,16 +932,30 @@ the package reader reports too.
   keyed by the SHA-256 the shared ledger pins it with, as a chosen
   variant is keyed, and records `render: <sha256>` in the part, so the
   Field app plays it as it plays any render. The writer refuses one that
-  loops, as it refuses a looping render.
-
+  loops, as it refuses a looping render. Rejected: copying the asset
+  into the package's `audio/` as an import with a comp, which puts a
+  copy of the file in every song that places it and leaves each copy
+  behind when the shared ledger moves on; and refusing the placement,
+  which leaves no song able to use the shared library.
 - **A record entry with no takes yet.** It is a part with no `comp`
   holding the entry under `entry:`, named for its generator, as a MIDI
   record entry is (§9.13), so it reads back as the same entry rather
   than as nothing. An audio take `field record` lands still lands as the
   app's take (§9.16), beside it.
-
-  Rejected for the shared asset: copying the asset into the package's `audio/` as an
-  import with a comp, which puts a copy of the file in every song that
-  places it and leaves each copy behind when the shared ledger moves on;
-  and refusing the placement, which leaves no song able to use the
-  shared library once the old layout goes.
+- **The song's `length`.** It reaches the time order as a part's end
+  does (§9.10), counted through the song's time as if each range with no
+  end played on, so a tempo or meter change past what's placed still
+  plays. Without it, a song whose last change has nothing placed after
+  it read as if the change weren't there.
+- **What a hand edit breaks.** The app reads leniently and waits for a
+  file that may still be syncing; field-cli, which builds the song,
+  reports each of these as an error naming its file, as the compact
+  loader did, so no build goes ahead past it: a package file it reads
+  that isn't valid YAML or isn't a map of keys, a part whose comp isn't
+  in `comps/`, and a comp a part plays that places audio with no record
+  in `audio/`. A record that leaves out a file's facts plays by the
+  WAV's header, as a ledger row without them did, rather than dropping
+  its placements.
+- **The one namespace.** `field import` into a package refuses a name a
+  generation or a record entry holds, since their takes share
+  `audio/<name>/`, as it refuses one in a song directory.
