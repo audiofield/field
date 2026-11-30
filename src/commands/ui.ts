@@ -89,7 +89,7 @@ const insertAddSchema = z.object({
   type: z.literal('insert-add'),
   file: z.string(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
-  effect: z.enum(['eq', 'limit', 'reverb', 'plate', 'hall']),
+  effect: z.enum(['eq', 'limit', 'freeverb', 'plate', 'hall']),
 });
 const insertEditSchema = z.object({
   type: z.literal('insert-edit'),

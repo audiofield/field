@@ -82,12 +82,10 @@ function eqRecord(insert: Extract<Insert, { effect: 'eq' }>, position: number, e
 const APP_GAIN_MAX = 12;
 
 // Any other insert keeps Field's own keys, beside its place in the chain.
-// Field's reverb is Freeverb, which the app's `reverb` isn't, so it takes
-// its own name.
 function insertRecord(insert: Insert, position: number): Record<string, unknown> {
   if (isHostedInsert(insert)) return { ...insert, position };
   const { effect, ...params } = insert;
-  return { effect: effect === 'reverb' ? 'freeverb' : effect, position, ...params };
+  return { effect, position, ...params };
 }
 
 // Where an `audio:` placement's file sits from the folder of the audio

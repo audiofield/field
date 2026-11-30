@@ -147,7 +147,7 @@ from SuperCollider recipes alone. See the
 `field-audiod` is a separate native binary (CMake and JUCE), built by
 `./install.sh` or `field upgrade audiod`. Build it before playing **or
 building** anything:
-the daemon is also the renderer — `eq`, `limit` and `reverb` targets
+the daemon is also the renderer — `eq`, `limit` and `freeverb` targets
 render by spawning it, so `field build` fails without it rather than
 falling back to anything.
 

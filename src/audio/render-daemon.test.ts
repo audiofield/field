@@ -97,7 +97,7 @@ describe.skipIf(!binary)('render subprocess', () => {
           normalize: true,
           bands: [{ type: 'bell', frequency: 777.7, gain_db: 6.6, bandwidth: 1.1 }],
         },
-        { effect: 'reverb', mix: 0.29, decay: 0.9, predelay_ms: 17.5, damping: 0.63 },
+        { effect: 'freeverb', mix: 0.29, decay: 0.9, predelay_ms: 17.5, damping: 0.63 },
         { effect: 'limit', ceiling_db: -2.5, lookahead_ms: 4.1, release_ms: 88.8 },
       ],
       length_samples: 18000,
@@ -372,7 +372,7 @@ describe.skipIf(!binary)('render subprocess', () => {
       ['gain beyond ±24', fx([{ effect: 'eq', normalize: true, bands: [band({ gain_db: 99 })] }]), /gain_db: out of range/],
       ['ceiling above 0 dB (no-op limiter)', fx([{ effect: 'limit', ceiling_db: 1, lookahead_ms: 5, release_ms: 100 }]), /ceiling_db: out of range/],
       ['zero lookahead', fx([{ effect: 'limit', ceiling_db: -1, lookahead_ms: 0, release_ms: 100 }]), /lookahead_ms: out of range/],
-      ['zero decay', fx([{ effect: 'reverb', mix: 0.3, decay: 0, predelay_ms: 0, damping: 0.5 }]), /decay: out of range/],
+      ['zero decay', fx([{ effect: 'freeverb', mix: 0.3, decay: 0, predelay_ms: 0, damping: 0.5 }]), /decay: out of range/],
       ['nine bands', fx([{ effect: 'eq', normalize: true, bands: Array.from({ length: 9 }, () => band()) }]), /must hold 1–8 bands/],
       ['unsupported sample rate', { ...stem, sample_rate: 12345, clips: [clip()] }, /is not a rate this project supports/],
       // normalize takes rate and depth and nothing else. The depth set is

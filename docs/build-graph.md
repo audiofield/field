@@ -323,7 +323,7 @@ renders, and it hands the voice the checked copy in `FIELD_KNOBS`. The
 harness adds nothing random, so an instrument that renders reproducibly
 renders its notes reproducibly, bit for bit.
 
-### `eq` / `limit` / `reverb` / `plate` / `hall` — the offline effects
+### `eq` / `limit` / `freeverb` / `plate` / `hall` — the offline effects
 
 From [projects/effects/readme.md](projects/effects/readme.md): Fyra's
 auto-normalizing EQ (RBJ biquads, bandwidth in octaves, response-based

@@ -144,13 +144,13 @@ describe('pinProject (decision 2)', () => {
   });
 
   it('keeps the built-in arms their own diagnostics through the dispatch (minjudd)', () => {
-    writeTrack('name: lead\ninserts:\n  - effect: reverb\n    decayy: 2.0\ninputs: []\n');
+    writeTrack('name: lead\ninserts:\n  - effect: freeverb\n    decayy: 2.0\ninputs: []\n');
     const typo = loadProject(root).diagnostics.map((d) => d.message);
     expect(typo.some((m) => m.includes('decayy'))).toBe(true);
 
     writeTrack('name: lead\ninserts:\n  - effect: revrb\n    mix: 0.3\ninputs: []\n');
     const wrongEffect = loadProject(root).diagnostics.map((d) => d.message);
-    expect(wrongEffect.some((m) => m.includes('reverb'))).toBe(true);
+    expect(wrongEffect.some((m) => m.includes('freeverb'))).toBe(true);
   });
 
   it('updates a drifted version only under --update (decision 9)', () => {

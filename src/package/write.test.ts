@@ -79,7 +79,7 @@ async function legacySong(reverbs = true): Promise<void> {
     '    bands:',
     '      - type: highpass',
     '        frequency: 60',
-    ...(reverbs ? ['  - effect: reverb', '    mix: 0.2'] : []),
+    ...(reverbs ? ['  - effect: freeverb', '    mix: 0.2'] : []),
     'inputs:',
     '  - audio: riff',
     '    at: [2]',

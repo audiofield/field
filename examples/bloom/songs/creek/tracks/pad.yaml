@@ -1,7 +1,7 @@
 name: pad
 inserts:
   # the wash is a track insert, so its tail rings past the last clip
-  - effect: reverb
+  - effect: freeverb
     mix: 0.25
     decay: 3
     damping: 0.6

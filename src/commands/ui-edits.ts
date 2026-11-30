@@ -332,7 +332,7 @@ export function applyStretch(
 const effectParamSchemas = {
   eq: z.strictObject(eqParams).partial(),
   limit: z.strictObject(limitParams).partial(),
-  reverb: z.strictObject(reverbParams).partial(),
+  freeverb: z.strictObject(reverbParams).partial(),
   plate: z.strictObject(plateParams).partial(),
   hall: z.strictObject(hallParams).partial(),
 };
@@ -348,7 +348,7 @@ export type EffectName = keyof typeof effectParamSchemas;
 const effectDefaults: Record<EffectName, Record<string, unknown>> = {
   eq: z.strictObject(eqParams).omit({ bands: true }).parse({}),
   limit: z.strictObject(limitParams).parse({}),
-  reverb: z.strictObject(reverbParams).parse({}),
+  freeverb: z.strictObject(reverbParams).parse({}),
   plate: z.strictObject(plateParams).parse({}),
   hall: z.strictObject(hallParams).parse({}),
 };

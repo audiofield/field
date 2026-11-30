@@ -70,7 +70,7 @@ describe('effect chains', () => {
       'tone-eq': eqWrapper('audio: tone', -6),
       'tone-verb': [
         'inserts:',
-        '  - effect: reverb',
+        '  - effect: freeverb',
         '    decay: 0.5',
         'inputs:',
         '  - track: tone-eq',

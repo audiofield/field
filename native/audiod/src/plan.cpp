@@ -212,7 +212,7 @@ void validateInsert (const juce::var& insert, const std::string& path)
                        { "lookahead_ms", Kind::number, true, limits::limitLookaheadMsMin, limits::limitLookaheadMsMax },
                        { "release_ms", Kind::number, true, limits::limitReleaseMsMin, limits::limitReleaseMsMax } });
     }
-    else if (effect == "reverb")
+    else if (effect == "freeverb")
     {
         checkObject (insert,
                      path,

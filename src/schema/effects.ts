@@ -94,7 +94,7 @@ export const effectInsertSchema = z.discriminatedUnion('effect', [
   z.strictObject({ effect: z.literal('eq'), ...eqParams }),
   z.strictObject({ effect: z.literal('limit'), ...limitParams }),
   z.strictObject({ effect: z.literal('gain'), ...gainParams }),
-  z.strictObject({ effect: z.literal('reverb'), ...reverbParams }),
+  z.strictObject({ effect: z.literal('freeverb'), ...reverbParams }),
   z.strictObject({ effect: z.literal('plate'), ...plateParams }),
   z.strictObject({ effect: z.literal('hall'), ...hallParams }),
 ]);

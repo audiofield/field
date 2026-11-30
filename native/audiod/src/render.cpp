@@ -137,7 +137,7 @@ void applyInsert (const juce::var& insert,
         settings.sampleRate = sampleRate;
         dsp::limit (channels, settings);
     }
-    else if (effect == "reverb")
+    else if (effect == "freeverb")
     {
         dsp::ReverbSettings settings;
         settings.mix = requireNumber (insert, "mix", "reverb insert");

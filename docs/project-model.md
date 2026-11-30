@@ -227,10 +227,13 @@ Field keeps what only it has in keys and files the app reads past:
   lane file of its own, `<child>.2.yaml`, that says `track: <child>`.
 - A part holds `fade_in` and `fade_out`, in samples.
 - An EQ holds `normalize: false`.
-- Field's own effects keep their kinds, with its reverb as
-  `effect: freeverb`, since the app's `reverb` is another algorithm.
+- field-cli's own effects keep their kinds: `limit`, `plate`, `hall`,
+  and `freeverb`, field-cli's Freeverb. `effect: reverb` is the Field
+  app's reverb, another algorithm, which field-cli warns that it doesn't
+  play yet.
 
-The app opens a song with an effect kind it doesn't know read-only.
+The Field app opens a song with an effect kind it doesn't know
+read-only, until it learns to pass one through (song-packages.md §9.5).
 
 Some of the commands that edit a song write a package in place, each
 writing only the files it changes, so what the app wrote around them

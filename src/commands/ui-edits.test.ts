@@ -379,13 +379,13 @@ describe('insert ops', () => {
 
   it('appends to an existing chain rather than replacing it', () => {
     const raw = track(['name: bass', 'inserts:', '  - effect: limit', 'inputs:', '  - audio: bass']);
-    const result = applyInsertAdd(raw, 'reverb');
+    const result = applyInsertAdd(raw, 'freeverb');
     if (!result.ok) throw new Error(result.message);
-    expect(result.text.indexOf('effect: limit')).toBeLessThan(result.text.indexOf('effect: reverb'));
+    expect(result.text.indexOf('effect: limit')).toBeLessThan(result.text.indexOf('effect: freeverb'));
   });
 
   it('writes an off-default parameter and deletes one set back to default', () => {
-    const raw = track(['name: bass', 'inserts:', '  - effect: reverb', 'inputs:', '  - audio: bass']);
+    const raw = track(['name: bass', 'inserts:', '  - effect: freeverb', 'inputs:', '  - audio: bass']);
     const wet = applyInsertEdit(raw, 0, { mix: 0.5 });
     if (!wet.ok) throw new Error(wet.message);
     expect(wet.text).toContain('mix: 0.5');
@@ -400,7 +400,7 @@ describe('insert ops', () => {
     const raw = track([
       'name: room',
       'inserts:',
-      '  - effect: reverb',
+      '  - effect: freeverb',
       '    decay: 1.2',
       '    predelay_ms: 10',
       '    damping: 0.7',
@@ -413,7 +413,7 @@ describe('insert ops', () => {
       track([
         'name: room',
         'inserts:',
-        '  - effect: reverb',
+        '  - effect: freeverb',
         '    mix: 0.9',
         '    decay: 1.2',
         '    predelay_ms: 10',
@@ -465,7 +465,7 @@ describe('insert ops', () => {
   });
 
   it('rejects a parameter the schema would refuse', () => {
-    const raw = track(['name: bass', 'inserts:', '  - effect: reverb', 'inputs:', '  - audio: bass']);
+    const raw = track(['name: bass', 'inserts:', '  - effect: freeverb', 'inputs:', '  - audio: bass']);
     const result = applyInsertEdit(raw, 0, { mix: 2 });
     expect(result.ok).toBe(false);
   });

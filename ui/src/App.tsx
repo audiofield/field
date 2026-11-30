@@ -151,7 +151,7 @@ export function App() {
   // Everywhere else, a focused button included, space plays or pauses
   // and the browser's own default — pressing the focused button, or
   // scrolling — is cancelled on both key events, since a button presses
-  // on key-up. Otherwise space after "+ reverb" would add a second one.
+  // on key-up. Otherwise space after "+ freeverb" would add a second one.
   const typesHere = (target: EventTarget | null): boolean => {
     if (!(target instanceof HTMLElement)) return false;
     if (target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') return true;

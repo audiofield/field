@@ -318,24 +318,11 @@ goes where those rules let the app open the song and play the rest:
 
 These need a decision before the layer that writes each one:
 
-- **Placements in bars.** A part stores its place in flicks, so a tempo
-  change moves it against the bars. Field's placements can hold bars
-  instead (musical-time.md). Either a part keeps `at` in flicks and adds
-  Field's musical position beside it, which Field rewrites into flicks
-  whenever the tempo changes, or Field's musical placements move to
-  flicks and give up following the tempo.
-- **Effects the app doesn't know.** An insert kind the app doesn't play
-  opens the song read-only there, so a song with Field's limiter or a
-  hosted plugin can't be edited on the phone. Either the app learns to
-  pass an unknown insert through, playing the chain without it, or Field
-  stops writing those kinds into songs meant for the phone.
-- **Field's reverb and the app's.** Both are `effect: reverb`, with
-  different algorithms and parameters. One of them needs another name.
-- **What the app plays for generated and written material.** The app
-  plays nothing for a part with no `comp`. Field could write the chosen
-  render beside the part as an import and a comp, which the app plays
-  and Field ignores where the part's own key is present, at the cost of
-  committing audio each time a render changes.
+- **Placements in bars.** Decided in §9.8.
+- **Effects the app doesn't know.** Decided in §9.5.
+- **Field's reverb and the app's.** Decided in §9.6.
+- **What the app plays for generated and written material.** Decided
+  in §9.7.
 
 ### 9.4 Rollout, replacing §6's steps 3 and 4
 
@@ -349,3 +336,104 @@ These need a decision before the layer that writes each one:
 4. **Field's own material** of §9.2, a kind to a layer, once §9.3 is
    settled for it.
 5. **The old layout's loader goes.**
+
+### 9.5 The Field app passes through an effect it doesn't play (DECIDED, 2026-11-29, Justin)
+
+A song can hold an insert the Field app has no code for: field-cli's
+`limit`, `plate`, `hall`, and `freeverb`, and a hosted AU or VST3
+plugin. The Field app plays the chain without such an insert, keeps its
+file as it is, and keeps the song editable, as it already does with a
+key or a file it doesn't know. The phone then plays the song without
+that effect, and field-cli plays it with the effect. The change is the
+Field app's, filed in its repository. Rejected: field-cli refusing to
+write such an effect into a song, which would take Field's effects away
+from every song, and the Field app opening such a song read-only, which
+it did before.
+
+The Field app plans to host Audio Units, and its insert record for one
+should take field-cli's shape: `plugin`, `au:
+<type>/<subtype>/<manufacturer>`, `version`, `latency`, `state`, and
+`params`. An AU the phone has then plays there too.
+
+### 9.6 Field's Freeverb is `freeverb` (DECIDED, 2026-11-29, Justin)
+
+field-cli's Freeverb insert is `effect: freeverb`, in every song, and
+`effect: reverb` is the Field app's reverb, a different algorithm with
+its own parameters, which field-cli doesn't play yet. One name means one
+effect in the one format. Rejected: renaming the Field app's reverb
+instead, which would rename an effect every phone already writes.
+
+### 9.7 A generated part carries its render key (DECIDED, 2026-11-29, Justin)
+
+The Field app can't run field-cli's generators, write its notes, or
+play its MIDI takes, so a part that places one records the key of its
+render. The Field app plays the render for that key:
+
+- **With Audiofield Pro,** from the audiofield remote's cache, which
+  `field push` already fills with every render a machine holds, so the
+  phone plays what field-cli rendered and nothing is committed.
+- **Without Pro,** from the package's own `renders/<key>.wav`, which
+  field-cli writes when it builds the song and replaces when the key
+  changes, removing the render no part names any more. The bounce is a
+  carried render the Field app already knows how to play by its key: no
+  import, no extra track, and nothing in the take view. Each change to
+  a generated track commits a new render through Git LFS.
+
+Later, the Field app could ask a desktop running field-cli on the same
+network to render a key it lacks, so a song plays on the phone with no
+remote and no committed render. Rejected: placing a bounce as an import
+and a comp beside the part, which shows as a take the user didn't
+record and drifts from the part when it changes; and committing renders
+only on an explicit `field bounce`, which leaves the phone silent until
+someone remembers to run it.
+
+### 9.8 How a clip follows a tempo change (DECIDED, 2026-11-29, Justin)
+
+Justin asked for one way that field-cli and the Field app both handle a
+tempo change, in place of §9.3's first question, and approved this one
+the same day. Today they differ.
+With **STRETCH** off, the Field app's default, a tempo change leaves
+the audio where it is in time and moves the bars under it. With
+**STRETCH** on, the audio time-stretches with the bars, which the song
+holds as a segment that plays its source at another speed. field-cli
+places a clip "at bar 9" and moves its start to bar 9 after a change,
+playing its audio unstretched, which suits one-shots, hits, and loops.
+
+The proposal keeps the Field app's song-wide choice and adds a choice
+for each clip:
+
+- **A part's `anchor`** is `time`, the default and what every part is
+  today, or `bar`.
+  - A `time` part keeps its moment when the tempo changes with
+    **STRETCH** off, and stretches with the music with **STRETCH** on,
+    as the Field app's parts do now.
+  - A `bar` part keeps its place in the music either way: its start
+    lands on its bar, and its audio is never stretched. Under a segment
+    that plays at another speed, its start follows the segment, and the
+    audio plays at the part's own speed.
+- **A `bar` part's position** is `bar: [bar, beat, tick]`, with 960
+  ticks to a quarter note. It counts on the part's source, from where
+  that source's first segment starts its bars. Song bar numbers move
+  when bars are doubled or cut, but a source never moves. The part's
+  `at` stays in the file and is kept in step, so a reader that knows
+  only `at` plays it where it sounds now. Where the two disagree, `bar`
+  decides.
+- **A tempo or meter change** rewrites each `bar` part's `at` from its
+  `bar` under the new grid, in either program, in the same save as the
+  change.
+- **Moving a `bar` part** sets its `bar` from where it lands, snapped
+  to the grid as the Field app snaps a part today.
+- **What the user sees.** The Field app shows a part's anchor in its
+  part dialog, beside **STRETCH** and **GAIN**, and a new import's
+  anchor follows the file: a one-shot or a loop is `bar`, a recording
+  is `time`.
+- **field-cli's placements map directly.** A musical entry is
+  `anchor: bar`, an `anchor: absolute` entry is `anchor: time`, and
+  generated and written parts are always `bar`, because their renders
+  follow the tempo already.
+
+`STRETCH` stays a song-wide choice of how the tempo change itself is
+written, since stretching is a property of the segment, not of the
+part. A clip that must never stretch says `anchor: bar`. Rejected:
+storing only `bar`, which an older Field app build couldn't place; and
+song-wide bar numbers, which a double or a cut would make wrong.

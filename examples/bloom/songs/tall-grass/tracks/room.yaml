@@ -5,7 +5,7 @@
 # instead of putting the kit in a space.
 name: room
 inserts:
-  - effect: reverb
+  - effect: freeverb
     mix: 1.0
     decay: 1.2
     predelay_ms: 10
