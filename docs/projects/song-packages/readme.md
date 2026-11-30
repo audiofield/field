@@ -589,7 +589,7 @@ and in a package's, even where an import's file ends there. The Field app
 stopped such a sound at its file's end with no fade, so it is to fade it
 out too.
 
-### 9.12 A MIDI take is the app's take of kind midi (DECIDED, 2026-11-30, Justin)
+### 9.12 A MIDI take is the app's take of kind midi (DECIDED, 2026-11-29, Justin)
 
 A MIDI take is a notes file, which a song pins in its ledger,
 `assets.yaml`, and a package has no `assets.yaml`. The Field app will play
