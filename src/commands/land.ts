@@ -17,7 +17,7 @@ import { MeterMap, musicalPosition, TempoMap } from '../time/tempo.js';
 import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
 import { appendLedgerRow, openLedger } from './import.js';
 import { songAtDir, songDirOfPath } from './transport.js';
-import { refusePackageWrite, songOrigin } from '../package/read.js';
+import { plainTime, refusePackageWrite, songOrigin } from '../package/read.js';
 import { writePackageTake } from '../package/edit.js';
 import { flicksOf } from '../package/flicks.js';
 
@@ -60,6 +60,11 @@ export function recordNodeFor(project: LoadedProject, trackLabel: string): Recor
     // captured where it can't land.
     if (track.data.name === SONG_OUTPUT_NAME) {
       throw new Error(`the output, ${SONG_OUTPUT_NAME}, doesn't record in a song package — record onto a track and place it`);
+    }
+    if (!plainTime(join(project.root, song.dir))) {
+      throw new Error(
+        `${song.name}'s bars were doubled, cut, or retimed in the Field app, and a take can't land through its time order yet (song-packages.md §9.10)`,
+      );
     }
     if (track.data.instrument !== undefined) {
       throw new Error(
@@ -450,6 +455,11 @@ async function landPackageTake(landing: Landing, take: Take): Promise<LandedTake
   const flicks = (samples: number) => flicksOf(samples, trackRate);
   // Song time 0 is where the song's addition starts on its source, so a
   // take's source position counts from there.
+  // Its time may have been edited since the take was armed, and a take
+  // lands only where a song position is its source position.
+  if (!plainTime(songDir)) {
+    throw new Error(`${take.id} can't land: the song's bars were doubled, cut, or retimed since it was armed (song-packages.md §9.10)`);
+  }
   const { source, start: sourceStart } = songOrigin(songDir);
   writePackageTake(songDir, trackName, {
     id: take.id,

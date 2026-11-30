@@ -526,3 +526,10 @@ Not yet:
   so a segment anchored to one plays at the end.
 - **A bar on a source played twice** counts through the song rather than
   on its source.
+- **A tempo or meter change past everything the song places** plays
+  nothing in the app, whose last addition reaches only as far as the
+  furthest part or marker on its source, so it doesn't survive a round
+  trip. Nothing that plays depends on it.
+- **A take recorded into an edited song** is refused before it's
+  captured, and one armed before the edit is refused when it lands,
+  until landing maps a take's position through the time order.

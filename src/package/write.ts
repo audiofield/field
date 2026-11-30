@@ -433,7 +433,7 @@ export function generatedPlacement(entry: InputEntry, tempoMap: TempoMap, meterM
 
 // The song's time as the app's segments: one plain addition of s1 for
 // each stretch between tempo and meter events, all at the start, so they
-// play in id order, a, a-2, a-3, and the last open to the end. Song and
+// play in id order, a, a-0002, a-0003, and the last open to the end. Song and
 // source positions are then the same, so every part sits where it plays.
 // A stretch that starts inside a bar names the next bar line as its
 // downbeat, so the app's bars fall where field-cli's do.
@@ -442,6 +442,9 @@ function timeRecords(time: NonNullable<LoadedSong['time']>): [string, Record<str
   const meterMap = new MeterMap(time.meter);
   const flicks = (ticks: number) => Math.round(tempoMap.ticksToSamples(ticks));
   const bounds = [...new Set([...time.tempo.map((e) => e.at), ...time.meter.map((e) => e.at)])].sort((a, b) => a - b);
+  // The app orders segments at the start by their ids as text, so each
+  // number is padded to one width: a-0002 comes before a-0010.
+  const width = Math.max(4, String(bounds.length).length);
   return bounds.map((at, k) => {
     const tempo = [...time.tempo].reverse().find((e) => e.at <= at)!;
     const meter = [...time.meter].reverse().find((e) => e.at <= at)!;
@@ -450,7 +453,7 @@ function timeRecords(time: NonNullable<LoadedSong['time']>): [string, Record<str
     const [bar, beat, tick] = meterMap.position(at);
     const downbeat = beat === 1 && tick === 1 ? start : flicks(meterMap.positionTicks(bar + 1));
     return [
-      `time/${k === 0 ? 'a' : `a-${k + 1}`}.yaml`,
+      `time/${k === 0 ? 'a' : `a-${String(k + 1).padStart(width, '0')}`}.yaml`,
       {
         source: 's1',
         range: end !== undefined ? [start, end] : [start],

@@ -441,7 +441,7 @@ describe('field song convert', () => {
     const before = tracks();
 
     convertSong(root, 'creek');
-    expect(readdirSync(join(root, 'songs/creek.field/time')).sort()).toEqual(['a-2.yaml', 'a-3.yaml', 'a.yaml']);
+    expect(readdirSync(join(root, 'songs/creek.field/time')).sort()).toEqual(['a-0002.yaml', 'a-0003.yaml', 'a.yaml']);
     const song = loadProject(root).songs[0]!;
     expect(song.time).toEqual(time);
     // Each placement reads back at the sample it played at.
@@ -449,6 +449,28 @@ describe('field song convert', () => {
       before.get('keys')!.inputs.map((e) => Math.round(new TempoMap(time!.tempo, 48000).ticksToSamples(e.at))),
     );
     expect((await check(root)).diagnostics).toEqual([]);
+  });
+
+  it('names eleven sections so the app plays them in order', async () => {
+    createTrack(root, 'creek', 'keys');
+    // A tempo change at every bar from bar 2 to bar 11.
+    const tempo = Array.from({ length: 11 }, (_, k) => [`    - at: ${k * 3840}`, `      bpm: ${k % 2 === 0 ? 120 : 100}`]).flat();
+    writeFileSync(
+      join(root, 'songs/creek/song.yaml'),
+      ['name: creek', 'time:', '  tempo:', ...tempo, '  meter:', '    - at: 0', '      numerator: 4', '      denominator: 4', ''].join('\n'),
+    );
+    trackFile('creek', 'master', ['inputs:', '  - track: keys']);
+    // A marker a beat into the last section, so the song reaches it: a
+    // section nothing on its source reaches plays nothing in the app.
+    // Five bars at 120 and five at 100 come before it.
+    writeFileSync(join(root, 'songs/creek/markers.yaml'), `markers:\n  - at: ${5 * 96000 + 5 * 115200 + 12000}\n`);
+    expect((await check(root)).diagnostics).toEqual([]);
+    const time = loadProject(root).songs[0]!.time;
+    convertSong(root, 'creek');
+    // The app orders the ids as text, which puts them in time order.
+    const ids = readdirSync(join(root, 'songs/creek.field/time')).map((n) => n.slice(0, -'.yaml'.length));
+    expect([...ids].sort()).toEqual(['a', ...Array.from({ length: 10 }, (_, k) => `a-${String(k + 2).padStart(4, '0')}`)]);
+    expect(loadProject(root).songs[0]!.time).toEqual(time);
   });
 
   it("writes a cable as the app's send and one receive for each lane that plays the sender, and reads it back", async () => {

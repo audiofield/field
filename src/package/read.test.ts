@@ -389,6 +389,27 @@ describe('reading a song package', () => {
       expect(audio('track-1').map((e) => [e.at, e.duration])).toEqual([[0, 3 * BAR]]);
     });
 
+    it('keeps one meter change where two wait for the same bar line', async () => {
+      // 4/4 from 0 s, 3/4 from 1 s, and 5/4 from 1.5 s, at 120: both
+      // changes wait for the bar line at tick 3840, where the later holds.
+      write('time/a.yaml', `source: s1\nrange: [0, ${f(48000)}]\nat: start\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`);
+      write('time/b.yaml', `source: s1\nrange: [${f(48000)}, ${f(72000)}]\nat: start\ntempo: 120\nmeter: { numerator: 3, denominator: 4 }\n`);
+      write('time/c.yaml', `source: s1\nrange: [${f(72000)}]\nat: start\ntempo: 120\nmeter: { numerator: 5, denominator: 4 }\n`);
+      expect(song().time?.meter).toEqual([
+        { at: 0, numerator: 4, denominator: 4 },
+        { at: 3840, numerator: 5, denominator: 4 },
+      ]);
+      expect((await messages()).filter((m) => !m.includes('warning'))).toEqual([]);
+    });
+
+    it('keeps its tempo and meter when a removal cuts the whole song', async () => {
+      write('time/a.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: start\ntempo: 100\nmeter: { numerator: 3, denominator: 4 }\n`);
+      write('time/r.yaml', `type: removal\nsegment: a\nrange: [0, ${f(BAR)}]\n`);
+      expect(song().time).toEqual({ tempo: [{ at: 0, bpm: 100 }], meter: [{ at: 0, numerator: 3, denominator: 4 }] });
+      expect(audio('track-1')).toEqual([]);
+      expect((await messages()).filter((m) => !m.includes('warning'))).toEqual([]);
+    });
+
     it('warns of a stretch at another speed, and plays nothing there', async () => {
       write('time/c.yaml', `replaces:\n  - segment: a\n    source: s1\n    range: [${f(BAR)}, ${f(2 * BAR)}]\ntempo: 156\nmeter: { numerator: 4, denominator: 4 }\nspeed: 1.3\n`);
       expect(audio('track-1').every((e) => e.at < BAR || e.at >= BAR + Math.round(BAR / 1.3))).toBe(true);

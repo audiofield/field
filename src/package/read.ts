@@ -124,6 +124,14 @@ function origin(addition: Yaml): { source: string; start: number } {
 
 // The source a song's one addition plays and where it starts on it, as
 // the reader places parts: what a new part's source position counts from.
+// Whether a package's time is the one plain addition every session the
+// app wrote before its first double, cut, or tempo change holds, where a
+// song position is its source position less the addition's start.
+export function plainTime(songDirAbs: string): boolean {
+  const records = yamlNames(join(songDirAbs, 'time')).map((id) => readYaml(join(songDirAbs, 'time', `${id}.yaml`)) ?? {});
+  return records.length <= 1 && records.every((r) => (r['type'] === undefined || r['type'] === 'addition') && r['replaces'] === undefined);
+}
+
 export function songOrigin(songDirAbs: string): { source: string; start: number } {
   const plays = yamlNames(join(songDirAbs, 'time'))
     .map((id) => ({ id, data: readYaml(join(songDirAbs, 'time', `${id}.yaml`)) ?? {} }))
@@ -182,7 +190,8 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   const order = additions.length > 1 || additions.some((a) => a.data['type'] === 'removal' || a.data['replaces'] !== undefined)
     ? timeOrder(at, additions, warn)
     : undefined;
-  const songTime = order !== undefined ? songTimeOf(order, warn) : { tempo: [{ at: 0, bpm: tempo }], meter: [{ at: 0, ...meter }] };
+  const songTime =
+    order !== undefined ? songTimeOf(order, { tempo, meter }, warn) : { tempo: [{ at: 0, bpm: tempo }], meter: [{ at: 0, ...meter }] };
 
   // A position on the source, in flicks, as the song positions it plays
   // at: outside the addition's range it plays nowhere, and in doubled bars
@@ -723,7 +732,11 @@ function timeOrder(at: (rel: string) => string, additions: { id: string; data: Y
 // The song's tempo and meter as events at each stretch's start, in ticks
 // through the tempo before it. A meter change off a bar line of the meter
 // before it moves to the next bar line, since a meter changes on a bar.
-function songTimeOf(order: SongOrder, warn: Report): { tempo: { at: number; bpm: number }[]; meter: MeterEvent[] } {
+function songTimeOf(
+  order: SongOrder,
+  first: { tempo: number; meter: { numerator: number; denominator: number } },
+  warn: Report,
+): { tempo: { at: number; bpm: number }[]; meter: MeterEvent[] } {
   const tempo: { at: number; bpm: number }[] = [];
   const meter: MeterEvent[] = [];
   let ticks = 0;
@@ -738,16 +751,23 @@ function songTimeOf(order: SongOrder, warn: Report): { tempo: { at: number; bpm:
     return { ticks: Number(whole), exact: back - length <= 1n && length - back <= 1n };
   };
   for (const s of order.stretches) {
+    // Stretches shorter than a tick can start on one, so the last change
+    // at a tick is the one that holds there.
     const bpm = Number(s.tempo.numerator) / Number(s.tempo.denominator);
     const last = tempo[tempo.length - 1];
-    if (last === undefined || last.bpm !== bpm) tempo.push({ at: ticks, bpm });
+    if (last !== undefined && last.at === ticks) last.bpm = bpm;
+    else if (last === undefined || last.bpm !== bpm) tempo.push({ at: ticks, bpm });
     const m = meter[meter.length - 1];
     if (m === undefined) meter.push({ at: 0, ...s.meter });
     else if (m.numerator !== s.meter.numerator || m.denominator !== s.meter.denominator) {
-      const bar = (m.numerator * PPQ * 4) / m.denominator;
-      const onBar = Math.ceil((ticks - m.at) / bar) * bar + m.at;
+      // Measured from the meter that holds before this one, since a
+      // change already waiting at the next bar line gives way to it.
+      const held = m.at > ticks && meter.length > 1 ? meter[meter.length - 2]! : m;
+      const bar = (held.numerator * PPQ * 4) / held.denominator;
+      const onBar = Math.ceil((ticks - held.at) / bar) * bar + held.at;
       if (onBar !== ticks) warn(`time/${s.segment}.yaml`, "changes the meter off a bar line, which this Field changes at the next bar");
-      meter.push({ at: onBar, ...s.meter });
+      if (m.at >= onBar && meter.length > 1) meter[meter.length - 1] = { at: onBar, ...s.meter };
+      else meter.push({ at: onBar, ...s.meter });
     }
     // Bars begin at the stretch's downbeat; one that isn't on field-cli's
     // bar line can't be shown.
@@ -765,7 +785,13 @@ function songTimeOf(order: SongOrder, warn: Report): { tempo: { at: number; bpm:
     ticks += length.ticks;
   }
   if (rounded) warn('time', 'joins segments off a tick, which this Field rounds to the nearest');
-  return { tempo, meter };
+  // A song every stretch of which a removal cut plays nothing, at the
+  // tempo and meter it was made with.
+  if (tempo.length === 0) tempo.push({ at: 0, bpm: first.tempo });
+  if (meter.length === 0) meter.push({ at: 0, ...first.meter } as MeterEvent);
+  // Two changes waiting at one bar line leave the later.
+  const meters = meter.filter((e, i) => i + 1 === meter.length || meter[i + 1]!.at !== e.at);
+  return { tempo, meter: meters };
 }
 
 // A part's `bar`: one to three positive whole numbers, bar, beat, and tick,
