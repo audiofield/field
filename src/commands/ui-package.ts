@@ -211,7 +211,7 @@ function editGenerated(clip: PackageClip, entry: InputEntry, file: string, gestu
     const time = clip.song.time;
     const tempo = new TempoMap(clip.owner.data.time?.tempo ?? time?.tempo ?? [{ at: 0, bpm: 120 }], rate);
     const meter = new MeterMap(clip.owner.data.time?.meter ?? time?.meter ?? [{ at: 0, numerator: 4, denominator: 4 }]);
-    const placement = generatedPlacement(parsed, tempo, meter, rate);
+    const placement = generatedPlacement(parsed, tempo, meter, rate, clip.owner.data.time === undefined);
     for (const key of ['anchor', 'bar', 'at', 'duration']) {
       if (placement[key] === undefined) doc.delete(key);
       else setValue(doc, key, placement[key]);

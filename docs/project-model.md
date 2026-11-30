@@ -255,16 +255,21 @@ Every song is moving to the package layout (song-packages.md §9). Today
 where it is. The command refuses, naming each one, what a package can't
 hold yet:
 
-- a `record:` entry;
+- a `record:` entry on the output; one whose takes have none chosen, as
+  `field check` refuses it, so choose one with `field choose` first; and
+  one whose chosen take is silent, before its slip or after its end,
+  where another of its takes sounds, since a pick plays another take
+  where its own has nothing;
 - a `supercollider:`, `generative:`, or `notes:` entry that loops, or
   that sits on the output, where a package places only tracks;
 - a cable to or from the output, with one end, with a level or a window
   on its receive, or that sends above +6 dB or below -96 dB, the app's
   range;
-- a tempo ramp, and a track's own `time:`;
+- the output's own `time:`, since a package places the output's lanes
+  through the song's time;
 - an `audio:` placement that loops in `overlay` mode or over a file
-  at another rate, that pans inside its track, that overlaps another on
-  its track, or that plays a shared asset.
+  at another rate, that overlaps another on its track, or that plays a
+  shared asset.
 
 Field keeps what only it has in keys and files the app reads past:
 
@@ -300,6 +305,24 @@ Field keeps what only it has in keys and files the app reads past:
   stretch between their changes, `time/a.yaml`, `time/a-0002.yaml`, and on,
   all at the start so they play in that order. A stretch that starts
   inside a bar names the next bar line as its `downbeat`.
+- A `record:` entry's takes are the app's takes, each in `audio/<take>/`
+  with its record, all in one comp, and a pick that plays the chosen one.
+  The part plays what field-cli played: the chosen take from where it was
+  heard, never before the song's start, read from the entry's
+  `source_offset` less its `slip`, for the entry's `duration` or to the
+  take's end. Each other take sits in the comp where it would play if it
+  were chosen, read from the same sample of its own file. The app shows
+  every take and plays the pick. A take heard off its entry's tick, as
+  nearly every take is, is a part anchored to its time, because a `bar`
+  counts whole ticks. A take's record keeps its `musical_position`,
+  `monitoring`, and `console_preset`, even where an `audio:` placement
+  also plays it, and the entry's `takes.yaml` goes.
+- A `record:` entry on a track with an instrument records MIDI, which
+  the app can't play yet, so it's a part holding the entry, as a render's
+  is, and `field build` bounces its voice render to `renders/` and keeps
+  its place in step with the tempo. Each take is the app's take of
+  `kind: midi`, described below, and `audio/<name>/takes.yaml` stays
+  where it is and still chooses.
 - A cable is a send insert at the end of the chain it taps, before
   the first insert for `pre` and after the last for `post`, with one
   receive for each lane that plays its track.
@@ -308,7 +331,10 @@ Field keeps what only it has in keys and files the app reads past:
   from the placement's read, so a seam can crossfade into it.
 - An EQ holds `normalize: false`.
 - A track's `track.yaml` can hold its own `time:`, as a track file
-  does. field-cli places the track's notes through it, and measures a
+  does. The track's placements in bars are parts anchored to their
+  time, since the app would count their bars in the song's meter, and a
+  build or an edit in `field ui` keeps them so. field-cli places the
+  track's notes through it, and measures a
   notes part with no window of its own by it, counting each bar in the
   meter that holds where the bar falls. Where the song's time cuts or
   repeats, that part reaches as far as the track's own tempo plays it,

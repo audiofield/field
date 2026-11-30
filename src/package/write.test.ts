@@ -3,9 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { parseDocument } from 'yaml';
+import { parse, parseDocument } from 'yaml';
 import { bounceRenders } from './renders.js';
-import { yamlText } from './write.js';
+import { packageFiles, yamlText } from './write.js';
 import { daemonBinary } from '../audiod/client.js';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels, explainLabel } from '../commands/build.js';
@@ -14,6 +14,7 @@ import { convertSong } from '../commands/convert.js';
 import { scaffoldSong, createTrack } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
+import { withTakes } from '../graph/graph.js';
 import { loadProject } from '../model/project.js';
 import { TempoMap } from '../time/tempo.js';
 import type { Track } from '../schema/index.js';
@@ -566,6 +567,434 @@ describe('field song convert', () => {
       [12480, 0, 480],
       [12000, 480, 0],
     ]);
+  });
+
+  // A song whose keys track records into `entry` and holds a take of
+  // 24000 samples for each row, beside its takes file, as `field record`
+  // lands them, with `chosen` chosen.
+  async function recordedSong(entry: string[], rows: { asset: string; lines: string[] }[], chosen?: string): Promise<void> {
+    for (const [n, { asset }] of rows.entries()) await source(asset, 24000, () => 0.25 * (n + 1));
+    createTrack(root, 'creek', 'keys');
+    trackFile('creek', 'keys', ['inputs:', '  - record:', ...entry.map((l) => `    ${l}`)]);
+    mkdirSync(join(root, 'songs/creek/audio/keys'), { recursive: true });
+    let ledger = readFileSync(join(root, 'songs/creek/assets.yaml'), 'utf8');
+    for (const { asset } of rows) {
+      renameSync(join(root, `songs/creek/audio/${asset}/${asset}.wav`), join(root, `songs/creek/audio/keys/${asset}.wav`));
+      rmSync(join(root, `songs/creek/audio/${asset}`), { recursive: true });
+      ledger = ledger.replace(`audio/${asset}/${asset}.wav`, `audio/keys/${asset}.wav`);
+    }
+    writeFileSync(join(root, 'songs/creek/assets.yaml'), ledger);
+    writeFileSync(
+      join(root, 'songs/creek/audio/keys/takes.yaml'),
+      [
+        'record: keys',
+        ...(chosen !== undefined ? [`chosen: ${chosen}`] : []),
+        'takes:',
+        ...rows.flatMap(({ asset, lines }) => [`  - asset: ${asset}`, ...lines.map((l) => `    ${l}`)]),
+        '',
+      ].join('\n'),
+    );
+    trackFile('creek', 'master', ['inputs:', '  - track: keys']);
+  }
+
+  const takeRow = (startedAt: number, latency: number, recorded: string, extra: string[] = []) => [
+    `started_at_samples: ${startedAt}`,
+    `latency: ${latency}`,
+    'device: Interface',
+    'input: 1',
+    ...extra,
+    `recorded_at: ${recorded}`,
+  ];
+
+  // Where field-cli plays the keys track's chosen take, and from which of
+  // its samples, as the converted song reads back each placement.
+  const playedTake = () => {
+    const project = loadProject(root);
+    const song = project.songs.find((s) => s.name === 'creek')!;
+    const keys = song.tracks.find((t) => t.data.name === 'keys')!.data;
+    return withTakes(keys, song, new TempoMap(song.time!.tempo, 48000), 48000, () => 48000).inputs.map((e) => {
+      const read = e.source_offset - e.slip;
+      return { audio: e.audio, at: e.at, duration: e.duration ?? 24000 - read, read };
+    });
+  };
+  const readBack = () =>
+    tracks()
+      .get('keys')!
+      .inputs.map((e) => ({ audio: e.audio, at: e.at, duration: e.duration, read: e.source_offset - e.slip }));
+
+  it("writes a record entry's takes as the app's takes, one comp holding them, and a pick for the chosen take", async () => {
+    await recordedSong(
+      ['anchor: absolute', 'at: 9600', 'pan: 0.25'],
+      [
+        { asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') },
+        { asset: 'take-20260907-100500', lines: takeRow(4800, 200, '2026-09-07T10:05:00.000-04:00') },
+      ],
+      'take-20260907-100500',
+    );
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+
+    convertSong(root, 'creek');
+    const pkg = join(root, 'songs/creek.field');
+    expect(readFileSync(join(pkg, 'audio/take-20260907-100500/audio.yaml'), 'utf8')).toMatch(/^type: take\n/);
+    const comp = readFileSync(join(pkg, 'comps/keys-1.yaml'), 'utf8');
+    // Both takes, from where the chosen one starts, 4600 samples into the
+    // window, and the chosen one picked over its 24000.
+    expect(comp).toContain('audio: take-20260907-100000');
+    expect(comp).toContain(`picks:\n  - from: 0\n    to: ${24000 * 14700}\n    audio: take-20260907-100500\n`);
+    // It plays the chosen take where field-cli placed it, panned as it was.
+    expect(tracks().get('keys')!.inputs.map((e) => [e.audio, e.at, e.pan])).toEqual([['take-20260907-100500', 9600 + 4600, 0.25]]);
+    expect(existsSync(join(pkg, 'audio/keys/takes.yaml'))).toBe(false);
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+  });
+
+  it('plays a chosen take that starts before its window from where it starts, whole', async () => {
+    // Heard 200 samples before the entry's start, and played to its end.
+    await recordedSong(
+      ['anchor: absolute', 'at: 9600'],
+      [{ asset: 'take-20260907-100000', lines: takeRow(0, 200, '2026-09-07T10:00:00.000-04:00') }],
+      'take-20260907-100000',
+    );
+    const before = playedTake();
+    expect(before).toEqual([{ audio: 'take-20260907-100000', at: 9400, duration: 24000, read: 0 }]);
+    convertSong(root, 'creek');
+    expect(readBack()).toEqual(before);
+  });
+
+  it("plays a chosen take that starts inside its window for the window's length, from where it starts", async () => {
+    await recordedSong(
+      ['anchor: absolute', 'at: 9600', 'duration: 10000'],
+      [{ asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') }],
+      'take-20260907-100000',
+    );
+    const before = playedTake();
+    expect(before).toEqual([{ audio: 'take-20260907-100000', at: 14200, duration: 10000, read: 0 }]);
+    convertSong(root, 'creek');
+    expect(readBack()).toEqual(before);
+  });
+
+  it("reads a chosen take from the entry's source offset less its slip, and every take by the same edit", async () => {
+    await recordedSong(
+      ['anchor: absolute', 'at: 9600', 'source_offset: 1000', 'slip: 200'],
+      [
+        { asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') },
+        { asset: 'take-20260907-100500', lines: takeRow(5800, 200, '2026-09-07T10:05:00.000-04:00') },
+      ],
+      'take-20260907-100000',
+    );
+    const before = playedTake();
+    expect(before).toEqual([{ audio: 'take-20260907-100000', at: 14200, duration: 24000 - 800, read: 800 }]);
+    convertSong(root, 'creek');
+    expect(readBack()).toEqual(before);
+    // The other take was heard 1000 samples after the chosen one, so it
+    // sits 1000 samples into the comp, read from the same 800.
+    const comp = readFileSync(join(root, 'songs/creek.field/comps/keys-1.yaml'), 'utf8');
+    expect(comp).toContain(`  - audio: take-20260907-100500\n    at: ${1000 * 14700}\n    source_offset: 800\n    duration: ${23200 * 14700}\n`);
+  });
+
+  it('plays an alternate take picked in the comp where field-cli plays it when it is chosen', async () => {
+    const later = 'take-20260907-100500';
+    await recordedSong(
+      ['anchor: absolute', 'at: 9600', 'duration: 10000', 'source_offset: 1000', 'slip: 200'],
+      [
+        { asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') },
+        { asset: later, lines: takeRow(5800, 200, '2026-09-07T10:05:00.000-04:00') },
+      ],
+      later,
+    );
+    // Chosen, the later take plays from 15200, read from 800.
+    expect(playedTake()).toEqual([{ audio: later, at: 15200, duration: 10000, read: 800 }]);
+    const takes = join(root, 'songs/creek/audio/keys/takes.yaml');
+    writeFileSync(takes, readFileSync(takes, 'utf8').replace(`chosen: ${later}`, 'chosen: take-20260907-100000'));
+    convertSong(root, 'creek');
+    // Picked in the package, it plays from the same place and sample, to
+    // the end of the part the first take placed, 1000 samples earlier.
+    // Before it starts, the pick falls back to the first take.
+    const comp = join(root, 'songs/creek.field/comps/keys-1.yaml');
+    writeFileSync(comp, readFileSync(comp, 'utf8').replace(/audio: take-20260907-100000\n$/, `audio: ${later}\n`));
+    expect(readBack().filter((e) => e.audio === later)).toEqual([{ audio: later, at: 15200, duration: 9000, read: 800 }]);
+  });
+
+  it("anchors a take's part to its bar only where it starts on the entry's bar", async () => {
+    await recordedSong(
+      ['at: [2]'],
+      [
+        { asset: 'take-20260907-100000', lines: takeRow(200, 200, '2026-09-07T10:00:00.000-04:00') },
+        { asset: 'take-20260907-100500', lines: takeRow(4800, 200, '2026-09-07T10:05:00.000-04:00') },
+      ],
+      'take-20260907-100000',
+    );
+    convertSong(root, 'creek');
+    const part = () => readFileSync(join(root, 'songs/creek.field/tracks/keys/parts/keys-1.yaml'), 'utf8');
+    expect(part()).toMatch(/^source: s1\ncomp: keys-1\nanchor: bar\nbar: \[2\]\nat: /);
+    expect(readBack()).toEqual([{ audio: 'take-20260907-100000', at: 96000, duration: 24000, read: 0 }]);
+  });
+
+  it("anchors a take heard off its entry's bar to its time, where field-cli plays it", async () => {
+    await recordedSong(
+      ['at: [2]'],
+      [{ asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') }],
+      'take-20260907-100000',
+    );
+    const before = playedTake();
+    expect(before).toEqual([{ audio: 'take-20260907-100000', at: 96000 + 4600, duration: 24000, read: 0 }]);
+    convertSong(root, 'creek');
+    expect(readFileSync(join(root, 'songs/creek.field/tracks/keys/parts/keys-1.yaml'), 'utf8')).not.toContain('anchor');
+    expect(readBack()).toEqual(before);
+  });
+
+  it('keeps the silence a slip past the source offset puts before a chosen take', async () => {
+    await recordedSong(
+      ['anchor: absolute', 'at: 9600', 'slip: 300'],
+      [{ asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') }],
+      'take-20260907-100000',
+    );
+    const before = playedTake();
+    expect(before).toEqual([{ audio: 'take-20260907-100000', at: 14200, duration: 24300, read: -300 }]);
+    convertSong(root, 'creek');
+    // The same sound, read back with the silence before it left out.
+    expect(readBack()).toEqual([{ audio: 'take-20260907-100000', at: 14500, duration: 24000, read: 0 }]);
+  });
+
+  it('refuses a chosen take silent where another take sounds, which the pick would play there instead', async () => {
+    // The slip puts 300 samples of silence before the chosen take, and
+    // the other take, heard 300 samples earlier, sounds through them.
+    await recordedSong(
+      ['anchor: absolute', 'at: 9600', 'slip: 300'],
+      [
+        { asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') },
+        { asset: 'take-20260907-100500', lines: takeRow(4500, 200, '2026-09-07T10:05:00.000-04:00') },
+      ],
+      'take-20260907-100000',
+    );
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+    expect(() => convertSong(root, 'creek')).toThrow(
+      'songs/creek/tracks/keys.yaml: input 1: is silent in its chosen take where another take sounds, which a package\'s pick would play there',
+    );
+    expect(existsSync(join(root, 'songs/creek/audio/keys/takes.yaml'))).toBe(true);
+  });
+
+  it("keeps how each take was monitored and where it started in bars in the take's record", async () => {
+    await recordedSong(
+      ['anchor: absolute', 'at: 9600'],
+      [
+        {
+          asset: 'take-20260907-100000',
+          lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00', [
+            'musical_position: [1, 2]',
+            'monitoring: apollo-direct',
+            'console_preset: vocal-tracking',
+          ]),
+        },
+      ],
+      'take-20260907-100000',
+    );
+    convertSong(root, 'creek');
+    const record = parse(readFileSync(join(root, 'songs/creek.field/audio/take-20260907-100000/audio.yaml'), 'utf8'));
+    expect(record).toMatchObject({ musical_position: [1, 2], monitoring: 'apollo-direct', console_preset: 'vocal-tracking' });
+  });
+
+  it("keeps a take's record whole when an audio: placement on an earlier track plays it", async () => {
+    const take = 'take-20260907-100000';
+    await recordedSong(
+      ['anchor: absolute', 'at: 9600'],
+      [{ asset: take, lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00', ['monitoring: apollo-direct']) }],
+      take,
+    );
+    createTrack(root, 'creek', 'aaa');
+    trackFile('creek', 'aaa', ['inputs:', `  - audio: ${take}`, '    anchor: absolute']);
+    trackFile('creek', 'master', ['inputs:', '  - track: aaa', '  - track: keys']);
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+    convertSong(root, 'creek');
+    const record = parse(readFileSync(join(root, `songs/creek.field/audio/${take}/audio.yaml`), 'utf8'));
+    expect(record).toMatchObject({ type: 'take', track: 'keys', latency: 200, device: 'Interface', monitoring: 'apollo-direct' });
+    expect(record.recorded_at).toBe('2026-09-07T10:00:00.000-04:00');
+    expect(tracks().get('aaa')!.inputs.map((e) => [e.audio, e.at, e.duration])).toEqual([[take, 0, 24000]]);
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+  });
+
+  it('refuses takes with none chosen, which a pick has nothing to play', async () => {
+    await recordedSong(
+      ['anchor: absolute', 'at: 9600'],
+      [{ asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') }],
+    );
+    const project = loadProject(root);
+    expect(() => packageFiles(project, project.songs.find((s) => s.name === 'creek')!)).toThrow(/has takes but none chosen/);
+    expect(() => convertSong(root, 'creek')).toThrow(/has errors/);
+    expect(existsSync(join(root, 'songs/creek/audio/keys/takes.yaml'))).toBe(true);
+  });
+
+  // A keys track whose instrument plays a chosen MIDI take of one bar in
+  // ticks, recorded into `entry`, as `field record` lands one.
+  function midiSong(entry: string[] = []): { take: string; notes: string; text: string; sha256: string } {
+    writeFileSync(join(root, 'shared/instruments/pad.scd'), '(\nSynthDef(\\pad, { |freq = 440, gate = 1, out = 0| Out.ar(out, SinOsc.ar(freq) ! 2) });\n)\n');
+    createTrack(root, 'creek', 'keys');
+    trackFile('creek', 'keys', ['instrument: pad', 'inputs:', '  - record:', ...entry.map((l) => `    ${l}`)]);
+    const take = 'take-20261010-100000';
+    const notes = `audio/keys/${take}.notes.yaml`;
+    mkdirSync(join(root, 'songs/creek/audio/keys'), { recursive: true });
+    const text = 'length: 3840\nnotes:\n  - {at: 0, length: 960, note: 60, velocity: 100}\ncontrols: []\nbends: []\n';
+    writeFileSync(join(root, 'songs/creek', notes), text);
+    const sha256 = createHash('sha256').update(text).digest('hex');
+    writeFileSync(
+      join(root, 'songs/creek/assets.yaml'),
+      `assets:\n  - name: ${take}\n    file: ${notes}\n    sha256: ${sha256}\n    bytes: ${Buffer.byteLength(text)}\n`,
+    );
+    writeFileSync(
+      join(root, 'songs/creek/audio/keys/takes.yaml'),
+      `record: keys\nchosen: ${take}\ntakes:\n  - asset: ${take}\n    started_at_samples: 0\n    started_at_ticks: 0\n    latency: 0\n    sources: [keys]\n    recorded_at: 2026-10-10T10:00:00.000-04:00\n`,
+    );
+    trackFile('creek', 'master', ['inputs:', '  - track: keys']);
+    return { take, notes, text, sha256 };
+  }
+
+  it("writes a MIDI record entry as a part holding it, and each take as the app's take of kind midi", async () => {
+    const { take, text, sha256 } = midiSong();
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+    const before = tracks();
+
+    convertSong(root, 'creek');
+    const pkg = join(root, 'songs/creek.field');
+    // The take is the app's take of kind midi, its notes file pinned in its
+    // record, and the takes file still chooses it.
+    expect(readFileSync(join(pkg, `audio/${take}/audio.yaml`), 'utf8')).toBe(
+      [
+        'type: take',
+        'kind: midi',
+        `file: ../keys/${take}.notes.yaml`,
+        'track: keys',
+        'latency: 0',
+        'sources:',
+        '  - keys',
+        'recorded_at: 2026-10-10T10:00:00.000-04:00',
+        `sha256: ${sha256}`,
+        `bytes: ${Buffer.byteLength(text)}`,
+        '',
+      ].join('\n'),
+    );
+    expect(readFileSync(join(pkg, 'audio/keys/takes.yaml'), 'utf8')).toContain(`chosen: ${take}\n`);
+    expect(readFileSync(join(pkg, 'tracks/keys/parts/keys.yaml'), 'utf8')).toContain('entry:\n  record: null\n');
+    expect(tracks().get('keys')!.inputs).toEqual(before.get('keys')!.inputs);
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+  });
+
+  it('plays a MIDI record entry with no window of its own after a tempo change, where field-cli plays it', async () => {
+    midiSong(['at: [3]']);
+    // 120 bpm for bar 1, then 60: bar 3 starts 2 + 4 seconds in.
+    writeFileSync(
+      join(root, 'songs/creek/song.yaml'),
+      [
+        'name: creek',
+        'time:',
+        '  tempo:',
+        '    - at: 0',
+        '      bpm: 120',
+        '    - at: 3840',
+        '      bpm: 60',
+        '  meter:',
+        '    - at: 0',
+        '      numerator: 4',
+        '      denominator: 4',
+        '',
+      ].join('\n'),
+    );
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+
+    convertSong(root, 'creek');
+    const [entry, ...rest] = tracks().get('keys')!.inputs;
+    expect(rest).toEqual([]);
+    expect(entry).toMatchObject({ record: {}, anchor: 'absolute', at: 6 * 48000, mute: false });
+    expect(entry!.duration).toBeUndefined();
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+  });
+
+  it("keeps a MIDI record part's place in step with a tempo change when a build records its render", async () => {
+    midiSong(['at: [2]']);
+    convertSong(root, 'creek');
+    const pkg = join(root, 'songs/creek.field');
+    // At 60, bar 2 starts 4 s in.
+    writeFileSync(join(pkg, 'time/a.yaml'), 'source: s1\nrange: [0]\nat: start\ntempo: 60\nmeter: { numerator: 4, denominator: 4 }\n');
+    bounceRenders(loadProject(root), []);
+    expect(readFileSync(join(pkg, 'tracks/keys/parts/keys.yaml'), 'utf8').split('\n').slice(0, 3)).toEqual([
+      'anchor: bar',
+      'bar: [2]',
+      `at: ${4 * 705600000}`,
+    ]);
+  });
+
+  it("keeps a track's own time, a clip's pan inside its track, and a tempo ramp in keys the app reads past", async () => {
+    await source('riff', 48000, (i) => Math.sin(i / 20) * 0.5);
+    createTrack(root, 'creek', 'seven');
+    createTrack(root, 'creek', 'keys');
+    writeFileSync(
+      join(root, 'songs/creek/song.yaml'),
+      ['name: creek', 'time:', '  tempo:', '    - at: 0', '      bpm: 120', '      ramp: linear', '    - at: 7680', '      bpm: 90', '  meter:', '    - at: 0', '      numerator: 4', '      denominator: 4', ''].join('\n'),
+    );
+    trackFile('creek', 'seven', ['time:', '  meter:', '    - at: 0', '      numerator: 7', '      denominator: 8', 'inputs:', '  - audio: riff', '    at: [2]']);
+    trackFile('creek', 'keys', ['inputs:', '  - audio: riff', '    anchor: absolute', '    pan: -0.5', '    pan_law: equal_power']);
+    trackFile('creek', 'master', ['inputs:', '  - track: seven', '  - track: keys']);
+    // A marker at 10 s, so the song reaches past the change at bar 3.
+    writeFileSync(join(root, 'songs/creek/markers.yaml'), 'markers:\n  - at: 480000\n');
+    expect((await check(root)).diagnostics).toEqual([]);
+    const time = loadProject(root).songs[0]!.time;
+    const before = tracks();
+    const seven = before.get('seven')!;
+    const sevenAt = new TempoMap(time!.tempo, 48000).ticksToSamples(seven.inputs[0]!.at);
+
+    convertSong(root, 'creek');
+    const after = tracks();
+    // The track keeps its 7/8, and its clip plays where it did, anchored
+    // to its time, since the app would count its bar in the song's 4/4.
+    expect(after.get('seven')!.time).toEqual(seven.time);
+    expect(after.get('seven')!.inputs.map((e) => e.at)).toEqual([Math.round(sevenAt)]);
+    expect(readFileSync(join(root, 'songs/creek.field/tracks/seven/parts/seven-1.yaml'), 'utf8')).not.toContain('anchor');
+    // The pan rides the part.
+    expect(after.get('keys')!.inputs.map((e) => [e.pan, e.pan_law])).toEqual([[-0.5, 'equal_power']]);
+    // The ramp holds while the time records are as they were written.
+    expect(loadProject(root).songs[0]!.time).toEqual(time);
+    expect((await check(root)).diagnostics).toEqual([]);
+    // Once the app edits the time, its records say what plays.
+    const record = join(root, 'songs/creek.field/time/a-0002.yaml');
+    writeFileSync(record, readFileSync(record, 'utf8').replace('tempo: 90', 'tempo: 100'));
+    expect(loadProject(root).songs[0]!.time!.tempo.map((e) => e.bpm)).toEqual([120, 100]);
+    expect((await check(root)).diagnostics.map((d) => d.message)).toContain(
+      "keeps a tempo ramp for time records the app has since changed, so the song plays the records' steady tempos",
+    );
+  });
+
+  it("keeps a generated part on a track with its own time anchored to its time through a build", async () => {
+    writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
+    createTrack(root, 'creek', 'seven');
+    trackFile('creek', 'seven', [
+      'time:',
+      '  meter:',
+      '    - at: 0',
+      '      numerator: 7',
+      '      denominator: 8',
+      'inputs:',
+      '  - supercollider:',
+      '      source: tone.scd',
+      '      seed: 1',
+      '      duration: 1',
+      '    at: [2]',
+    ]);
+    trackFile('creek', 'master', ['inputs:', '  - track: seven']);
+    convertSong(root, 'creek');
+    const part = join(root, 'songs/creek.field/tracks/seven/parts/seven.yaml');
+    // Bar 2 of 7/8 at 120 is 1.75 s in.
+    const placed = [`at: ${1.75 * 705600000}`];
+    expect(readFileSync(part, 'utf8').split('\n').slice(0, 1)).toEqual(placed);
+    bounceRenders(loadProject(root), []);
+    bounceRenders(loadProject(root), []);
+    expect(readFileSync(part, 'utf8').split('\n').slice(0, 1)).toEqual(placed);
+  });
+
+  it("refuses the output's own time, which would move what it places", async () => {
+    createTrack(root, 'creek', 'keys');
+    trackFile('creek', 'master', ['time:', '  tempo:', '    - at: 0', '      bpm: 60', 'inputs:', '  - track: keys', '    at: [2]']);
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+    expect(() => convertSong(root, 'creek')).toThrow(
+      "songs/creek/tracks/master.yaml: has a time: of its own, which a package's output can't hold, so what it places would move",
+    );
   });
 
   it("writes a cable as the app's send and one receive for each lane that plays the sender, and reads it back", async () => {

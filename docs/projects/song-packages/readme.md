@@ -531,7 +531,8 @@ session written so far takes, so those still play as §8 measured them.
 - **Writing.** The writer writes each stretch between tempo and meter
   events as a plain addition of `s1` at the start, `a`, `a-2`, and on,
   so song and source positions stay the same, with a `downbeat` where a
-  stretch starts inside a bar. A tempo ramp is still refused.
+  stretch starts inside a bar. A tempo ramp is kept beside them as the
+  song's exact time (§9.13).
 
 Not yet:
 
@@ -628,6 +629,22 @@ order exists, the reach that sets how far a source plays counts such a
 part at the slowest tempo and in the longest bars its track holds, so a
 cut inside its notes still cuts it. A kept tempo ramp places bar-anchored
 parts as well as notes, in a song of one record as in one of several.
+
+*Updated 2026-11-29:* the package writer, which the tests write their
+songs through as the old layout goes, writes these keys as well, and a
+`record:` entry's takes with them. A track's own `time:` goes in its
+`track.yaml`, and its placements in bars are parts anchored to their
+time, since the app would count their bars in the song's meter. A build
+and `field ui` keep them anchored that way. A placement's `pan` and
+`pan_law` go on its part, and a tempo ramp is the song's exact `time:`
+beside `time_sha256`. An audio `record:` entry is the app's takes, one
+comp holding them, and a pick for the chosen take, with each other take
+where it would play if it were chosen. A MIDI `record:` entry is a part
+holding the entry, with each take of `kind: midi`. The writer refuses
+the output's own `time:`, since the reader places the output's lanes
+through the song's time. It also refuses a chosen take that is silent
+where another of its takes sounds, since a pick plays another take
+where its own has nothing.
 
 ### 9.14 field ui edits a package's clips (2026-11-29)
 
