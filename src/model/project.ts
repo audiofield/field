@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { parseDocument } from 'yaml';
 import type { z } from 'zod';
@@ -227,6 +227,32 @@ function loadFile<T>(
     project.diagnostics.push({ file: path, message: `unreadable: ${(err as Error).message}` });
     return undefined;
   }
+  return parseFile(project, path, raw, spec);
+}
+
+// A song's file from its source, by its path in the song: undefined, with
+// no diagnostic, when the source holds no such file.
+function loadSongFile<T>(
+  project: LoadedProject,
+  song: LoadedSong,
+  source: SongSource,
+  rel: string,
+  spec: FileSpec<T>,
+  onMissing?: () => void,
+): LoadedFile<T> | undefined {
+  const path = posix.normalize(`${song.dir}/${rel}`);
+  let raw: string | undefined;
+  try {
+    raw = source.text(rel);
+  } catch (err) {
+    project.diagnostics.push({ file: path, message: `unreadable: ${(err as Error).message}` });
+    return undefined;
+  }
+  if (raw === undefined) onMissing?.();
+  return raw === undefined ? undefined : parseFile(project, path, raw, spec);
+}
+
+function parseFile<T>(project: LoadedProject, path: string, raw: string, spec: FileSpec<T>): LoadedFile<T> | undefined {
   const doc = parseDocument(raw);
   if (doc.errors.length > 0) {
     project.diagnostics.push({ file: path, message: `invalid YAML: ${doc.errors[0]!.message}` });
@@ -248,6 +274,36 @@ function loadFile<T>(
     return undefined;
   }
   return { path, data: parsed.data, raw, order: spec.order };
+}
+
+// Where a song's files come from, by their slash-separated path in the
+// song: a directory on disk, or a test's texts in memory. `text` answers
+// undefined for a file that isn't there, and throws for one that is but
+// can't be read.
+export interface SongSource {
+  text(rel: string): string | undefined;
+  // The song-relative paths of the YAML files directly in a directory,
+  // sorted, leaving out dotfiles.
+  yamlFiles(rel: string): string[];
+}
+
+// A song directory on disk, with `field ui`'s pending edit in place of
+// the file it edits. A name that's there but can't be read, such as a
+// link to nowhere, is there: reading it throws, so it's reported as
+// unreadable rather than passed over as absent.
+export function diskSource(dirAbs: string): SongSource {
+  return {
+    text(rel) {
+      const abs = join(dirAbs, rel);
+      try {
+        lstatSync(abs);
+      } catch {
+        return undefined;
+      }
+      return pendingOverride?.path === resolve(abs) ? pendingOverride.text : readFileSync(abs, 'utf8');
+    },
+    yamlFiles: (rel) => yamlFiles(join(dirAbs, rel)).map((f) => posix.join(rel, basename(f))),
+  };
 }
 
 // Dotfiles are editor debris, not project files: Emacs writes a dangling
@@ -277,12 +333,11 @@ export function takesPath(songDir: string, genName: string): string {
 // a project ships in.
 function loadEntryTakes(
   project: LoadedProject,
-  songDirAbs: string,
+  song: LoadedSong,
+  source: SongSource,
   genName: string,
 ): LoadedFile<GenerativeTakes> | undefined {
-  const abs = takesPath(songDirAbs, genName);
-  if (!existsSync(abs)) return undefined;
-  const loaded = loadFile(project, abs, {
+  const loaded = loadSongFile(project, song, source, `audio/${genName}/${TAKES_FILENAME}`, {
     schema: generativeTakesSchema,
     order: generativeTakesOrder,
   });
@@ -306,12 +361,14 @@ export function recordTakesPath(songDir: string, name: string): string {
 
 function loadRecordTakes(
   project: LoadedProject,
-  songDirAbs: string,
+  song: LoadedSong,
+  source: SongSource,
   name: string,
 ): LoadedFile<RecordTakes> | undefined {
-  const abs = recordTakesPath(songDirAbs, name);
-  if (!existsSync(abs)) return undefined;
-  const loaded = loadFile(project, abs, { schema: recordTakesSchema, order: recordTakesOrder });
+  const loaded = loadSongFile(project, song, source, `audio/${name}/${RECORD_TAKES_FILENAME}`, {
+    schema: recordTakesSchema,
+    order: recordTakesOrder,
+  });
   if (!loaded) return undefined;
   if (loaded.data.record !== name) {
     project.diagnostics.push({
@@ -389,6 +446,28 @@ export function loadProject(
 }
 
 function loadProjectFiles(root: string): LoadedProject {
+  const project = projectContext(root);
+  const songsDir = join(project.root, 'songs');
+  const songDirs = existsSync(songsDir)
+    ? readdirSync(songsDir)
+        .sort()
+        .map((name) => join(songsDir, name))
+        .filter((p) => statSync(p).isDirectory())
+    : [];
+
+  for (const dir of songDirs) {
+    const source = diskSource(dir);
+    const version = packageVersion(dir);
+    const fill = version !== undefined ? packageFill(dir, version) : compactFill(source);
+    readSong(project, emptySong(project, dir), fill, source);
+  }
+
+  validateProject(project);
+  return project;
+}
+
+// A project with its manifest and shared ledger read, and no songs yet.
+export function projectContext(root: string): LoadedProject {
   const project: LoadedProject = { root: resolve(root), songs: [], diagnostics: [] };
 
   project.manifest = loadFile(project, join(project.root, PROJECT_MANIFEST), {
@@ -403,86 +482,75 @@ function loadProjectFiles(root: string): LoadedProject {
       order: assetsFileOrder,
     });
   }
+  return project;
+}
 
-  const songsDir = join(project.root, 'songs');
-  const songDirs = existsSync(songsDir)
-    ? readdirSync(songsDir)
-        .sort()
-        .map((name) => join(songsDir, name))
-        .filter((p) => statSync(p).isDirectory())
-    : [];
+// The song a directory holds, before any of its files are read.
+export function emptySong(project: LoadedProject, dirAbs: string): LoadedSong {
+  const name = songNameOfDir(basename(dirAbs));
+  return {
+    name,
+    dir: projectPath(project.root, dirAbs),
+    pkg: `songs/${name}`,
+    tracks: [],
+    genTakes: new Map(),
+    recordTakes: new Map(),
+    parts: new Map(),
+    takeNotes: new Map(),
+    cables: [],
+  };
+}
 
-  for (const dir of songDirs) {
-    const name = songNameOfDir(basename(dir));
-    const song: LoadedSong = {
-      name,
-      dir: projectPath(project.root, dir),
-      pkg: `songs/${name}`,
-      tracks: [],
-      genTakes: new Map(),
-      recordTakes: new Map(),
-      parts: new Map(),
-      takeNotes: new Map(),
-      cables: [],
-    };
+// How a song's own files are read into it: its song.yaml, ledger,
+// tracks, and markers. A song package's fill and the one-file-per-track
+// fill each leave the same shape of song, which readSong finishes.
+export type SongFill = (project: LoadedProject, song: LoadedSong) => void;
 
-    const version = packageVersion(dir);
-    if (version !== undefined) {
-      loadPackageSong(project, song, dir, version);
-      loadGenerated(project, song, dir);
-      project.songs.push(song);
-      continue;
-    }
+// The one pipeline every song is read through: its fill, then the time
+// its song.yaml carries and what its generated entries draw on from
+// `source`, and then the song joins the project. validateProject runs
+// once every song is read.
+export function readSong(project: LoadedProject, song: LoadedSong, fill: SongFill, source: SongSource): void {
+  fill(project, song);
+  // The song's maps ride song.yaml; `time` here is the loaded copy so
+  // consumers never reach through the file shape.
+  song.time = song.song?.data.time;
+  if (song.song && song.time === undefined) {
+    project.diagnostics.push({ file: song.song.path, message: 'missing time: (tempo and meter)' });
+  }
+  loadGenerated(project, song, source);
+  project.songs.push(song);
+}
 
+// One file per track: song.yaml, assets.yaml, tracks/<name>.yaml, and
+// markers.yaml, as `source` holds them.
+export function compactFill(source: SongSource): SongFill {
+  return (project, song) => {
     // The casts on time-carrying files (song, tracks) are
     // the load boundary of musical-time.md §1.6: their schemas parse the
     // file types, whose time fields may be [bar, beat?, tick?] arrays;
     // validate() resolves every array to a tick scalar (or diagnoses)
     // before loadProject returns, which is what makes the resolved types
     // true for every caller.
-    const songYaml = join(dir, 'song.yaml');
-    if (existsSync(songYaml)) {
-      song.song = loadFile(project, songYaml, { schema: songSchema, order: songOrder }) as
-        | LoadedFile<Song>
-        | undefined;
-    } else {
-      project.diagnostics.push({ file: song.dir, message: 'missing song.yaml' });
-    }
-
-    // The song's maps ride song.yaml; `time` here is the loaded copy so
-    // consumers never reach through the file shape.
-    song.time = song.song?.data.time;
-    if (song.song && song.time === undefined) {
-      project.diagnostics.push({ file: song.song.path, message: 'missing time: (tempo and meter)' });
-    }
-
-
-    const assetsYaml = join(dir, 'assets.yaml');
-    if (existsSync(assetsYaml)) {
-      song.assets = loadFile(project, assetsYaml, {
-        schema: assetsFileSchema,
-        order: assetsFileOrder,
-      });
-    }
-
-    for (const file of yamlFiles(join(dir, 'tracks'))) {
-      const track = loadFile(project, file, { schema: trackSchema, order: trackOrder }) as
+    const missing = () => project.diagnostics.push({ file: song.dir, message: 'missing song.yaml' });
+    song.song = loadSongFile(project, song, source, 'song.yaml', { schema: songSchema, order: songOrder }, missing) as
+      | LoadedFile<Song>
+      | undefined;
+    song.assets = loadSongFile(project, song, source, 'assets.yaml', {
+      schema: assetsFileSchema,
+      order: assetsFileOrder,
+    });
+    for (const file of source.yamlFiles('tracks')) {
+      const track = loadSongFile(project, song, source, file, { schema: trackSchema, order: trackOrder }) as
         | LoadedFile<Track>
         | undefined;
       if (track) song.tracks.push(track);
     }
-    loadGenerated(project, song, dir);
-
-    const markersYaml = join(dir, MARKERS_FILENAME);
-    if (existsSync(markersYaml)) {
-      song.markers = loadFile(project, markersYaml, { schema: markersFileSchema, order: markersFileOrder });
-    }
-
-    project.songs.push(song);
-  }
-
-  validate(project);
-  return project;
+    song.markers = loadSongFile(project, song, source, MARKERS_FILENAME, {
+      schema: markersFileSchema,
+      order: markersFileOrder,
+    });
+  };
 }
 
 // Every loaded file in declaration order, for generic passes like
@@ -508,7 +576,7 @@ export function allFiles(project: LoadedProject): LoadedFile<unknown>[] {
 
 // Semantic checks beyond per-file schemas: identity rules, tempo/meter
 // validity, referential integrity, and canonical formatting.
-function validate(project: LoadedProject): void {
+export function validateProject(project: LoadedProject): void {
   const push = (file: string, message: string, severity?: 'warning') =>
     project.diagnostics.push({ file, message, ...(severity !== undefined ? { severity } : {}) });
   const root = project.root;
@@ -1687,7 +1755,7 @@ export async function verifyAssetHashes(project: LoadedProject): Promise<Diagnos
 // What a song's generated entries draw on, which a package keeps where
 // a song directory does: each generative entry's and record entry's takes,
 // by gen node name, a chosen MIDI take's notes, and the parts in notes/.
-function loadGenerated(project: LoadedProject, song: LoadedSong, dir: string): void {
+function loadGenerated(project: LoadedProject, song: LoadedSong, source: SongSource): void {
   // Stitch each generative entry's takes in by gen node name. Two
   // entries minting one name is a collision diagnosed in the check
   // pass; loading the same file twice here is merely idempotent.
@@ -1695,11 +1763,11 @@ function loadGenerated(project: LoadedProject, song: LoadedSong, dir: string): v
     for (const entry of track.data.inputs) {
       if (entry.generative !== undefined) {
         const name = generatorName(entry, track.data.name);
-        const takes = loadEntryTakes(project, dir, name);
+        const takes = loadEntryTakes(project, song, source, name);
         if (takes) song.genTakes.set(name, takes);
       } else if (entry.record !== undefined) {
         const name = generatorName(entry, track.data.name);
-        const takes = loadRecordTakes(project, dir, name);
+        const takes = loadRecordTakes(project, song, source, name);
         if (takes) song.recordTakes.set(name, takes);
       }
     }
@@ -1712,14 +1780,25 @@ function loadGenerated(project: LoadedProject, song: LoadedSong, dir: string): v
     if (take === undefined || !isMidiTakeRow(take)) continue;
     const asset = song.assets?.data.assets.find((a) => a.name === take.asset);
     const { path } = asset !== undefined ? resolveAssetFile(project.root, song.dir, asset.file) : {};
-    const notes = path !== undefined ? loadFile(project, path, { schema: notesFileSchema, order: notesFileOrder }) : undefined;
+    const notes =
+      path !== undefined
+        ? loadSongFile(project, song, source, projectPath(join(project.root, song.dir), path), {
+            schema: notesFileSchema,
+            order: notesFileOrder,
+          })
+        : undefined;
     if (notes) song.takeNotes.set(take.asset, notes);
   }
 
-  for (const file of yamlFiles(join(dir, 'notes'))) {
-    const part = loadFile(project, file, { schema: notesFileSchema, order: notesFileOrder });
-    if (part) song.parts.set(basename(file, '.yaml'), part);
+  for (const file of source.yamlFiles('notes')) {
+    const part = loadSongFile(project, song, source, file, { schema: notesFileSchema, order: notesFileOrder });
+    if (part) song.parts.set(posix.basename(file, '.yaml'), part);
   }
+}
+
+// A song package's files, read as the fill below describes.
+export function packageFill(dirAbs: string, version: number): SongFill {
+  return (project, song) => loadPackageSong(project, song, dirAbs, version);
 }
 
 // A song package read into the files Field's own layout holds, each
@@ -1745,7 +1824,6 @@ function loadPackageSong(project: LoadedProject, song: LoadedSong, dirAbs: strin
     return { path, data: result.data, raw: '', order };
   };
   song.song = parsed(`${song.dir}/song.yaml`, read.song, songSchema, songOrder) as LoadedFile<Song> | undefined;
-  song.time = song.song?.data.time;
   song.assets = parsed(`${song.dir}/audio`, { assets: read.assets }, assetsFileSchema, assetsFileOrder);
   for (const track of read.tracks) {
     const loaded = parsed(track.path, track.data, trackSchema, trackOrder) as LoadedFile<Track> | undefined;

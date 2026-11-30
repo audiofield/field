@@ -1,14 +1,15 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { daemonBinary } from '../audiod/client.js';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels, explainLabel } from '../commands/build.js';
-import { check } from '../commands/check.js';
-import { scaffoldSong, createTrack } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
+import { diagnosticErrors } from '../model/project.js';
+import { compactSong, writeCompactSong } from '../testing/compact-song.js';
 
 // `gain` sets a level inside a chain, so what follows it hears the
 // signal at that level.
@@ -26,7 +27,7 @@ let root: string;
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'field-gain-'));
   init({ dir: root, name: 'gain' });
-  scaffoldSong(root, 'creek');
+  createSong(root, 'creek');
   const path = join(root, '..', `field-gain-${Date.now()}.wav`);
   writeWavFloat32(path, 48000, [new Float32Array(4800).fill(0.5)]);
   try {
@@ -34,27 +35,31 @@ beforeEach(async () => {
   } finally {
     rmSync(path, { force: true });
   }
-  createTrack(root, 'creek', 'a');
 });
 
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const chain = (lines: string[]) =>
-  writeFileSync(join(root, 'songs/creek/tracks/a.yaml'), ['name: a', 'inserts:', ...lines, 'inputs:', '  - audio: tone', ''].join('\n'));
+// The track a, playing the tone through the chain the lines spell.
+const track = (chain: string[]) => ['inserts:', ...chain, 'inputs:', '  - audio: tone'];
+const chain = (lines: string[], master?: string[]) =>
+  writeCompactSong(root, 'creek', { tracks: { a: track(lines), ...(master !== undefined ? { master } : {}) } });
 
 describe('the gain insert', () => {
   it('keeps a mono track mono through a gain, so its pan law still applies', async () => {
-    chain(['  - effect: gain', '    gain_db: -3']);
-    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: a\n    pan: 0.5\n    pan_law: equal_power\n');
+    chain(['  - effect: gain', '    gain_db: -3'], ['inputs:', '  - track: a', '    pan: 0.5', '    pan_law: equal_power']);
     const clips = (await explainLabel(root, '//songs/creek/track:master')).parameters?.['clips'] as { pan_law?: string }[];
     expect(clips).toEqual([expect.objectContaining({ pan_law: 'equal_power' })]);
   });
 
   it('refuses a level outside −96 to +24 dB', async () => {
-    chain(['  - effect: gain', '    gain_db: 30']);
-    expect((await check(root)).ok).toBe(false);
+    // A package can't hold the level: the app's gain stops at +12 dB, and
+    // the reader keeps it there. So the track's own file is what refuses it.
+    const { project } = compactSong(root, 'creek', { tracks: { a: track(['  - effect: gain', '    gain_db: 30']) } });
+    expect(diagnosticErrors(project.diagnostics)).toContainEqual(
+      expect.objectContaining({ file: 'songs/creek.field/tracks/a.yaml', message: expect.stringContaining('inserts.0.gain_db') }),
+    );
   });
 
   describe.skipIf(binary === undefined)('rendered', () => {
