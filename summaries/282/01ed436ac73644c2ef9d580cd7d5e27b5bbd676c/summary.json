@@ -1,0 +1,159 @@
+{
+ "version": 1,
+ "name": "Song package migration",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 282,
+  "title": "Move the cable, level, local-time, shared-asset, and keys-target tests onto song packages",
+  "head": "01ed436ac73644c2ef9d580cd7d5e27b5bbd676c",
+  "headRef": "migrate-model",
+  "base": "442fd51ce5c176e0a2b2abc01c8a781b76928db5",
+  "baseRef": "migrate-audio",
+  "basePr": 281
+ },
+ "overview": {
+  "summary": [
+   "The model tests check how tracks connect, where clips play, and which instruments a keyboard target arms. This layer moves seven test files from directories with one YAML file per track to song packages, the <code>.field</code> directories the application reads.",
+   "The compact-song helper keeps fixtures short: tests describe tracks as YAML, then either read those texts into the shared model or write a package and exercise a command. Invalid cable ends and other shapes the package writer refuses stay in memory. Build, explanation, and live-session checks load written packages."
+  ],
+  "cards": [
+   {
+    "id": "validation",
+    "title": "Validation",
+    "html": "<ul class=\"tight\"><li>All 91 affected tests pass, including the rendered cable impulse.</li><li>Typecheck and project-plan validation pass.</li><li>The new command-gate test fails when warnings reject or errors pass.</li></ul>"
+   },
+   {
+    "id": "review",
+    "title": "Warning-gate coverage restored",
+    "html": "<p>The in-memory helper returns diagnostics alone. A package test calls the real <code>check()</code> command, expects a warning to pass, then expects an error to fail. Deliberate faults in either outcome fail the corresponding assertion.</p>"
+   },
+   {
+    "id": "scope",
+    "title": "Cases that retain the old layout",
+    "html": "<p>Two track-formatting tests, a pre-insert tap of the output track, and a build through a shared-asset placement retain the old layout until the removal layer. The package writer cannot express those fixtures yet.</p>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "model",
+   "title": "Read diagnostics and exercise package commands",
+   "kicker": "Cable, clip, local-time, and shared-asset fixtures",
+   "intro": [
+    "A cable carries a track's signal to a receiving track. In a package, its send is an insert on the sender, and each lane that plays the sender has a corresponding receive. The helper writes valid circuits for build and explanation checks. Tests of missing or conflicting ends read their compact YAML directly, because the writer cannot preserve those invalid shapes.",
+    "The same split applies to clip and time validation: malformed references and invalid time maps go through the shared in-memory reader, while valid clips load from a written package. Shared assets are audio pinned in the project's shared ledger; their reference diagnostics stay in memory, and the one build that places a shared asset retains the old layout.",
+    "Command success is tested separately from in-memory diagnostics. A package with a receive missing from one of its sender's lanes supplies a warning the format can hold; the same test then writes a displaced receive to check rejection of an error."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/model/cables.test.ts",
+     "collapsed": false,
+     "note": "Moves cable diagnostics and renders onto the helper, and tests the real command gate on package warning and error fixtures.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 795,
+       "text": "Making the real <code>check()</code> command reject warnings causes this assertion to fail. Making it accept errors causes the later <code>ok: false</code> assertion to fail. Both faults were restored before publication."
+      },
+      {
+       "kind": "verify",
+       "line": 684,
+       "text": "The rendered impulse check passes with a daemon whose native and build inputs match this head. It checks sample 96000 at the cable's −6 dB gain and silence at sample 0."
+      },
+      {
+       "kind": "verify",
+       "line": 833,
+       "text": "The build-refusal assertion still reaches the real build gate; bypassing that gate in the earlier review made its promise resolve and the assertion fail. The same fixture and build path remain here."
+      }
+     ]
+    },
+    {
+     "path": "src/model/clip-duration.test.ts",
+     "note": "Writes valid open and bounded clip windows as packages, and reads invalid clip diagnostics in memory.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All six clip-duration tests pass. The valid package checks retain an omitted window, the declared 96000-sample window, and distinct plans for the two."
+      }
+     ]
+    },
+    {
+     "path": "src/model/local-time.test.ts",
+     "note": "Keeps valid local-clock fixtures in packages and broken maps in the in-memory reader.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Replacing the invalid local meter's undefined map with the song map makes the broken-map test fail at its 3840-tick assertion. The test still catches an unintended fallback."
+      }
+     ]
+    },
+    {
+     "path": "src/model/shared-assets.test.ts",
+     "note": "Reads shared-reference diagnostics in memory and retains the shared-placement build on the old layout.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Suppressing the unknown shared-asset diagnostic makes the named diagnostic test fail. The six tests pass without the mutation."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "levels",
+   "title": "Preserve every route to a root",
+   "kicker": "Level calculations and explain output",
+   "intro": [
+    "A reach is a path from a track to a root track, with the gain, pan, and mute state along that path. The level tests keep two independent roots in their in-memory model, because a package's output automatically places a track that nothing else places.",
+    "The explanation test writes a package. Its second root, <code>bed</code>, then feeds the output, so the expected explanation names two routes to <code>master</code>: directly through the phrase and through the phrase plus <code>bed</code>."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/model/levels.test.ts",
+     "note": "Separates the two-root model fixture from the package explanation fixture.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All 15 level tests pass, including gain accumulation, mute isolation, repeated placements, and both routes in the package explanation."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "live",
+   "title": "Compile live notes and resolve keyboard targets",
+   "kicker": "Package instruments and MIDI takes",
+   "intro": [
+    "A <code>seq:</code> input plays a track's notes live instead of playing their rendered audio. The session must still keep imported audio and the length the omitted notes would have supplied. These tests write the imported hit, notes part, and recorded MIDI take into a package before compiling the session.",
+    "MIDI landing cannot yet write a package, so this fixture supplies the take's notes file, ledger row, and take record directly. The keyboard-target tests also write packages and retain the track graph needed to find instruments and effects along every path."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/model/live-notes.test.ts",
+     "note": "Replaces MIDI landing setup with explicit package take data while keeping the live-versus-rendered session assertions.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All five session tests pass. Live notes omit the two renders, keep imported audio, preserve the song length, and leave another track's notes intact."
+      }
+     ]
+    },
+    {
+     "path": "src/keys/targets.test.ts",
+     "note": "Writes the instrument and bus graph as a package for keyboard-target resolution.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All seven target tests pass, including multi-instrument refusal, duplicate-path handling, and top-down effects above the selected track."
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

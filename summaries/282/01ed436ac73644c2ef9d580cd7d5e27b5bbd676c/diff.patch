@@ -1,0 +1,1084 @@
+diff --git a/src/keys/targets.test.ts b/src/keys/targets.test.ts
+index ee608e0f..bca8d088 100644
+--- a/src/keys/targets.test.ts
++++ b/src/keys/targets.test.ts
+@@ -2,8 +2,9 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+-import { scaffoldSong, createTrack } from '../commands/create.js';
++import { createSong } from '../commands/create.js';
+ import { init } from '../commands/init.js';
++import { writeCompactSong } from '../testing/compact-song.js';
+ import { resolveKeysTargets } from './targets.js';
+ 
+ // What `field keys` arms from its targets (arming.md §2.1): a program by
+@@ -14,31 +15,26 @@ let root: string;
+ 
+ const VOICE = '(\nif ("FIELD_MODE".getenv == "voice") { SynthDef(\\v, {}) } { 0.exit }\n)\n';
+ 
+-function writeTrack(name: string, lines: string[]): void {
+-  writeFileSync(join(root, 'songs/creek/tracks', `${name}.yaml`), [`name: ${name}`, ...lines, ''].join('\n'));
+-}
++// The song's tracks, which each test writes as its package.
++const TRACKS: Record<string, string[]> = {
++  keys: ['instrument: juno', 'inputs:', '  - record:'],
++  bass: ['instrument: bass', 'inputs:', '  - record:'],
++  'keys-bus': ['inserts:', '  - effect: eq', '    bands:', '      - type: lowpass', '        frequency: 700', 'inputs:', '  - track: keys'],
++  band: ['inputs:', '  - track: keys-bus', '  - track: bass'],
++  'keys-loop': ['inputs:', '  - track: keys', '    at: [1]', '  - track: keys', '    at: [5]', '  - track: keys-bus'],
++  'pad-sc': ['inputs: []'],
++};
++
++// The output places every track, as `field track create` does.
++const MASTER = ['inputs:', ...Object.keys(TRACKS).map((name) => `  - track: ${name}`)];
+ 
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-keys-targets-'));
+   init({ dir: root, name: 'targets' });
+-  scaffoldSong(root, 'creek');
++  createSong(root, 'creek');
+   writeFileSync(join(root, 'shared/instruments/juno.scd'), VOICE);
+   writeFileSync(join(root, 'shared/instruments/bass.scd'), VOICE);
+-  for (const name of ['keys', 'bass', 'keys-bus', 'band', 'keys-loop', 'pad-sc']) createTrack(root, 'creek', name);
+-  writeTrack('keys', ['instrument: juno', 'inputs:', '  - record:']);
+-  writeTrack('bass', ['instrument: bass', 'inputs:', '  - record:']);
+-  writeTrack('keys-bus', [
+-    'inserts:',
+-    '  - effect: eq',
+-    '    bands:',
+-    '      - type: lowpass',
+-    '        frequency: 700',
+-    'inputs:',
+-    '  - track: keys',
+-  ]);
+-  writeTrack('band', ['inputs:', '  - track: keys-bus', '  - track: bass']);
+-  writeTrack('keys-loop', ['inputs:', '  - track: keys', '    at: [1]', '  - track: keys', '    at: [5]', '  - track: keys-bus']);
+-  writeTrack('pad-sc', ['inputs: []']);
++  writeCompactSong(root, 'creek', { tracks: { ...TRACKS, master: MASTER } });
+ });
+ 
+ afterEach(() => {
+@@ -49,8 +45,8 @@ const program = (name: string): string => join(root, 'shared/instruments', `${na
+ 
+ describe('field keys targets', () => {
+   it('arms a track by its instrument, with no takes yet', () => {
+-    // createTrack places every track in main, so keys-bus, which places
+-    // keys, is on keys' way to the speakers.
++    // The output places every track, so keys-bus, which places keys, is
++    // on keys' way to the speakers.
+     expect(resolveKeysTargets(['creek/track:keys'], root)).toEqual([
+       { program: program('juno'), track: 'creek/keys', unheardEffects: ['keys-bus'] },
+     ]);
+@@ -63,7 +59,9 @@ describe('field keys targets', () => {
+   });
+ 
+   it('names the effects above the track too, top-down from main', () => {
+-    writeTrack('master', ['inserts:', '  - effect: limit', '    ceiling_db: -1', 'inputs:', '  - track: band']);
++    writeCompactSong(root, 'creek', {
++      tracks: { ...TRACKS, master: ['inserts:', '  - effect: limit', '    ceiling_db: -1', 'inputs:', '  - track: band'] },
++    });
+     expect(resolveKeysTargets(['creek/track:keys'], root)).toEqual([
+       { program: program('juno'), track: 'creek/keys', unheardEffects: ['master', 'keys-bus'] },
+     ]);
+diff --git a/src/model/cables.test.ts b/src/model/cables.test.ts
+index 62c0992f..2c1ca948 100644
+--- a/src/model/cables.test.ts
++++ b/src/model/cables.test.ts
+@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { init } from '../commands/init.js';
+-import { scaffoldSong } from '../commands/create.js';
++import { createSong, scaffoldSong } from '../commands/create.js';
+ import { check } from '../commands/check.js';
+ import { fmt } from '../commands/fmt.js';
+ import { buildLabels, explainLabel, queryDeps } from '../commands/build.js';
+@@ -14,6 +14,8 @@ import type { StemSpec } from '../generators/stem.js';
+ import { formatLabel } from '../labels.js';
+ import { TempoMap } from '../time/tempo.js';
+ import { trackOrder, type InputEntry, type Track } from '../schema/index.js';
++import { cableName } from '../package/cable.js';
++import { compactSong, writeCompactSong } from '../testing/compact-song.js';
+ import type { LoadedFile } from './project.js';
+ import { checkCables, formatCable, type TrackClock } from './cables.js';
+ 
+@@ -24,13 +26,23 @@ import { checkCables, formatCable, type TrackClock } from './cables.js';
+ // check() tests cover the same rules end to end, message spellings
+ // included. At 120 bpm, 4/4, 48 kHz: a bar is 3840 ticks = 96000
+ // samples.
++//
++// A song package holds a cable as a send insert on the sending track and
++// a receive in the receiving track for each lane that plays the sender.
++// It can't hold a cable missing an end, nor most of the errors here, so
++// the check tests read the song's compact track files in memory, and the
++// render tests write them as the package.
+ 
+ let root: string;
+ 
++// The song's track files, by name.
++let tracks: Record<string, string[]> = {};
++
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-test-'));
+   init({ dir: root, name: 'test-album' });
+-  scaffoldSong(root, 'opener');
++  createSong(root, 'opener');
++  tracks = {};
+ });
+ 
+ afterEach(() => {
+@@ -38,15 +50,33 @@ afterEach(() => {
+ });
+ 
+ const track = (name: string, lines: string[]) => {
+-  writeFileSync(join(root, `songs/opener/tracks/${name}.yaml`), [`name: ${name}`, ...lines, ''].join('\n'));
++  tracks = { ...tracks, [name]: lines };
+ };
+-const messages = async () => {
++// Writes the tracks so far as the song's package.
++const save = (opts: { allowErrors?: boolean } = {}) => writeCompactSong(root, 'opener', { tracks }, opts);
++const split = (diagnostics: { message: string; severity?: 'warning' }[]) => ({
++  errors: diagnostics.filter((d) => d.severity === undefined).map((d) => d.message),
++  warnings: diagnostics.filter((d) => d.severity === 'warning').map((d) => d.message),
++});
++// The song's diagnostics, read in memory from its track files. Whether
++// they pass `field check` is the command's to say, which `checked` and
++// "warnings hold no gate" ask it.
++const messages = async () => split(compactSong(root, 'opener', { tracks }).project.diagnostics);
++// `field check` of the song, written as its package.
++const checked = async () => {
++  save();
+   const result = await check(root);
+-  return {
+-    result,
+-    errors: result.diagnostics.filter((d) => d.severity === undefined).map((d) => d.message),
+-    warnings: result.diagnostics.filter((d) => d.severity === 'warning').map((d) => d.message),
+-  };
++  return { result, ...split(result.diagnostics) };
++};
++
++// Swaps the package for a song in the old layout, for what only a track
++// file can say, and writes a track file there.
++const oldLayout = () => {
++  rmSync(join(root, 'songs/opener.field'), { recursive: true });
++  scaffoldSong(root, 'opener');
++};
++const oldTrack = (name: string, lines: string[]) => {
++  writeFileSync(join(root, `songs/opener/tracks/${name}.yaml`), [`name: ${name}`, ...lines, ''].join('\n'));
+ };
+ 
+ // --- unit fixtures -------------------------------------------------------
+@@ -74,7 +104,7 @@ const trackData = (name: string, fields: Partial<Track>): Track => ({
+ });
+ 
+ const loaded = (data: Track): LoadedFile<Track> => ({
+-  path: `songs/opener/tracks/${data.name}.yaml`,
++  path: `songs/opener.field/tracks/${data.name}.yaml`,
+   data,
+   raw: '',
+   order: trackOrder,
+@@ -321,7 +351,7 @@ describe('cables end to end (field check)', () => {
+       '    at: 7680',
+       '  - track: space',
+     ]);
+-    const { result, errors, warnings } = await messages();
++    const { result, errors, warnings } = await checked();
+     expect(errors).toEqual([]);
+     expect(warnings).toEqual([]);
+     expect(result.ok).toBe(true);
+@@ -331,25 +361,26 @@ describe('cables end to end (field check)', () => {
+     track('keys', ['sends:', '  verb:']);
+     track('space', ['inputs:', '  - receive: verb']);
+     track('master', ['inputs:', '  - track: keys', '  - track: space']);
+-    const { result } = await messages();
++    const { result } = await checked();
+     expect(result.ok).toBe(true);
+   });
+ 
+-  it('a dangling send warns without failing check (§19 decision 3)', async () => {
++  // A package can't hold a cable missing an end, so these read in memory;
++  // that a warning passes `field check` is "warnings hold no gate"'s.
++  it('a dangling send is a warning, not an error (§19 decision 3)', async () => {
+     track('keys', ['sends:', '  verb:']);
+     track('master', ['inputs:', '  - track: keys']);
+-    const { result, errors, warnings } = await messages();
++    const { errors, warnings } = await messages();
+     expect(errors).toEqual([]);
+     expect(warnings.join()).toContain('send "verb" has no receive');
+-    expect(result.ok).toBe(true);
+   });
+ 
+-  it('a dangling receive warns without failing check', async () => {
++  it('a dangling receive is a warning, not an error', async () => {
+     track('space', ['inputs:', '  - receive: verb']);
+     track('master', ['inputs:', '  - track: space']);
+-    const { result, warnings } = await messages();
++    const { errors, warnings } = await messages();
++    expect(errors).toEqual([]);
+     expect(warnings.join()).toContain('receive "verb" has no send');
+-    expect(result.ok).toBe(true);
+   });
+ 
+   it('two sends under one label is an error naming both files', async () => {
+@@ -357,9 +388,8 @@ describe('cables end to end (field check)', () => {
+     track('pad', ['sends:', '  verb:']);
+     track('space', ['inputs:', '  - receive: verb']);
+     track('master', ['inputs:', '  - track: keys', '  - track: pad', '  - track: space']);
+-    const { result, errors } = await messages();
++    const { errors } = await messages();
+     expect(errors.join()).toContain('send "verb" is also declared in');
+-    expect(result.ok).toBe(false);
+   });
+ 
+   it('a receive declared twice in one file says so, not "also declared in <this file>" (#125 review)', async () => {
+@@ -389,9 +419,8 @@ describe('cables end to end (field check)', () => {
+     track('space', ['inputs:', '  - receive: verb']);
+     track('master', ['inputs:', '  - track: keys', '  - track: space']);
+     track('bed', ['inputs:', '  - track: space', '    at: 3840']);
+-    const { result, errors } = await messages();
++    const { errors } = await messages();
+     expect(errors.join()).toContain('hears different arrivals');
+-    expect(result.ok).toBe(false);
+   });
+ 
+   it('two receives under one label is an error', async () => {
+@@ -427,7 +456,7 @@ describe('cables end to end (field check)', () => {
+       '    duration: 3840',
+       '    fade_out: 480',
+     ]);
+-    const { result, errors } = await messages();
++    const { result, errors } = await checked();
+     expect(errors).toEqual([]);
+     expect(result.ok).toBe(true);
+   });
+@@ -491,7 +520,9 @@ describe('sends and receives in the schema', () => {
+   });
+ 
+   it('fmt orders sends between inserts and inputs, values gain_db then tap', async () => {
+-    track('keys', [
++    // fmt formats a track file, which only the old layout has.
++    oldLayout();
++    oldTrack('keys', [
+       'inputs: []',
+       'sends:',
+       '  verb:',
+@@ -528,6 +559,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+       '    at: 7680',
+       '  - track: space',
+     ]);
++    save();
+     expect(queryDeps(root, 'deps(//songs/opener/track:space)')).toContain(
+       '//songs/opener/track:keys',
+     );
+@@ -555,6 +587,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+       '    at: 7680',
+       '  - track: space',
+     ]);
++    save();
+     const specs: Record<string, unknown> = {};
+     await buildLabels(root, ['//songs/opener/track:space'], captureRunner(specs));
+     // Only the unmuted verse at bar 3 arrives.
+@@ -572,7 +605,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+       '    mute: true',
+       '  - track: space',
+     ]);
+-    expect((await messages()).errors).toEqual([]);
++    expect((await checked()).errors).toEqual([]);
+     expect(queryDeps(root, 'deps(//songs/opener/track:space)')).not.toContain('//songs/opener/track:keys');
+   });
+ 
+@@ -589,6 +622,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+     ]);
+     track('space', ['inputs:', '  - receive: verb']);
+     track('master', ['inputs:', '  - track: keys', '  - track: space']);
++    save();
+     const deps = queryDeps(root, 'deps(//songs/opener/track:space)');
+     expect(deps).toContain('//songs/opener/tap:keys');
+     expect(deps).not.toContain('//songs/opener/track:keys');
+@@ -606,11 +640,9 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+     track('keys', ['rate: 44100']);
+     track('space', ['inputs:', '  - receive: verb']);
+     // The send rides the sender file; declared after rate to stay canonical.
+-    writeFileSync(
+-      join(root, 'songs/opener/tracks/keys.yaml'),
+-      ['name: keys', 'rate: 44100', 'sends:', '  verb:', ''].join('\n'),
+-    );
++    track('keys', ['rate: 44100', 'sends:', '  verb:']);
+     track('master', ['inputs:', '  - track: keys', '  - track: space']);
++    save();
+     const deps = queryDeps(root, 'deps(//songs/opener/track:space)');
+     expect(deps).toContain('//songs/opener/convert:track-keys-48000');
+   });
+@@ -619,6 +651,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+     track('keys', ['sends:', '  verb:', '    gain_db: -6']);
+     track('space', ['inputs:', '  - receive: verb']);
+     track('master', ['inputs:', '  - track: keys', '  - track: space']);
++    save();
+     const ran: string[] = [];
+     const runner: GeneratorRunner = async (node, _inputs, outputPath) => {
+       ran.push(formatLabel(node.label));
+@@ -628,6 +661,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+     expect(ran).toEqual(['//songs/opener/track:keys', '//songs/opener/track:space']);
+     ran.length = 0;
+     track('keys', ['sends:', '  verb:', '    gain_db: -3']);
++    save();
+     await buildLabels(root, ['//songs/opener/track:space'], runner);
+     // The sender's own render saw nothing change; the receive's clips did.
+     expect(ran).toEqual(['//songs/opener/track:space']);
+@@ -646,6 +680,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+     track('kick', ['sends:', '  verb:', '    gain_db: -6', 'inputs:', '  - audio: hit']);
+     track('space', ['inputs:', '  - receive: verb']);
+     track('master', ['inputs:', '  - track: kick', '    at: 3840', '  - track: space']);
++    save();
+     const outcomes = await buildLabels(root, ['//songs/opener/track:space']);
+     const out = outcomes.find((o) => o.label === '//songs/opener/track:space')!;
+     const audio = readWav(out.outputPath!);
+@@ -657,7 +692,9 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+   it('a pre tap of the output track keeps the song extent (#126 review)', async () => {
+     // The extent is content, not an insert: a pre tap of `main` must
+     // truncate and fold exactly as the stem does, differing only by
+-    // the inserts it omits.
++    // the inserts it omits. A package's output sends nowhere, and nothing
++    // places it, so this is a song in the old layout.
++    oldLayout();
+     writeFileSync(
+       join(root, 'songs/opener/song.yaml'),
+       [
+@@ -674,15 +711,15 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+         '',
+       ].join('\n'),
+     );
+-    track('master', [
++    oldTrack('master', [
+       'sends:',
+       '  verb:',
+       '    tap: pre',
+       'inserts:',
+       '  - effect: limit',
+     ]);
+-    track('space', ['inputs:', '  - receive: verb']);
+-    track('album', ['inputs:', '  - track: master', '  - track: space']);
++    oldTrack('space', ['inputs:', '  - receive: verb']);
++    oldTrack('album', ['inputs:', '  - track: master', '  - track: space']);
+     const specs: Record<string, unknown> = {};
+     await buildLabels(root, ['//songs/opener/track:space'], captureRunner(specs));
+     const tap = specs['//songs/opener/tap:master'] as StemSpec;
+@@ -703,6 +740,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+     ]);
+     track('space', ['inputs:', '  - receive: verb']);
+     track('master', ['inputs:', '  - track: keys', '  - track: space']);
++    save();
+     // A tap travels nowhere but its cable; the sender's placement path
+     // is the stem's answer, and repeating it here would be confidently
+     // wrong about where the pre signal goes.
+@@ -716,6 +754,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+     track('keys', ['sends:', '  verb:', '    gain_db: -6']);
+     track('space', ['inputs:', '  - receive: verb']);
+     track('master', ['inputs:', '  - track: keys', '  - track: space']);
++    save();
+     const sender = await explainLabel(root, '//songs/opener/track:keys');
+     const receiver = await explainLabel(root, '//songs/opener/track:space');
+     expect(sender.levels?.cables).toHaveLength(1);
+@@ -730,6 +769,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+     track('keys', ['sends:', '  verb:', '    gain_db: -6']);
+     track('space', ['inputs:', '  - receive: verb']);
+     track('master', ['inputs:', '  - track: keys', '    mute: true', '  - track: space']);
++    save();
+     const cable = (await explainLabel(root, '//songs/opener/track:space')).levels!.cables[0]!;
+     expect(formatCable(cable, 'space')).toBe(
+       'receive "verb" ← track:keys, -6.0 dB (tap post), silent: every placement of track:keys that reaches here is muted',
+@@ -741,9 +781,37 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
+ });
+ 
+ describe('warnings hold no gate', () => {
++  it('field check passes a package whose only diagnostics are warnings, and fails one with an error', async () => {
++    // keys plays in master and in verse, and its send feeds space from
++    // master's lane alone: a warning a package can hold.
++    track('keys', ['sends:', '  verb:']);
++    track('verse', ['inputs:', '  - track: keys']);
++    track('space', ['inputs:', '  - receive: verb']);
++    track('master', ['inputs:', '  - track: keys', '  - track: verse', '  - track: space']);
++    const dir = save();
++    rmSync(join(dir, 'tracks/space/receives', `${cableName('keys', 'verse', 'verb')}.yaml`));
++    const warned = await check(root);
++    expect(split(warned.diagnostics)).toEqual({ errors: [], warnings: [expect.stringContaining('sends from only some of the lanes that play its track')] });
++    expect(warned.ok).toBe(true);
++    // A receive placed displaced is an error a package holds.
++    track('master', ['inputs:', '  - track: keys', '  - track: space', '    at: 3840']);
++    delete tracks['verse'];
++    save({ allowErrors: true });
++    const failed = await check(root);
++    expect(split(failed.diagnostics).errors.join()).toContain('single unshifted pass');
++    expect(failed.ok).toBe(false);
++  });
++
+   it('build proceeds under a warning and surfaces it (§19 chunk 4)', async () => {
++    // A package can't hold a send with no receive, so the warning is one
++    // it can: keys plays in master and in verse, and its send feeds space
++    // from master's lane alone.
+     track('keys', ['sends:', '  verb:']);
+-    track('master', ['inputs:', '  - track: keys']);
++    track('verse', ['inputs:', '  - track: keys']);
++    track('space', ['inputs:', '  - receive: verb']);
++    track('master', ['inputs:', '  - track: keys', '  - track: verse', '  - track: space']);
++    const dir = save();
++    rmSync(join(dir, 'tracks/space/receives', `${cableName('keys', 'verse', 'verb')}.yaml`));
+     const warned: string[] = [];
+     const outcomes = await buildLabels(
+       root,
+@@ -752,18 +820,25 @@ describe('warnings hold no gate', () => {
+       (line) => warned.push(line),
+     );
+     expect(outcomes.length).toBeGreaterThan(0);
+-    expect(warned.join()).toContain('warning: send "verb" has no receive');
++    expect(warned.join()).toContain('warning: sends from only some of the lanes that play its track');
+   });
+ 
+   it('an error still refuses the build, warnings riding along in the report', async () => {
+-    track('keys', ['sends:', '  verb:', 'inputs:', '  - track: missing']);
++    // A package drops a lane to a track it doesn't have, so the error is
++    // one it holds: a receive placed displaced.
++    track('keys', ['sends:', '  verb:']);
++    track('space', ['inputs:', '  - receive: verb']);
++    track('master', ['inputs:', '  - track: keys', '  - track: space', '    at: 3840']);
++    save({ allowErrors: true });
+     await expect(buildLabels(root, ['//songs/opener/track:keys'])).rejects.toThrow(
+-      'unknown track',
++      'single unshifted pass',
+     );
+   });
+ 
+   it('fmt formats a project whose only diagnostics are warnings', async () => {
+-    track('keys', ['sends:', '  verb:', 'inputs: []']);
++    // fmt formats a track file, which only the old layout has.
++    oldLayout();
++    oldTrack('keys', ['sends:', '  verb:', 'inputs: []']);
+     // Not canonical: inputs before sends after fmt? Write misordered keys.
+     writeFileSync(
+       join(root, 'songs/opener/tracks/keys.yaml'),
+diff --git a/src/model/clip-duration.test.ts b/src/model/clip-duration.test.ts
+index 0da355d9..3b42e211 100644
+--- a/src/model/clip-duration.test.ts
++++ b/src/model/clip-duration.test.ts
+@@ -4,8 +4,9 @@ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { explainLabel } from '../commands/build.js';
+ import { check } from '../commands/check.js';
+-import { scaffoldSong } from '../commands/create.js';
++import { createSong } from '../commands/create.js';
+ import { init } from '../commands/init.js';
++import { compactSong, writeCompactSong } from '../testing/compact-song.js';
+ 
+ // A clip may omit its duration, meaning the whole source — the same thing
+ // a placement's omitted duration means about the whole child
+@@ -19,11 +20,7 @@ let root: string;
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-clip-duration-'));
+   init({ dir: root, name: 'test-album' });
+-  scaffoldSong(root, 'creek');
+-  writeFileSync(
+-    join(root, 'songs/creek/tracks/blip.yaml'),
+-    'name: blip\ninputs:\n  - supercollider:\n      source: blip.scd\n      seed: 1\n      duration: 2\n',
+-  );
++  createSong(root, 'creek');
+   mkdirSync(join(root, 'shared/instruments'), { recursive: true });
+   writeFileSync(join(root, 'shared/instruments/blip.scd'), 'Out.ar(0, Silent.ar(2));\n');
+ });
+@@ -32,16 +29,15 @@ afterEach(() => {
+   rmSync(root, { recursive: true, force: true });
+ });
+ 
+-const track = (name: string, yaml: string) =>
+-  writeFileSync(join(root, 'songs/creek/tracks', `${name}.yaml`), yaml);
++const blip = ['inputs:', '  - supercollider:', '      source: blip.scd', '      seed: 1', '      duration: 2'];
++const bed = (extra: string[] = []) => ['inputs:', '  - id: hit', '    track: blip', '    at: 0', ...extra];
+ 
+-const clip = (extra: string[] = []) =>
+-  track(
+-    'bed',
+-    ['name: bed', 'inputs:', '  - id: hit', '    track: blip', '    at: 0', ...extra, ''].join(
+-      '\n',
+-    ),
+-  );
++// The song with bed placing blip through the clip, written as its package.
++const clip = (extra: string[] = []) => writeCompactSong(root, 'creek', { tracks: { blip, bed: bed(extra) } });
++
++// The messages the song with this bed reads with, without writing it.
++const messagesFor = (lines: string[]) =>
++  compactSong(root, 'creek', { tracks: { blip, bed: lines } }).project.diagnostics.map((d) => d.message);
+ 
+ const clipsOf = async (label: string) =>
+   ((await explainLabel(root, label)).parameters as { clips: Record<string, number>[] }).clips;
+@@ -58,42 +54,29 @@ describe('a clip with no duration', () => {
+     expect(only!.start).toBe(0);
+   });
+ 
+-  it('still gets every other clip check', async () => {
++  it('still gets every other clip check', () => {
+     // The trap this test exists for: the loader used to bail out of the
+     // whole clip block when the duration did not resolve, and an absent
+     // duration resolves to `undefined` by the same path. Collapsing the
+     // two would let `duration:` be omitted and quietly take the source
+     // check, the id check and the fade check with it.
+-    track(
+-      'bed',
+-      [
+-        'name: bed',
+-        'inputs:',
+-        '  - id: hit',
+-        '    track: nonexistent',
+-        '    at: 0',
+-        '',
+-      ].join('\n'),
+-    );
+-    const messages = (await check(root)).diagnostics.map((d) => d.message);
++    const messages = messagesFor(['inputs:', '  - id: hit', '    track: nonexistent', '    at: 0']);
+     expect(messages.join('\n')).toContain('unknown track "nonexistent"');
+   });
+ 
+-  it('is refused when the clip also loops', async () => {
++  it('is refused when the clip also loops', () => {
+     // A loop tiles a window, so it needs one (clip-looping.md §1). "As
+     // long as the source" and "repeat to fill the window" are contrary
+     // instructions rather than a default and an override.
+-    clip(['    loop:', '      enabled: true']);
+-    const messages = (await check(root)).diagnostics.map((d) => d.message);
++    const messages = messagesFor(bed(['    loop:', '      enabled: true']));
+     expect(messages.join('\n')).toContain('loops but declares no duration');
+   });
+ 
+-  it('still reports a duration that fails to resolve', async () => {
++  it('still reports a duration that fails to resolve', () => {
+     // Absent and unresolvable must stay distinguishable in the other
+     // direction too: a musical span on an absolute clip is an error, not
+     // an omission.
+-    clip(['    anchor: absolute', '    duration: [4]']);
+-    const messages = (await check(root)).diagnostics.map((d) => d.message);
++    const messages = messagesFor(bed(['    anchor: absolute', '    duration: [4]']));
+     expect(messages.join('\n')).toContain('musical time on an absolute entry');
+   });
+ });
+diff --git a/src/model/levels.test.ts b/src/model/levels.test.ts
+index c3dad73a..21bb0d48 100644
+--- a/src/model/levels.test.ts
++++ b/src/model/levels.test.ts
+@@ -1,12 +1,11 @@
+-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
++import { mkdtempSync, rmSync } from 'node:fs';
+ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+-import { check } from '../commands/check.js';
+ import { explainLabel } from '../commands/build.js';
+-import { scaffoldSong } from '../commands/create.js';
++import { createSong } from '../commands/create.js';
+ import { init } from '../commands/init.js';
+-import { loadProject } from './project.js';
++import { compactSong, writeCompactSong } from '../testing/compact-song.js';
+ import { formatReach, reaches, rootNote, type Reach } from './levels.js';
+ 
+ // One gain, and it lives on the edge (nested-tracks.md §1.13) — so a
+@@ -14,21 +13,29 @@ import { formatReach, reaches, rootNote, type Reach } from './levels.js';
+ // across the placements above it. These tests are creek's real shape:
+ // `keys` at -4 dB inside `phrase`, `phrase` placed three times by both
+ // `main` and `bed`.
++//
++// A package's output places every track that nothing else places, so a
++// second root such as `bed` lives only in the compact files. The reach
++// tests read those in memory, and explain reads the package.
+ 
+ let root: string;
+ 
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-levels-'));
+   init({ dir: root, name: 'test-album' });
+-  scaffoldSong(root, 'creek');
++  createSong(root, 'creek');
+ });
+ 
+ afterEach(() => {
++  tracks = {};
+   rmSync(root, { recursive: true, force: true });
+ });
+ 
+-const track = (name: string, yaml: string) =>
+-  writeFileSync(join(root, 'songs/creek/tracks', `${name}.yaml`), yaml);
++// The song's track files, by name.
++let tracks: Record<string, string> = {};
++const track = (name: string, yaml: string) => {
++  tracks = { ...tracks, [name]: yaml };
++};
+ 
+ const leaf = (name: string) => track(name, `name: ${name}\n`);
+ 
+@@ -67,12 +74,13 @@ function creek(): void {
+   track('bed', ['name: bed', 'inputs:', ...passes, ''].join('\n'));
+ }
+ 
+-const song = () => loadProject(root).songs.find((s) => s.name === 'creek')!;
++const loaded = () => compactSong(root, 'creek', { tracks });
++const song = () => loaded().song;
+ 
+ describe('effective levels', () => {
+-  it('sums the placement gains between a track and each root', async () => {
++  it('sums the placement gains between a track and each root', () => {
+     creek();
+-    expect((await check(root)).diagnostics).toEqual([]);
++    expect(loaded().project.diagnostics).toEqual([]);
+     // -4 comes from `phrase`'s file, which `keys` has no way to know
+     // about — that is the whole reason the question needs answering.
+     expect(reaches(song(), 'keys').map((r) => [r.to, r.gainDb])).toEqual([
+@@ -266,11 +274,14 @@ describe('formatting a reach', () => {
+ describe('explain', () => {
+   it('answers the level question for a track and not for a sound', async () => {
+     creek();
++    writeCompactSong(root, 'creek', { tracks });
+     const keys = await explainLabel(root, '//songs/creek/track:keys');
+     expect(keys.levels?.track).toBe('keys');
++    // The package's output places bed, which nothing else places, so keys
++    // reaches the output by bed too.
+     expect(keys.levels?.reaches.map((r) => formatReach(r))).toEqual([
+-      'track:bed -4.0 dB, pan 0.2 (via track:phrase, 3 placements)',
+       'track:master -4.0 dB, pan 0.2 (via track:phrase, 3 placements)',
++      'track:master -4.0 dB, pan 0.2 (via track:phrase → track:bed, 3 placements)',
+     ]);
+     // A root track still reports — an empty list is the answer, and the
+     // CLI turns it into rootNote.
+diff --git a/src/model/live-notes.test.ts b/src/model/live-notes.test.ts
+index b518c1d9..346e0108 100644
+--- a/src/model/live-notes.test.ts
++++ b/src/model/live-notes.test.ts
+@@ -1,14 +1,16 @@
++import { createHash } from 'node:crypto';
+ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { writeWavFloat32 } from '../audio/wav.js';
+-import type { MidiTake } from '../audiod/protocol.js';
+-import { scaffoldSong, createTrack } from '../commands/create.js';
++import { createSong } from '../commands/create.js';
+ import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
+-import { landMidiTake } from '../commands/land.js';
+ import { compileSession } from '../graph/live.js';
++import { yamlText } from '../package/write.js';
++import { writeCompactSong, type CompactTexts } from '../testing/compact-song.js';
++import { loadProject } from './project.js';
+ 
+ // The `seq:` claim (sequencer.md §3.6): compiled with `seq:creek/keys`
+ // open, the session plays keys' notes live through the input, so it
+@@ -39,8 +41,36 @@ header.writeUInt32LE(data.length, 40);
+ writeFileSync(process.env.FIELD_OUTPUT, Buffer.concat([header, data]));
+ `;
+ 
++// keys plays the hit, the part riff at bar 2, and its record entry, whose
++// one MIDI take starts at bar 2, a quarter note at 120 bpm, as `field
++// record` lands one.
++const KEYS = ['instrument: pad', 'inputs:', '  - audio: hit', '    at: [1]', '  - id: verse', '    notes: riff', '    at: [2]', '  - record:'];
++const TAKE = 'take-20261016-101500';
++const TAKE_FILE = `audio/keys/${TAKE}.notes.yaml`;
++const TAKE_NOTES = 'length: 1920\nnotes:\n  - {at: 0, length: 960, note: 60, velocity: 100}\ncontrols: []\nbends: []\n';
++const FILES = {
++  'notes/riff.yaml': 'notes:\n  - {at: [1], length: [0, 1], note: C3}\ncontrols: []\nbends: []\n',
++  'audio/keys/takes.yaml': [
++    'record: keys',
++    `chosen: ${TAKE}`,
++    'takes:',
++    `  - asset: ${TAKE}`,
++    '    started_at_samples: 96000',
++    '    started_at_ticks: 3840',
++    '    latency: 0',
++    '    sources: [Field Keys]',
++    '    recorded_at: 2026-10-16T10:15:00.000-06:00',
++  ],
++};
++
+ let root: string;
+ let runs: string;
++let ledger: string;
++
++// The song as keys alone, or with the tracks given, written as its package.
++function writeSong(texts: CompactTexts = {}): void {
++  writeCompactSong(root, 'creek', { assets: ledger, files: FILES, ...texts, tracks: { keys: KEYS, ...texts.tracks } });
++}
+ const saved = { sclang: process.env['FIELD_SCLANG'], runs: process.env['STUB_RUNS'] };
+ 
+ beforeEach(async () => {
+@@ -53,54 +83,23 @@ beforeEach(async () => {
+   process.env['STUB_RUNS'] = runs;
+ 
+   init({ dir: root, name: 'live-notes' });
+-  scaffoldSong(root, 'creek');
+-  createTrack(root, 'creek', 'keys');
++  createSong(root, 'creek');
+   writeFileSync(join(root, 'shared/instruments/pad.scd'), '// a voice\n');
+-  mkdirSync(join(root, 'songs/creek/notes'));
+-  writeFileSync(join(root, 'songs/creek/notes/riff.yaml'), 'notes:\n  - {at: [1], length: [0, 1], note: C3}\ncontrols: []\nbends: []\n');
+   const hit = join(root, 'hit.wav');
+   const tone = Float32Array.from({ length: 4800 }, (_, i) => 0.3 * Math.sin((2 * Math.PI * 220 * i) / 48000));
+   writeWavFloat32(hit, 48000, [tone, tone]);
+   await importAsset(root, 'creek', hit, 'hit');
+-
+-  writeFileSync(
+-    join(root, 'songs/creek/tracks/keys.yaml'),
+-    [
+-      'name: keys',
+-      'instrument: pad',
+-      'inputs:',
+-      '  - audio: hit',
+-      '    at: [1]',
+-      '  - id: verse',
+-      '    notes: riff',
+-      '    at: [2]',
+-      '  - record:',
+-      '',
+-    ].join('\n'),
+-  );
+-  // A MIDI take on keys' record entry, chosen as it lands.
+-  const id = 'take-20261016-101500';
+-  const dir = join(root, '.field', 'recording', id);
+-  mkdirSync(dir, { recursive: true });
+-  writeFileSync(join(dir, 'take.midi.ndjson'), [{ at: 0, midi: [144, 60, 100] }, { at: 24000, midi: [128, 60, 0] }].map((l) => `${JSON.stringify(l)}\n`).join(''));
+-  const take: MidiTake = {
+-    id,
+-    file: `.field/recording/${id}/take.midi.ndjson`,
+-    track: '//songs/creek/track:keys',
+-    song: 'creek',
+-    kind: 'midi',
+-    sources: ['Field Keys'],
+-    sample_rate: 48000,
+-    timeline_rate: 48000,
+-    output_latency: 0,
+-    started_at_samples: 96000,
+-    started_wall: '2026-10-16T10:15:00.000-06:00',
+-    daemon: '0.14.0',
+-    complete: true,
+-    frames: 48000,
+-    events: 2,
+-  };
+-  await landMidiTake(root, take);
++  // The ledger: the import, and the MIDI take on keys' record entry,
++  // whose notes file is in the package as the import's audio is.
++  mkdirSync(join(root, 'songs/creek.field/audio/keys'), { recursive: true });
++  writeFileSync(join(root, 'songs/creek.field', TAKE_FILE), TAKE_NOTES);
++  ledger = yamlText({
++    assets: [
++      ...loadProject(root).songs[0]!.assets!.data.assets,
++      { name: TAKE, file: TAKE_FILE, sha256: createHash('sha256').update(TAKE_NOTES).digest('hex'), bytes: Buffer.byteLength(TAKE_NOTES) },
++    ],
++  });
++  writeSong();
+ });
+ 
+ afterEach(() => {
+@@ -133,17 +132,14 @@ describe.skipIf(process.platform === 'win32')('a seq: input at session compile',
+   });
+ 
+   it('keeps a track above it as long too', async () => {
+-    createTrack(root, 'creek', 'band');
+-    writeFileSync(join(root, 'songs/creek/tracks/band.yaml'), 'name: band\ninputs:\n  - track: keys\n    at: [3]\n');
+-    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: band\n');
++    writeSong({ tracks: { band: ['inputs:', '  - track: keys', '    at: [3]'], master: ['inputs:', '  - track: band'] } });
+     const { session: live } = await compileSession(root, 'creek', { inputs: [{ track: 'keys', input: 'seq:creek/keys' }] });
+     const { session: rendered } = await compileSession(root, 'creek');
+     expect(live.length_samples).toBe(rendered.length_samples);
+   });
+ 
+   it('leaves a declared length alone', async () => {
+-    const songYaml = join(root, 'songs/creek/song.yaml');
+-    writeFileSync(songYaml, `${readFileSync(songYaml, 'utf8')}length: [40]\n`);
++    writeSong({ song: ['length: [40]'] });
+     const { session: live } = await compileSession(root, 'creek', { inputs: [{ track: 'keys', input: 'seq:creek/keys' }] });
+     expect(live.length_samples).toBe(39 * 96000 + 96000);
+   });
+@@ -152,7 +148,7 @@ describe.skipIf(process.platform === 'win32')('a seq: input at session compile',
+     const live = await keysInputs('seq:creek/keys');
+     expect(renders()).toBe(0);
+     expect(live).toEqual([
+-      expect.objectContaining({ file: expect.stringMatching(/^songs\/creek\/audio\/hit/) }),
++      expect.objectContaining({ file: expect.stringMatching(/^songs\/creek\.field\/audio\/hit/) }),
+       { input: 'seq:creek/keys', gain_db: 0 },
+     ]);
+ 
+@@ -161,13 +157,12 @@ describe.skipIf(process.platform === 'win32')('a seq: input at session compile',
+     expect(renders()).toBe(2);
+     expect(played).toHaveLength(4);
+     expect(played[0]).toEqual(live[0]);
+-    expect(played.filter((i) => 'file' in i && !i.file.startsWith('songs/creek/audio/'))).toHaveLength(2);
++    expect(played.filter((i) => 'file' in i && !i.file.startsWith('songs/creek.field/audio/'))).toHaveLength(2);
+     expect(played.at(-1)).toEqual({ input: 'keys:creek/keys', gain_db: 0 });
+   });
+ 
+   it('claims only the track its input names', async () => {
+-    createTrack(root, 'creek', 'bass');
+-    writeFileSync(join(root, 'songs/creek/tracks/bass.yaml'), 'name: bass\ninstrument: pad\ninputs:\n  - notes: riff\n    at: [1]\n');
++    writeSong({ tracks: { bass: ['instrument: pad', 'inputs:', '  - notes: riff', '    at: [1]'] } });
+     const { session } = await compileSession(root, 'creek', { inputs: [{ track: 'keys', input: 'seq:creek/keys' }] });
+     expect(session.tracks.find((t) => t.name === 'bass')!.inputs).toEqual([expect.objectContaining({ file: expect.any(String) })]);
+     expect(renders()).toBe(1);
+diff --git a/src/model/local-time.test.ts b/src/model/local-time.test.ts
+index ae0ac62b..26e509f4 100644
+--- a/src/model/local-time.test.ts
++++ b/src/model/local-time.test.ts
+@@ -4,9 +4,10 @@ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { explainLabel } from '../commands/build.js';
+ import { check } from '../commands/check.js';
+-import { scaffoldSong } from '../commands/create.js';
++import { createSong } from '../commands/create.js';
+ import { init } from '../commands/init.js';
+ import { loadProject } from './project.js';
++import { compactSong, writeCompactSong } from '../testing/compact-song.js';
+ 
+ // A track may carry its own tempo and meter (nested-tracks.md §1.5), which
+ // is what makes a 7/8 figure inside a 4/4 song a track rather than a
+@@ -21,28 +22,31 @@ let root: string;
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-local-time-'));
+   init({ dir: root, name: 'test-album' });
+-  scaffoldSong(root, 'creek');
++  createSong(root, 'creek');
++  mkdirSync(join(root, 'shared/instruments'), { recursive: true });
++  writeFileSync(join(root, 'shared/instruments/kick.scd'), 'Out.ar(0, Silent.ar(2));\n');
+ });
+ 
+ afterEach(() => {
++  tracks = { kick: KICK };
+   rmSync(root, { recursive: true, force: true });
+ });
+ 
+-const track = (name: string, yaml: string) =>
+-  writeFileSync(join(root, 'songs/creek/tracks', `${name}.yaml`), yaml);
++// The song's track files, by name, written into its package as each
++// changes. A silent instrument, kick, is there for clips to point at; a
++// bare `source:` names a program on the shared instrument shelf.
++const KICK = 'name: kick\ninputs:\n  - supercollider:\n      source: kick.scd\n      seed: 1\n      duration: 2\n';
++let tracks: Record<string, string> = { kick: KICK };
++const track = (name: string, yaml: string) => {
++  tracks = { ...tracks, [name]: yaml };
++  writeCompactSong(root, 'creek', { tracks });
++};
+ 
+-const SEVEN_EIGHT = ['time:', '  meter:', '    - at: 0', '      numerator: 7', '      denominator: 8'];
++// The messages the song reads with, with this track file, without writing it.
++const messagesWith = (name: string, yaml: string) =>
++  compactSong(root, 'creek', { tracks: { ...tracks, [name]: yaml } }).project.diagnostics;
+ 
+-// A silent instrument for clips to point at. A bare `source:` names a
+-// program on the shared instrument shelf.
+-function writeSound(): void {
+-  writeFileSync(
+-    join(root, 'songs/creek/tracks/kick.yaml'),
+-    'name: kick\ninputs:\n  - supercollider:\n      source: kick.scd\n      seed: 1\n      duration: 2\n',
+-  );
+-  mkdirSync(join(root, 'shared/instruments'), { recursive: true });
+-  writeFileSync(join(root, 'shared/instruments/kick.scd'), 'Out.ar(0, Silent.ar(2));\n');
+-}
++const SEVEN_EIGHT = ['time:', '  meter:', '    - at: 0', '      numerator: 7', '      denominator: 8'];
+ 
+ const song = () => loadProject(root).songs.find((s) => s.name === 'creek')!;
+ const named = (name: string) => song().tracks.find((t) => t.data.name === name)!.data;
+@@ -80,36 +84,37 @@ describe('a track with its own time', () => {
+     expect(named('figure').time?.meter?.[0]?.numerator).toBe(7);
+   });
+ 
+-  it('refuses an empty time: rather than treating it as inherit-everything', async () => {
+-    track('figure', ['name: figure', 'time: {}', ''].join('\n'));
+-    const messages = (await check(root)).diagnostics.map((d) => d.message);
++  it('refuses an empty time: rather than treating it as inherit-everything', () => {
++    const messages = messagesWith('figure', ['name: figure', 'time: {}', ''].join('\n')).map((d) => d.message);
+     expect(messages.join('\n')).toContain('an empty `time:` inherits everything');
+   });
+ 
+-  it('diagnoses a broken local map against the track, and does not fall back to the song', async () => {
++  it('diagnoses a broken local map against the track, and does not fall back to the song', () => {
+     // Falling back would resolve the positions against a map the author
+     // did not write, producing numbers on top of an error.
+-    track(
+-      'figure',
+-      [
+-        'name: figure',
+-        'time:',
+-        '  meter:',
+-        '    - at: 1',  // not a bar boundary of the preceding meter
+-        '      numerator: 7',
+-        '      denominator: 8',
+-        'inputs:',
+-        '  - id: hit',
+-        '    track: kick',
+-        '    at: [2]',
+-        '    duration: [1]',
+-        '',
+-      ].join('\n'),
+-    );
+-    const diags = (await check(root)).diagnostics;
++    const { project, song } = compactSong(root, 'creek', {
++      tracks: {
++        ...tracks,
++        figure: [
++          'name: figure',
++          'time:',
++          '  meter:',
++          '    - at: 1', // not a bar boundary of the preceding meter
++          '      numerator: 7',
++          '      denominator: 8',
++          'inputs:',
++          '  - id: hit',
++          '    track: kick',
++          '    at: [2]',
++          '    duration: [1]',
++          '',
++        ].join('\n'),
++      },
++    });
++    const diags = project.diagnostics;
+     expect(diags.some((d) => d.file.endsWith('figure.yaml') && d.message.includes('local meter'))).toBe(true);
+     // The position never silently became 3840.
+-    expect(named('figure').inputs[0]!.at).not.toBe(3840);
++    expect(song.tracks.find((t) => t.data.name === 'figure')!.data.inputs[0]!.at).not.toBe(3840);
+   });
+ });
+ 
+@@ -198,7 +203,6 @@ describe("the stem is planned in the track's own tempo", () => {
+         '',
+       ].join('\n'),
+     );
+-    writeSound();
+     expect((await check(root)).diagnostics).toEqual([]);
+     const slow = await explainLabel(root, '//songs/creek/track:slow');
+     const clips = (slow.parameters as { clips: { start: number }[] }).clips;
+@@ -224,8 +228,8 @@ describe('composition is offset addition, not map arithmetic', () => {
+         '',
+       ].join('\n'),
+     );
+-    writeFileSync(
+-      join(root, 'songs/creek/tracks/master.yaml'),
++    track(
++      'master',
+       [
+         'name: master',
+         'inserts: []',
+@@ -235,7 +239,6 @@ describe('composition is offset addition, not map arithmetic', () => {
+         '',
+       ].join('\n'),
+     );
+-    writeSound();
+     expect((await check(root)).diagnostics).toEqual([]);
+ 
+     // The child's own clip: bar 2 of 7/8 at 120 bpm is 1.750 s.
+diff --git a/src/model/shared-assets.test.ts b/src/model/shared-assets.test.ts
+index 888d0af3..d9c989a6 100644
+--- a/src/model/shared-assets.test.ts
++++ b/src/model/shared-assets.test.ts
+@@ -1,19 +1,25 @@
+ import { createHash } from 'node:crypto';
+-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
++import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { buildLabels, queryDeps } from '../commands/build.js';
+ import { check } from '../commands/check.js';
+-import { scaffoldSong, createTrack } from '../commands/create.js';
++import { createSong, createTrack, scaffoldSong } from '../commands/create.js';
+ import { init } from '../commands/init.js';
+ import { loadProject } from '../model/project.js';
+ import type { GeneratorRunner } from '../graph/build.js';
++import { compactSong } from '../testing/compact-song.js';
+ 
+ // The shared scope end to end (project-layout.md §1.5–1.6):
+ // shared/assets.yaml pins committed material, //shared/asset:<name> is
+ // the one cross-scope reference clips may make, and visibility is
+ // enforced — a bare name can only mean the song's own ledger.
++//
++// A song package keeps its audio in its own audio/, so it can't place a
++// //shared/asset: at all. The references are read in memory, from the
++// song's compact track files; the one test that builds through one keeps
++// a song in the old layout.
+ 
+ let root: string;
+ 
+@@ -57,8 +63,7 @@ function sha256OfBytes(bytes: Buffer): string {
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-shared-'));
+   init({ dir: root, name: 'test-album' });
+-  scaffoldSong(root, 'creek');
+-  createTrack(root, 'creek', 'drums');
++  createSong(root, 'creek');
+   const wav = wavBytes();
+   writeFileSync(join(root, 'shared/samples/rain.wav'), wav);
+   writeFileSync(
+@@ -103,12 +108,21 @@ describe('the shared ledger', () => {
+   });
+ });
+ 
++// The diagnostics of the song with drums as the lines give it, read
++// without writing it.
++const drums = (yaml: string) => compactSong(root, 'creek', { tracks: { drums: yaml } }).project.diagnostics;
++
+ describe('cross-scope clip references', () => {
+   it('a clip plays a shared asset through the full label, wired into the graph', async () => {
+-    writeFileSync(join(root, 'songs/creek/tracks/drums.yaml'), clipTrack('//shared/asset:rain'));
+-    const project = loadProject(root);
+-    expect(project.diagnostics).toEqual([]);
++    expect(drums(clipTrack('//shared/asset:rain'))).toEqual([]);
+ 
++    // A package can't hold the placement, so the build reads a song in
++    // the old layout.
++    rmSync(join(root, 'songs/creek.field'), { recursive: true });
++    scaffoldSong(root, 'creek');
++    createTrack(root, 'creek', 'drums');
++    writeFileSync(join(root, 'songs/creek/tracks/drums.yaml'), clipTrack('//shared/asset:rain'));
++    expect(loadProject(root).diagnostics).toEqual([]);
+     expect(queryDeps(root, 'deps(//songs/creek/track:drums)')).toEqual([
+       '//shared/asset:rain',
+       '//songs/creek/track:drums',
+@@ -126,33 +140,26 @@ describe('cross-scope clip references', () => {
+   });
+ 
+   it('unknown shared assets are diagnosed by name', () => {
+-    writeFileSync(join(root, 'songs/creek/tracks/drums.yaml'), clipTrack('//shared/asset:ghost'));
+     expect(
+-      loadProject(root).diagnostics.some((d) =>
++      drums(clipTrack('//shared/asset:ghost')).some((d) =>
+         d.message.includes('references unknown shared asset "ghost"'),
+       ),
+     ).toBe(true);
+   });
+ 
+   it('no spelling reaches another song: only bare names and //shared/asset:', () => {
+-    scaffoldSong(root, 'opener');
+-    writeFileSync(
+-      join(root, 'songs/creek/tracks/drums.yaml'),
+-      clipTrack('//songs/opener/asset:borrowed'),
+-    );
++    createSong(root, 'opener');
+     // Rejected at the schema layer — the ref shape admits the song's own
+     // names (bare or track:) and the one cross-scope spelling, //shared/asset:.
+     expect(
+-      loadProject(root).diagnostics.some((d) =>
++      drums(clipTrack('//songs/opener/asset:borrowed')).some((d) =>
+         d.message.includes('must be a name in the song or //shared/asset:<name>'),
+       ),
+     ).toBe(true);
+   });
+ 
+   it('shared sources loop-tile at their own length', async () => {
+-    mkdirSync(join(root, 'songs/creek/tracks'), { recursive: true });
+-    writeFileSync(
+-      join(root, 'songs/creek/tracks/drums.yaml'),
++    const diagnostics = drums(
+       [
+         'name: drums',
+         'inputs:',
+@@ -169,7 +176,7 @@ describe('cross-scope clip references', () => {
+     );
+     // Tiling at source length needs the shared file's frame count; a
+     // diagnostic-free load proves the lookup crossed the scope.
+-    expect(loadProject(root).diagnostics).toEqual([]);
++    expect(diagnostics).toEqual([]);
+   });
+ });
+ 
