@@ -237,8 +237,9 @@ field query 'deps(creek)'                     # sc recipes → stems → output
 ```
 
 The dependency cut is where the incrementality lives. Stems render
-**pre-fader**, so changing `pan: -0.2` on the pad's placement in
-`tracks/master.yaml` — a one-line diff — re-runs only the cheap sum; the stems
+**pre-fader**, so changing `pan: -0.2` on the pad's lane in the output,
+`songs/creek.field/tracks/master/inputs/pad.yaml` — a one-line diff — re-runs
+only the cheap sum; the stems
 stay cached. Moving a clip re-renders that one
 track's stem and the sum, and no other track. Even the tempo map is precise
 about blame: stems are keyed on clip placement *in samples*, so a tempo edit
