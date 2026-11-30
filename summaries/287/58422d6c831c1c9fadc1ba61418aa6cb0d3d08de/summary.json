@@ -1,0 +1,354 @@
+{
+ "version": 1,
+ "name": "Song package migration",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 287,
+  "title": "Read and write only song packages: delete the old layout's loader, field song convert, and every command's path for it",
+  "head": "58422d6c831c1c9fadc1ba61418aa6cb0d3d08de",
+  "headRef": "delete-old-layout",
+  "base": "7cad07fda611364b42adb7c7301619e6237f7d7a",
+  "baseRef": "main"
+ },
+ "overview": {
+  "summary": [
+   "A song package is the folder of small YAML files and audio that the Field app saves as <code>songs/&lt;name&gt;.field/</code>. Field CLI already reads and edits packages; this change finishes the migration by removing its other production layout, which stored one YAML file per track.",
+   "Every production song now comes from a package. A directory under <code>songs/</code> without the <code>.field</code> suffix produces an error and is left unread. The conversion command and each command’s legacy write branch go with that layout. Tests retain compact YAML as input to a helper that writes packages through the existing writer.",
+   "The change also repairs package watch behavior: the first build waits for the file watcher to start, delayed events for files already read start no build, and files written by a render bounce do not trigger another build. A later edit to those same files still rebuilds."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Terms used on this page",
+    "html": "<ul class=\"tight\"><li><b>Package:</b> one song’s <code>.field</code> directory.</li><li><b>Lane:</b> a file that places one track inside another.</li><li><b>Part:</b> a file that places audio or holds a generated entry.</li><li><b>Comp:</b> the selection of audio that a part plays.</li><li><b>Bounce:</b> the build’s copy of a generated render into the package, with its key recorded in the part.</li><li><b>Compact fixture:</b> short test YAML read in memory or written as a package by the test helper.</li></ul>"
+   },
+   {
+    "id": "review",
+    "title": "Review and checks",
+    "html": "<p>The exact head <code>58422d6</code> has a clean review with no finding threads. Typecheck, build, and project validation passed. The affected run passed 54 test files and 900 tests, with one MIDI no-source case skipped because the host has a MIDI service.</p><p>The new watch regression failed on an extra build report when its event-suppression returns were removed, then passed after restoring the exact source. The built example check and package-only CLI smoke also passed.</p>"
+   },
+   {
+    "id": "scope",
+    "title": "Completion and remaining work",
+    "html": "<p>The song-packages plan records this as its final implementation layer. App effects and other playback gaps remain in the new draft <code>app-playback-parity</code> plan; this change does not implement those features.</p>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "loader",
+   "title": "Only package directories load",
+   "kicker": "The directory name selects the production reader.",
+   "intro": [
+    "The project loader discovers songs and turns their files into the shared track model used by checks, builds, and playback. It now loads only folders ending in <code>.field</code>. Another directory under <code>songs/</code> produces one error naming that directory, even when a package with the same song name exists beside it.",
+    "A broken package remains a package: if its metadata does not supply a usable version, the package reader uses its newest format and reports the broken file. Track fingerprints, which the UI uses to reject stale edits, also tolerate unreadable YAML paths so the loader can report the file rather than crash."
+   ],
+   "files": [
+    {
+     "path": "src/model/project.ts",
+     "note": "Removes the legacy fill, one-load text override, dual-layout ambiguity logic, and legacy formatting inputs.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The CLI smoke put malformed YAML in a legacy directory: check reported only the directory refusal and left its bytes unchanged.",
+       "line": 421
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.ts",
+     "note": "Selects packages by the folder suffix and reports unreadable track files without crashing the fingerprint.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The package/model suites passed the malformed song.yaml and dangling track-file cases.",
+       "line": 149
+      }
+     ]
+    },
+    {
+     "path": "src/model/namespace.ts",
+     "note": "Reads import and generator name reservations from the package alone."
+    },
+    {
+     "path": "src/model/project.test.ts"
+    },
+    {
+     "path": "src/model/session-package.test.ts"
+    },
+    {
+     "path": "src/commands/old-layout.test.ts"
+    },
+    {
+     "path": "src/package/read.test.ts"
+    }
+   ]
+  },
+  {
+   "id": "fixtures",
+   "title": "Compact songs stay in tests",
+   "kicker": "Short fixtures exercise the shared model and package writer.",
+   "intro": [
+    "Tests can still describe a whole track in a few YAML lines. The compact fill now lives in the test helper; production contains only the package reader. The helper loads those texts through the shared song pipeline and writes valid songs as packages through <code>packageFiles</code>. Tests of invalid model inputs can inspect that pipeline in memory.",
+    "The helper respects the writer’s list of files represented elsewhere in a package. For example, an audio record entry becomes the app’s take and comp files, so its compact takes file is not copied back in. Tests specific to the removed layout are deleted; package writer tests continue to check round trips, placements, takes, and rendered files."
+   ],
+   "files": [
+    {
+     "path": "src/testing/compact-song.ts",
+     "note": "Owns the compact fill and omits files the package writer replaces."
+    },
+    {
+     "path": "src/package/write.ts",
+     "note": "Documents the package writer’s retained role for compact test fixtures."
+    },
+    {
+     "path": "src/package/write.test.ts",
+     "note": "Moves writer coverage from the removed conversion command to compact input written as a package."
+    },
+    {
+     "path": "src/graph/parts.test.ts"
+    },
+    {
+     "path": "src/graph/rates.test.ts"
+    },
+    {
+     "path": "src/model/cables.test.ts"
+    },
+    {
+     "path": "src/audiod/live-input.test.ts"
+    }
+   ],
+   "checks": [
+    {
+     "kind": "context",
+     "text": "The documented compact-only limits are an audio entry with no fade-in and a second root. A package uses the app’s fade-in and places otherwise unplaced tracks under its output."
+    }
+   ]
+  },
+  {
+   "id": "commands",
+   "title": "Commands write package files",
+   "kicker": "The existing package paths become the only write paths.",
+   "intro": [
+    "Creation, import, generation, plugin insertion, and plugin pinning now go directly to package files. A track is a folder, an import pins its bytes in its own <code>audio.yaml</code>, and an insert has a file of its own in the track’s chain. The <code>song convert</code> command and its implementation are removed.",
+    "Import also compares a WAV’s rate with the loaded song’s rate, which the package reader resolves. Repeating a hosted plugin in a chain still requires an id on every instance; the package path refuses until existing instances have ids, rather than prompting to backfill a legacy track file."
+   ],
+   "files": [
+    {
+     "path": "src/commands/create.ts",
+     "note": "Removes legacy song scaffolding and always creates tracks through package edits."
+    },
+    {
+     "path": "src/commands/import.ts",
+     "note": "Keeps the package import path and reads the effective song rate from the model.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The model tests passed matching 44.1 kHz audio and refused a 48 kHz import into that song.",
+       "line": 92
+      }
+     ]
+    },
+    {
+     "path": "src/commands/generate.ts",
+     "note": "Creates each new request as a package track whose part holds the entry."
+    },
+    {
+     "path": "src/commands/insert.ts",
+     "note": "Keeps the package chain writer and removes legacy instance-id prompts."
+    },
+    {
+     "path": "src/commands/plugins.ts",
+     "note": "Pins each hosted insert through its package origin file."
+    },
+    {
+     "path": "src/cli.ts",
+     "note": "Drops conversion registration, legacy id prompts, and the backfill report."
+    },
+    {
+     "path": "src/commands/convert.ts",
+     "note": "Deletes the old-layout conversion command."
+    },
+    {
+     "path": "src/commands/generate.test.ts"
+    },
+    {
+     "path": "src/commands/insert.test.ts"
+    },
+    {
+     "path": "src/commands/choose.test.ts"
+    },
+    {
+     "path": "src/commands/arrangement.test.ts"
+    }
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The built CLI smoke created tracks/keys/track.yaml with no tracks/keys.yaml and rejected song convert as an unknown command."
+    }
+   ]
+  },
+  {
+   "id": "recording",
+   "title": "Takes land in the package",
+   "kicker": "Audio and MIDI retain their package-specific records.",
+   "intro": [
+    "An audio take lands as its own pinned audio, a comp that places it, and a part raised over the track’s other parts. A MIDI take lands as notes in its record entry’s folder, with a takes file that selects the chosen performance. Both paths retain the recording transaction until landing succeeds.",
+    "The removal makes these package rules unconditional. The output track cannot record, and a song whose time order was edited still refuses a take it cannot place. Choosing audio updates the package’s comp or part; choosing MIDI updates its takes file."
+   ],
+   "files": [
+    {
+     "path": "src/commands/land.ts",
+     "note": "Removes ledger landing and always uses package take placement and selection."
+    },
+    {
+     "path": "src/commands/record.ts",
+     "note": "Describes the package landing paths used after capture."
+    },
+    {
+     "path": "src/commands/land.test.ts"
+    },
+    {
+     "path": "src/commands/choose-package.test.ts"
+    }
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The affected run passed audio and MIDI landing, take selection, recording daemon, punch, and multi-track recording tests."
+    }
+   ]
+  },
+  {
+   "id": "ui",
+   "title": "UI edits use package origins",
+   "kicker": "A gesture writes the file from which its lane, part, or insert came.",
+   "intro": [
+    "A package spreads a track over lane, part, and insert files. The UI already records each item’s origin and hashes all the track’s YAML to reject stale gestures. Those package handlers now serve every song, so the alternate handlers for a single track file and their temporary loader override are removed.",
+    "Clip arithmetic remains in the shared text-edit helpers used by the package adapter. Writes still serialize, reject a stale fingerprint, reload the project, and restore the affected files when an edit adds a validation error."
+   ],
+   "files": [
+    {
+     "path": "src/commands/ui.ts",
+     "note": "Routes mix, clip, and insert gestures directly through package handlers."
+    },
+    {
+     "path": "src/commands/ui-edits.ts",
+     "note": "Keeps clip arithmetic and insert parameter validation while removing legacy track-file writers."
+    },
+    {
+     "path": "src/commands/ui-edits.test.ts"
+    },
+    {
+     "path": "src/commands/ui-timeline.test.ts"
+    }
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The affected run passed the UI, UI edit, and timeline suites; removed helper names have no production callers."
+    }
+   ]
+  },
+  {
+   "id": "watch",
+   "title": "Watch distinguishes edits from its writes",
+   "kicker": "Startup synchronization and path state prevent missed or redundant builds.",
+   "intro": [
+    "A render bounce copies generated audio into the song package and records its key in the part. The file watcher sees those writes as it sees an editor’s changes. The bounce now returns every path it touched; watch records the state left at each path and ignores a later event while that state still matches.",
+    "Before the first build, watch writes a marker and waits for its event, with a five-second fallback. Events for files unchanged since the latest load also start no build, which filters delayed startup replays. A part edited after loading is marked stale even when the bounce rewrites it, so that unseen edit receives another build."
+   ],
+   "files": [
+    {
+     "path": "src/commands/watch.ts",
+     "note": "Waits for watcher startup and checks each event against the last load and bounce.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All 12 watch cases passed. Removing the two suppression returns, while keeping event reporting, made the new regression fail on an extra cached build report.",
+       "line": 178
+      }
+     ]
+    },
+    {
+     "path": "src/package/renders.ts",
+     "note": "Returns paths created, rewritten, or removed, including a rewritten part’s previous change time."
+    },
+    {
+     "path": "src/commands/watch.test.ts",
+     "note": "Checks that bounce events settle and a subsequent edit to the same part still builds."
+    }
+   ]
+  },
+  {
+   "id": "documentation",
+   "title": "The manuals describe packages",
+   "kicker": "Examples and completion records follow the production layout.",
+   "intro": [
+    "The living documentation now shows package folders and the files each command changes. The track reference explicitly distinguishes the in-memory model from the package files that store it, and identifies compact YAML as a test input rather than a supported disk layout.",
+    "The song-packages plan records the final removal and the replacement acceptance criteria in its outcome. Playback features still missing from the app’s format move to a separate draft plan, including channel effects, some sends, part speed, and group windows."
+   ],
+   "files": [
+    {
+     "path": "docs/project-model.md",
+     "note": "Describes package discovery, storage, recording, and the compact helper’s limits."
+    },
+    {
+     "path": "docs/tracks.md",
+     "note": "Shows the track model beside the package files that hold it."
+    },
+    {
+     "path": "docs/cli.md",
+     "note": "Updates command behavior and documents watch’s handling of bounce and delayed events."
+    },
+    {
+     "path": "docs/keys.md",
+     "note": "Shows instrument tracks and MIDI recording in package files."
+    },
+    {
+     "path": "README.md"
+    },
+    {
+     "path": "docs/README.md"
+    },
+    {
+     "path": "docs/build-graph.md"
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Section 10 records the final outcome and evidence for the changed acceptance criteria."
+    },
+    {
+     "path": "docs/projects/app-playback-parity/readme.md",
+     "note": "Keeps remaining playback features and unanswered design questions in a draft project."
+    }
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "project check passed, and the built CLI check in examples/bloom printed ok."
+    }
+   ]
+  },
+  {
+   "id": "projector",
+   "title": "Projector refreshes its generated files",
+   "kicker": "The clean-label workflow rechecks concurrent head and status changes.",
+   "intro": [
+    "The generated instruction marker advances to the current template. The clean-label workflow still runs without checking out pull-request code. When it restores a label after a review signs off the head, it now rechecks both the head and review status, looping if either changed during that restoration."
+   ],
+   "files": [
+    {
+     "path": ".github/workflows/projector-clean.yml",
+     "note": "Rechecks the current head and sign-off after adding the label back."
+    },
+    {
+     "path": "AGENTS.md",
+     "note": "Updates the generated Projector template marker."
+    }
+   ]
+  }
+ ]
+}
