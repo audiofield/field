@@ -268,8 +268,8 @@ hold yet:
 - the output's own `time:`, since a package places the output's lanes
   through the song's time;
 - an `audio:` placement that loops in `overlay` mode or over a file
-  at another rate, that overlaps another on its track, or that plays a
-  shared asset.
+  at another rate, or that overlaps another on its track, and a
+  placement of a shared asset that loops.
 
 Field keeps what only it has in keys and files the app reads past:
 
@@ -301,6 +301,14 @@ Field keeps what only it has in keys and files the app reads past:
   song's tempo, and removes a render no part names. It sets only those
   keys, in the part file as it stands, so the file's other keys and its
   comments stay as they were.
+- An `audio:` placement of a shared asset, `audio: //shared/asset:<name>`,
+  is a part with no `comp` that holds the entry under `entry:`, as a
+  render's part does, since the asset's file lives in `shared/`, outside
+  the package, where a comp can't reach it (song-packages.md §9.17).
+  field-cli reads it back as the same entry. `field build` copies the
+  asset's file into `renders/<sha256>.wav`, keyed by the SHA-256 the
+  shared ledger pins it with, and records `render: <sha256>` in the part,
+  so the Field app plays it as it plays any render.
 - The song's tempo and meter are one plain addition of `s1` for each
   stretch between their changes, `time/a.yaml`, `time/a-0002.yaml`, and on,
   all at the start so they play in that order. A stretch that starts

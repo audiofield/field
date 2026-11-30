@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { posix } from 'node:path';
 import { Document, isCollection, isNode, isPair, isScalar, parseDocument, Scalar, stringify, visit } from 'yaml';
 import { generatorName } from '../generators/stem.js';
-import { SONG_OUTPUT_NAME } from '../labels.js';
+import { sharedAssetName, SONG_OUTPUT_NAME } from '../labels.js';
 import type { LoadedProject, LoadedSong } from '../model/project.js';
 import { isHostedInsert, type Asset, type EqBand, type InputEntry, type Insert, type Track } from '../schema/index.js';
 import { MeterMap, musicalPosition, TempoMap } from '../time/tempo.js';
@@ -526,6 +526,39 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
       }
       if (entry.audio === undefined) {
         return refuse(what, `plays ${entryKind(entry)}, which Field doesn't write yet`);
+      }
+      // A shared asset lives outside the song, where a comp can't reach,
+      // so it is a part holding the entry as the track file wrote it, as a
+      // render is, and a build carries the asset's file to renders/ under
+      // its hash for the Field app to play (song-packages.md §9.17).
+      if (sharedAssetName(entry.audio) !== undefined) {
+        if (entry.loop?.enabled) return refuse(what, "loops a shared asset, which Field doesn't write yet");
+        if (entry.stretch !== undefined) return refuse(what, "plays its audio stretched, which a package's part can't hold");
+        const start = entry.anchor === 'absolute' ? entry.at : tempoMap.ticksToSamples(entry.at);
+        const end =
+          entry.duration === undefined
+            ? undefined
+            : entry.anchor === 'absolute'
+              ? entry.at + entry.duration
+              : tempoMap.ticksToSamples(entry.at + entry.duration);
+        if (end !== undefined) {
+          for (const other of placed) {
+            if (start < other.end && other.start < end) {
+              return refuse(what, `overlaps ${other.what}, and a package plays one placement where two meet`);
+            }
+          }
+          placed.push({ start, end, what: `input ${i + 1}` });
+        }
+        files.set(
+          `${folder}/parts/${claim(`${track.name}-${i + 1}`)}.yaml`,
+          yamlText({
+            ...generatedPlacement(entry, tempoMap, meterMap, rate, songBars),
+            ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
+            ...(entry.mute ? { muted: true } : {}),
+            entry: (writtenFile.getIn(['inputs', i]) as { toJSON(): unknown } | undefined)?.toJSON() ?? entry,
+          }),
+        );
+        return;
       }
       // A package holds a speed in its time records, which stretch every
       // part a segment plays, not on a placement.

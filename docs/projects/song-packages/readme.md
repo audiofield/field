@@ -323,6 +323,7 @@ goes where those rules let the app open the song and play the rest:
 | An `audio:` placement | An import, a comp, and a part, with `fade_in` and `fade_out` on the part | Plays it, without the fades |
 | A `record:` entry's takes | Takes in `audio/`, one comp holding them, picks for the chosen take | Shows them in the take view and plays the pick |
 | A MIDI take, a `notes:` part, a `generative:` or `supercollider:` entry | A part with no `comp` holding the entry under `entry:` and its render's key under `render:` (§9.7); notes in `notes/`, variants in `audio/<name>/variants.yaml` | Skips the part until it plays renders by their keys |
+| An `audio: //shared/asset:<name>` placement | A part with no `comp` holding the entry under `entry:` and its file's hash under `render:` (§9.17); the file in `renders/` | Skips the part until it plays renders by their keys |
 | A cable | A `send` insert on the sender, at the end of the chain it taps, and a receive on the receiver for each lane that plays the sender (§9.9) | Plays it at the same level and tap |
 | The song's `length` and `loop` | Keys in `song.yaml` | Ignores them |
 | A tempo or meter change | One plain addition per stretch, in id order | Plays each stretch at its tempo; a ramp plays as its first tempo |
@@ -914,3 +915,25 @@ Rejected:
 - **Dropping `field choose` for a package.** Choosing among takes would
   then need the app, though a package's comp already holds every take
   and its pick says which one plays.
+
+### 9.17 What a package holds that the old layout did (2026-11-29)
+
+With the old layout going (§9.12), what a song could do only in a track
+file needs a place in a package, and what the compact loader reported
+the package reader reports too.
+
+- **A shared asset's placement.** `audio: //shared/asset:<name>` is a
+  part with no `comp` that holds the entry under `entry:`, as a render's
+  part does (§9.7), named `<track>-<n>` for its place in the track's
+  inputs, as an audio part is. field-cli reads it back as the same entry.
+  `field build` carries the asset's file to `renders/<sha256>.wav`,
+  keyed by the SHA-256 the shared ledger pins it with, as a chosen
+  variant is keyed, and records `render: <sha256>` in the part, so the
+  Field app plays it as it plays any render. The writer refuses one that
+  loops, as it refuses a looping render.
+
+  Rejected for it: copying the asset into the package's `audio/` as an
+  import with a comp, which puts a copy of the file in every song that
+  places it and leaves each copy behind when the shared ledger moves on;
+  and refusing the placement, which leaves no song able to use the
+  shared library once the old layout goes.

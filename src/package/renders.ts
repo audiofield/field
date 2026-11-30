@@ -3,8 +3,9 @@ import { join } from 'node:path';
 import { isMap, isNode, isScalar, parseDocument, type Document, type Pair, type YAMLMap } from 'yaml';
 import { generatorName } from '../generators/stem.js';
 import type { BuildOutcome } from '../graph/build.js';
-import { formatLabel } from '../labels.js';
+import { formatLabel, sharedAssetName } from '../labels.js';
 import type { LoadedProject } from '../model/project.js';
+import type { InputEntry } from '../schema/index.js';
 import { MeterMap, TempoMap } from '../time/tempo.js';
 import { plainTime, yamlNames } from './read.js';
 import { documentText, generatedPlacement } from './write.js';
@@ -14,10 +15,13 @@ import { documentText, generatedPlacement } from './write.js';
 // renders/<key>.wav, so the Field app plays it by its key without
 // field-cli (song-packages.md §9.7). A rule's key is its action key,
 // which the remote names it by too; a chosen variant is a committed file
-// with no action, so its key is its hash. A part this build didn't reach
-// keeps its key and its render, and a render no part names goes.
+// with no action, so its key is its hash. A part placing a shared asset
+// carries that asset's committed file the same way, keyed by its hash
+// (song-packages.md §9.17). A part this build didn't reach keeps its key
+// and its render, and a render no part names goes.
 export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]): void {
   const byLabel = new Map(outcomes.map((o) => [o.label, o]));
+  const sharedAssets = new Map((project.shared?.data.assets ?? []).map((a) => [a.name, a]));
   for (const song of project.songs) {
     if (song.package === undefined || song.time === undefined) continue;
     const dir = join(project.root, song.dir);
@@ -51,18 +55,38 @@ export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]):
           if (typeof part['render'] === 'string') named.add(part['render']);
           continue;
         }
-        const id = (raw as Record<string, unknown>)['id'];
-        const name = typeof id === 'string' ? `${track.data.name}-${id}` : track.data.name;
-        const entry = entries.get(name);
-        const outcome = byLabel.get(formatLabel({ pkg: `${song.pkg}/gen`, name }));
-        const key = outcome?.outputPath !== undefined ? (outcome.key ?? outcome.sha256) : typeof part['render'] === 'string' ? part['render'] : undefined;
+        const kept = typeof part['render'] === 'string' ? part['render'] : undefined;
+        const audio = (raw as Record<string, unknown>)['audio'];
+        const shared = typeof audio === 'string' ? sharedAssetName(audio) : undefined;
+        let entry: InputEntry | undefined;
+        let key: string | undefined;
+        let bytes: string | undefined;
+        if (shared !== undefined) {
+          // A shared asset's render is its committed file, keyed by its
+          // hash as a chosen variant is, which every build can carry. Its
+          // entry is the one the reader read from this part.
+          const asset = sharedAssets.get(shared);
+          key = asset?.sha256 ?? kept;
+          if (asset !== undefined && /\.wav$/i.test(asset.file)) bytes = join(project.root, 'shared', asset.file);
+          const file = `tracks/${track.data.name}/parts/${partName}.yaml`;
+          const origins = song.package.origins?.get(track.data.name)?.inputs ?? [];
+          const at = origins.findIndex((o) => o?.file === file);
+          entry = at !== -1 ? track.data.inputs[at] : undefined;
+        } else {
+          const id = (raw as Record<string, unknown>)['id'];
+          const name = typeof id === 'string' ? `${track.data.name}-${id}` : track.data.name;
+          entry = entries.get(name);
+          const outcome = byLabel.get(formatLabel({ pkg: `${song.pkg}/gen`, name }));
+          key = outcome?.outputPath !== undefined ? (outcome.key ?? outcome.sha256) : kept;
+          bytes = outcome?.outputPath;
+        }
         if (key !== undefined) named.add(key);
-        if (outcome?.outputPath !== undefined && key !== undefined) {
+        if (bytes !== undefined && key !== undefined) {
           const render = join(dir, 'renders', `${key}.wav`);
           if (!existsSync(render)) {
             mkdirSync(join(dir, 'renders'), { recursive: true });
             const tmp = `${render}.tmp-${process.pid}`;
-            copyFileSync(outcome.outputPath, tmp);
+            copyFileSync(bytes, tmp);
             renameSync(tmp, render);
           }
         }
