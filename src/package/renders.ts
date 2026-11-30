@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isMap, isNode, isScalar, parseDocument, type Document, type Pair, type YAMLMap } from 'yaml';
 import { generatorName } from '../generators/stem.js';
@@ -23,7 +23,11 @@ const map = (v: unknown): Record<string, unknown> => (v !== null && typeof v ===
 // carries that asset's committed file the same way, keyed by its hash
 // (song-packages.md §9.17). A part this build didn't reach keeps its key
 // and its render, and a render no part names goes.
-export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]): void {
+//
+// Returns each path the bounce wrote, created, or removed, so `field
+// build --watch` can tell its own writes from an edit.
+export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]): Touched[] {
+  const touched: Touched[] = [];
   const byLabel = new Map(outcomes.map((o) => [o.label, o]));
   const sharedAssets = new Map((project.shared?.data.assets ?? []).map((a) => [a.name, a]));
   for (const song of project.songs) {
@@ -88,10 +92,14 @@ export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]):
         if (bytes !== undefined && key !== undefined) {
           const render = join(dir, 'renders', `${key}.wav`);
           if (!existsSync(render)) {
-            mkdirSync(join(dir, 'renders'), { recursive: true });
+            if (!existsSync(join(dir, 'renders'))) {
+              mkdirSync(join(dir, 'renders'), { recursive: true });
+              touched.push({ path: join(dir, 'renders') });
+            }
             const tmp = `${render}.tmp-${process.pid}`;
             copyFileSync(bytes, tmp);
             renameSync(tmp, render);
+            touched.push({ path: tmp }, { path: render });
           }
         }
         // The render's key, and the place the app plays it, as the song's
@@ -117,15 +125,33 @@ export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]):
         };
         setOwned(doc, doc.contents, owned, want);
         const next = documentText(doc);
-        if (next !== text) writeFileSync(partPath, next);
+        if (next !== text) {
+          const before = statSync(partPath).ctimeMs;
+          writeFileSync(partPath, next);
+          touched.push({ path: partPath, before });
+        }
       }
     }
     const renders = join(dir, 'renders');
     if (!existsSync(renders)) continue;
     for (const file of readdirSync(renders)) {
-      if (file.endsWith('.wav') && !named.has(file.slice(0, -'.wav'.length))) rmSync(join(renders, file), { force: true });
+      if (file.endsWith('.wav') && !named.has(file.slice(0, -'.wav'.length))) {
+        rmSync(join(renders, file), { force: true });
+        touched.push({ path: join(renders, file) });
+      }
     }
   }
+  return touched;
+}
+
+// A path a bounce touched: absolute, with, for a file it rewrote, the
+// time the file last changed before, as its inode's change time in
+// milliseconds. A file edited after the build loaded it holds an edit the
+// build didn't see, and the bounce keeps that edit, so the watch must
+// build it rather than take the write for its own.
+export interface Touched {
+  path: string;
+  before?: number;
 }
 
 // The keys a build keeps in a generated part, in the order a new one goes

@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse, parseDocument } from 'yaml';
-import { bounceRenders } from './renders.js';
+import { bounceRenders, type Touched } from './renders.js';
 import { packageFiles, yamlText } from './write.js';
 import { daemonBinary } from '../audiod/client.js';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
@@ -295,22 +295,37 @@ describe('the package writer', () => {
     };
     const outcome = (key: string, outputPath: string) => ({ label: '//songs/creek/gen:tone', cached: false, outputPath, key, sha256: 'unused' });
     const project = () => loadProject(root);
+    // What each bounce says it touched, which field build --watch takes
+    // for its own writes: the part a bounce rewrote also carries the time
+    // it had before.
+    const touched = (paths: Touched[]) => paths.map((t) => `${relative(pkg, t.path)}${t.before === undefined ? '' : ' (rewritten)'}`);
+    const tmp = (key: string) => `renders/${key}.wav.tmp-${process.pid}`;
 
     const first = wav('first', 0.25);
-    bounceRenders(project(), [outcome('key-1', first)]);
+    expect(touched(bounceRenders(project(), [outcome('key-1', first)]))).toEqual([
+      'renders',
+      tmp('key-1'),
+      'renders/key-1.wav',
+      'tracks/tone/parts/tone.yaml (rewritten)',
+    ]);
     expect(readFileSync(part, 'utf8').split('\n')[0]).toBe('render: key-1');
     expect(readFileSync(join(pkg, 'renders/key-1.wav'))).toEqual(readFileSync(first));
 
     // A changed render replaces the one before it, which no part names now.
     const second = wav('second', 0.5);
-    bounceRenders(project(), [outcome('key-2', second)]);
+    expect(touched(bounceRenders(project(), [outcome('key-2', second)]))).toEqual([
+      tmp('key-2'),
+      'renders/key-2.wav',
+      'tracks/tone/parts/tone.yaml (rewritten)',
+      'renders/key-1.wav',
+    ]);
     expect(readFileSync(part, 'utf8').split('\n')[0]).toBe('render: key-2');
     expect(readdirSync(join(pkg, 'renders'))).toEqual(['key-2.wav']);
 
     // A build that didn't reach the part leaves its key and its render, and
     // a render nothing names goes.
     writeFileSync(join(pkg, 'renders/stray.wav'), '');
-    bounceRenders(project(), []);
+    expect(touched(bounceRenders(project(), []))).toEqual(['renders/stray.wav']);
     expect(readFileSync(part, 'utf8').split('\n')[0]).toBe('render: key-2');
     expect(readdirSync(join(pkg, 'renders'))).toEqual(['key-2.wav']);
     expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
