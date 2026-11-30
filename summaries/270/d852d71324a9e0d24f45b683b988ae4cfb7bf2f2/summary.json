@@ -1,0 +1,143 @@
+{
+ "version": 1,
+ "name": "Recording package conversion",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 270,
+  "title": "Write a record entry's takes into a song package as the app's takes, one comp holding them, and a pick for the chosen one",
+  "head": "d852d71324a9e0d24f45b683b988ae4cfb7bf2f2",
+  "headRef": "record-entries",
+  "base": "b423d4e220207428acec5c88368b8e0a9845a82c",
+  "baseRef": "main"
+ },
+ "overview": {
+  "summary": [
+   "A song package is the folder layout that the Field app opens. This change adds a representation for audio recording entries, which conversion previously refused. Each performance becomes a take record, a comp holds the takes, a pick selects the chosen performance, and a track part places the comp in the song.",
+   "The revised writer starts the part where the chosen take is heard, preserves its duration and source edits, and copies optional capture fields into its audio record. A take offset from its musical entry is anchored to time. A song with takes but none chosen is explicitly refused; MIDI recordings remain outside this layer.",
+   "Three earlier findings are verified fixed. Three findings remain open: the comp can play unchosen audio through the chosen take’s silence, a later alternate take is shifted early and loses its source edit, and an earlier ordinary audio reference can still cause the capture record to be discarded."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Package terms",
+    "html": "<ul class=\"tight\"><li><b>Take:</b> one recorded performance and its capture record.</li><li><b>Comp:</b> a collection of audio placements that can select among takes.</li><li><b>Pick:</b> the take selected over a range of a comp.</li><li><b>Part:</b> a placement of a comp on a track.</li><li><b>Flick:</b> the package time unit, with 705,600,000 per second.</li></ul>"
+   },
+   {
+    "id": "validation",
+    "title": "Review and validation",
+    "html": "<ul class=\"tight\"><li>This head has six finding threads: three resolved and three open. It is not signed off.</li><li>All 35 writer tests passed, including native render checks.</li><li>TypeScript and project-plan validation passed.</li><li>Real temporary songs verified the original fixes and reproduced the three remaining cases. Alternate picks were also compared with the previous reviewed head.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "takes",
+   "title": "Write recorded takes and choose playback",
+   "kicker": "Recording entries become the app’s takes, comps, and parts.",
+   "intro": [
+    "A recording entry names performances in a legacy <code>takes.yaml</code> file. The writer looks up every take in the audio ledger, which pins its file and facts, and writes an app take record. The selected take’s resolved start becomes the start of the track part.",
+    "A comp holds the performances relative to that part. Its pick selects the chosen take, and the part carries gain, mute, and fades. Source offset and slip choose which samples play; musical position, monitoring mode, and Console preset retain the circumstances of capture."
+   ],
+   "checks": [
+    {
+     "kind": "context",
+     "text": "A comp pick falls back to another input when its selected take has no coverage. Preserving silence therefore requires more than naming the chosen take over the entire part."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "note": "Writes take records and converts the chosen playback window into a comp, pick, and track part.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 355,
+       "text": "A later alternate take combines its source read and its delay. In the reproduced case, changing the comp pick plays it at sample 14400 from frame zero, rather than at 15200 from frame 800."
+      },
+      {
+       "kind": "flag",
+       "line": 370,
+       "text": "The capture fields are preserved only if this branch writes the asset first. An earlier ordinary audio placement marks it written as an import, so the take record is skipped and conversion still deletes its only capture metadata."
+      },
+      {
+       "kind": "flag",
+       "line": 404,
+       "text": "The pick spans silence where the chosen input has no coverage. With a 300-frame slip and another take covering the gap, the resolver plays that unchosen take and crossfades it into the chosen one instead of preserving the intended silence."
+      },
+      {
+       "kind": "verify",
+       "line": 392,
+       "text": "The retained single-take controls now preserve a take starting at 9400, a 10000-frame explicit duration, and an effective source read of 800 frames."
+      }
+     ]
+    },
+    {
+     "path": "src/package/write.test.ts",
+     "collapsed": true,
+     "note": "Adds regression cases for starts, duration, source edits, musical anchors, capture fields, and refusal when no take is chosen.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All 35 tests in the writer file passed. Separate real-song controls verified the original reported fixes; multi-take controls exposed the remaining comp behavior."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "conversion",
+   "title": "Remove the replaced takes list from the copy",
+   "kicker": "Conversion consumes the writer’s new drop list.",
+   "intro": [
+    "The converter builds a package in a staging folder from copied audio before it replaces the original song. The writer now returns a <code>drop</code> list of legacy files represented elsewhere in the package.",
+    "After copying the audio tree, conversion removes each listed file from staging. For recordings this is the old <code>takes.yaml</code>; its information must already survive in the app’s take records before the original folder is deleted."
+   ],
+   "files": [
+    {
+     "path": "src/commands/convert.ts",
+     "note": "Removes legacy take lists from staging after copying audio and before replacing the song.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Temporary songs confirmed that copied WAVs survive while the legacy takes file and original song folder are removed. This makes preserving capture metadata before removal necessary."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "docs",
+   "title": "Document recording anchors and remaining refusals",
+   "kicker": "The model and plan describe how converted recordings are placed.",
+   "intro": [
+    "The project model describes how the selected recording moves into a package. It now states the no-chosen refusal and explains source edits, capture fields, and the chosen take’s playback window.",
+    "The plan records why most recorded takes are anchored to time: the take is usually heard between the entry’s musical ticks. A part keeps a musical bar anchor only when its start matches the entry’s tick."
+   ],
+   "files": [
+    {
+     "path": "docs/project-model.md",
+     "note": "Describes the resolved playback window, optional capture fields, and requirement to choose a take before conversion.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 304,
+       "text": "A real song with one valid take and no chosen value still fails validation before conversion; the revised documentation now describes that refusal."
+      }
+     ]
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Records the exception that anchors an offset recording to time rather than moving it onto its entry’s bar.",
+     "checks": [
+      {
+       "kind": "context",
+       "line": 445,
+       "text": "The plan remains in progress. This change settles the recorded-take anchor behavior without changing the plan’s readiness state."
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

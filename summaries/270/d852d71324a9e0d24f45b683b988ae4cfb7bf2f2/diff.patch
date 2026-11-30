@@ -1,0 +1,441 @@
+diff --git a/docs/project-model.md b/docs/project-model.md
+index 73cafb8a..c69864c3 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -246,7 +246,7 @@ Every song is moving to the package layout (song-packages.md §9). Today
+ where it is. The command refuses, naming each one, what a package can't
+ hold yet:
+ 
+-- a `record:` entry;
++- a `record:` entry on a track with an instrument, which records MIDI;
+ - a `supercollider:`, `generative:`, or `notes:` entry that loops, or
+   that sits on the output, where a package places only tracks;
+ - a cable to or from the output, with one end, with a level or a window
+@@ -289,6 +289,18 @@ Field keeps what only it has in keys and files the app reads past:
+   stretch between their changes, `time/a.yaml`, `time/a-0002.yaml`, and on,
+   all at the start so they play in that order. A stretch that starts
+   inside a bar names the next bar line as its `downbeat`.
++- A `record:` entry's takes are the app's takes, each in `audio/<take>/`
++  with its record, all in one comp, and a pick that plays the chosen one.
++  The part plays what field-cli played: the chosen take from where it was
++  heard, never before the song's start, read from the entry's
++  `source_offset` less its `slip`, for the entry's `duration` or to the
++  take's end. The other takes sit in the comp where each would play if it
++  were chosen. The app shows every take and plays the pick. A take heard
++  off its entry's tick, as nearly every take is, is a part anchored to its
++  time, because a `bar` counts whole ticks. A take's record keeps its
++  `musical_position`, `monitoring`, and `console_preset`. The command
++  refuses a song whose record entry has takes and none chosen, as
++  `field check` does, so choose one with `field choose` first.
+ - A cable is a send insert at the end of the chain it taps, before
+   the first insert for `pre` and after the last for `post`, with one
+   receive for each lane that plays its track.
+diff --git a/docs/projects/song-packages/readme.md b/docs/projects/song-packages/readme.md
+index 014f1d79..7c7ad408 100644
+--- a/docs/projects/song-packages/readme.md
++++ b/docs/projects/song-packages/readme.md
+@@ -442,7 +442,10 @@ for each clip:
+ - **field-cli's placements map directly.** A musical entry is
+   `anchor: bar`, an `anchor: absolute` entry is `anchor: time`, and
+   generated and written parts are always `bar`, because their renders
+-  follow the tempo already.
++  follow the tempo already. A recorded take is the exception: its part
++  starts where the take was heard, which is seldom on its entry's tick,
++  so it's `time` unless it starts on that tick, as the Field app anchors
++  a recording.
+ 
+ `STRETCH` stays a song-wide choice of how the tempo change itself is
+ written, since stretching is a property of the segment, not of the
+diff --git a/src/commands/convert.ts b/src/commands/convert.ts
+index 24aa23b5..4c543c46 100644
+--- a/src/commands/convert.ts
++++ b/src/commands/convert.ts
+@@ -33,7 +33,7 @@ export function convertSong(root: string, name: string): { dir: string; version:
+   const target = join(root, 'songs', `${name}${SESSION_EXTENSION}`);
+   if (existsSync(target)) throw new Error(`songs/${name}${SESSION_EXTENSION} already exists`);
+ 
+-  const { version, files } = packageFiles(project, song);
++  const { version, files, drop } = packageFiles(project, song);
+   // The package is built from copies, so until it's in place the song's
+   // own files are untouched and a failed or interrupted build leaves
+   // nothing but a staging folder the next try replaces.
+@@ -52,6 +52,7 @@ export function convertSong(root: string, name: string): { dir: string; version:
+     const from = join(source, carried);
+     if (existsSync(from)) cpSync(from, join(staging, carried), { recursive: true });
+   }
++  for (const path of drop) rmSync(join(staging, path), { force: true });
+   // The song moves aside before the package moves in, and goes only
+   // once the package is in place, so at every point one of them holds
+   // the audio.
+diff --git a/src/package/write.test.ts b/src/package/write.test.ts
+index 752db93f..3d387116 100644
+--- a/src/package/write.test.ts
++++ b/src/package/write.test.ts
+@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
+ import { tmpdir } from 'node:os';
+ import { dirname, join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
++import { parse } from 'yaml';
+ import { bounceRenders } from './renders.js';
+-import { yamlText } from './write.js';
++import { packageFiles, yamlText } from './write.js';
+ import { daemonBinary } from '../audiod/client.js';
+ import { readWav, writeWavFloat32 } from '../audio/wav.js';
+ import { buildLabels, explainLabel } from '../commands/build.js';
+@@ -13,6 +14,7 @@ import { convertSong } from '../commands/convert.js';
+ import { createSong, createTrack } from '../commands/create.js';
+ import { importAsset } from '../commands/import.js';
+ import { init } from '../commands/init.js';
++import { withTakes } from '../graph/graph.js';
+ import { loadProject } from '../model/project.js';
+ import { TempoMap } from '../time/tempo.js';
+ import type { Track } from '../schema/index.js';
+@@ -497,6 +499,201 @@ describe('field song convert', () => {
+     ]);
+   });
+ 
++  // A song whose keys track records into `entry` and holds a take of
++  // 24000 samples for each row, beside its takes file, as `field record`
++  // lands them, with `chosen` chosen.
++  async function recordedSong(entry: string[], rows: { asset: string; lines: string[] }[], chosen?: string): Promise<void> {
++    for (const [n, { asset }] of rows.entries()) await source(asset, 24000, () => 0.25 * (n + 1));
++    createTrack(root, 'creek', 'keys');
++    trackFile('creek', 'keys', ['inputs:', '  - record:', ...entry.map((l) => `    ${l}`)]);
++    mkdirSync(join(root, 'songs/creek/audio/keys'), { recursive: true });
++    let ledger = readFileSync(join(root, 'songs/creek/assets.yaml'), 'utf8');
++    for (const { asset } of rows) {
++      renameSync(join(root, `songs/creek/audio/${asset}/${asset}.wav`), join(root, `songs/creek/audio/keys/${asset}.wav`));
++      rmSync(join(root, `songs/creek/audio/${asset}`), { recursive: true });
++      ledger = ledger.replace(`audio/${asset}/${asset}.wav`, `audio/keys/${asset}.wav`);
++    }
++    writeFileSync(join(root, 'songs/creek/assets.yaml'), ledger);
++    writeFileSync(
++      join(root, 'songs/creek/audio/keys/takes.yaml'),
++      [
++        'record: keys',
++        ...(chosen !== undefined ? [`chosen: ${chosen}`] : []),
++        'takes:',
++        ...rows.flatMap(({ asset, lines }) => [`  - asset: ${asset}`, ...lines.map((l) => `    ${l}`)]),
++        '',
++      ].join('\n'),
++    );
++    trackFile('creek', 'master', ['inputs:', '  - track: keys']);
++  }
++
++  const takeRow = (startedAt: number, latency: number, recorded: string, extra: string[] = []) => [
++    `started_at_samples: ${startedAt}`,
++    `latency: ${latency}`,
++    'device: Interface',
++    'input: 1',
++    ...extra,
++    `recorded_at: ${recorded}`,
++  ];
++
++  // Where field-cli plays the keys track's chosen take, and from which of
++  // its samples, as the converted song reads back each placement.
++  const playedTake = () => {
++    const project = loadProject(root);
++    const song = project.songs.find((s) => s.name === 'creek')!;
++    const keys = song.tracks.find((t) => t.data.name === 'keys')!.data;
++    return withTakes(keys, song, new TempoMap(song.time!.tempo, 48000), 48000, () => 48000).inputs.map((e) => {
++      const read = e.source_offset - e.slip;
++      return { audio: e.audio, at: e.at, duration: e.duration ?? 24000 - read, read };
++    });
++  };
++  const readBack = () =>
++    tracks()
++      .get('keys')!
++      .inputs.map((e) => ({ audio: e.audio, at: e.at, duration: e.duration, read: e.source_offset - e.slip }));
++
++  it("writes a record entry's takes as the app's takes, one comp holding them, and a pick for the chosen take", async () => {
++    await recordedSong(
++      ['anchor: absolute', 'at: 9600'],
++      [
++        { asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') },
++        { asset: 'take-20260907-100500', lines: takeRow(4800, 200, '2026-09-07T10:05:00.000-04:00') },
++      ],
++      'take-20260907-100500',
++    );
++    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
++
++    convertSong(root, 'creek');
++    const pkg = join(root, 'songs/creek.field');
++    expect(readFileSync(join(pkg, 'audio/take-20260907-100500/audio.yaml'), 'utf8')).toMatch(/^type: take\n/);
++    const comp = readFileSync(join(pkg, 'comps/keys-1.yaml'), 'utf8');
++    // Both takes, from where the chosen one starts, 4600 samples into the
++    // window, and the chosen one picked over its 24000.
++    expect(comp).toContain('audio: take-20260907-100000');
++    expect(comp).toContain(`picks:\n  - from: 0\n    to: ${24000 * 14700}\n    audio: take-20260907-100500\n`);
++    // It plays the chosen take where field-cli placed it.
++    expect(tracks().get('keys')!.inputs.map((e) => [e.audio, e.at])).toEqual([['take-20260907-100500', 9600 + 4600]]);
++    expect(existsSync(join(pkg, 'audio/keys/takes.yaml'))).toBe(false);
++    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
++  });
++
++  it('plays a chosen take that starts before its window from where it starts, whole', async () => {
++    // Heard 200 samples before the entry's start, and played to its end.
++    await recordedSong(
++      ['anchor: absolute', 'at: 9600'],
++      [{ asset: 'take-20260907-100000', lines: takeRow(0, 200, '2026-09-07T10:00:00.000-04:00') }],
++      'take-20260907-100000',
++    );
++    const before = playedTake();
++    expect(before).toEqual([{ audio: 'take-20260907-100000', at: 9400, duration: 24000, read: 0 }]);
++    convertSong(root, 'creek');
++    expect(readBack()).toEqual(before);
++  });
++
++  it("plays a chosen take that starts inside its window for the window's length, from where it starts", async () => {
++    await recordedSong(
++      ['anchor: absolute', 'at: 9600', 'duration: 10000'],
++      [{ asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') }],
++      'take-20260907-100000',
++    );
++    const before = playedTake();
++    expect(before).toEqual([{ audio: 'take-20260907-100000', at: 14200, duration: 10000, read: 0 }]);
++    convertSong(root, 'creek');
++    expect(readBack()).toEqual(before);
++  });
++
++  it("reads a chosen take from the entry's source offset less its slip, and every take by the same edit", async () => {
++    await recordedSong(
++      ['anchor: absolute', 'at: 9600', 'source_offset: 1000', 'slip: 200'],
++      [
++        { asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') },
++        { asset: 'take-20260907-100500', lines: takeRow(5800, 200, '2026-09-07T10:05:00.000-04:00') },
++      ],
++      'take-20260907-100000',
++    );
++    const before = playedTake();
++    expect(before).toEqual([{ audio: 'take-20260907-100000', at: 14200, duration: 24000 - 800, read: 800 }]);
++    convertSong(root, 'creek');
++    expect(readBack()).toEqual(before);
++    // The other take starts 1000 samples after the chosen one, so the same
++    // edit reads it from 800 samples before the comp starts, and it sits
++    // 200 samples in.
++    const comp = readFileSync(join(root, 'songs/creek.field/comps/keys-1.yaml'), 'utf8');
++    expect(comp).toContain(`  - audio: take-20260907-100500\n    at: ${200 * 14700}\n    duration: ${24000 * 14700}\n`);
++  });
++
++  it("anchors a take's part to its bar only where it starts on the entry's bar", async () => {
++    await recordedSong(
++      ['at: [2]'],
++      [
++        { asset: 'take-20260907-100000', lines: takeRow(200, 200, '2026-09-07T10:00:00.000-04:00') },
++        { asset: 'take-20260907-100500', lines: takeRow(4800, 200, '2026-09-07T10:05:00.000-04:00') },
++      ],
++      'take-20260907-100000',
++    );
++    convertSong(root, 'creek');
++    const part = () => readFileSync(join(root, 'songs/creek.field/tracks/keys/parts/keys-1.yaml'), 'utf8');
++    expect(part()).toMatch(/^source: s1\ncomp: keys-1\nanchor: bar\nbar: \[2\]\nat: /);
++    expect(readBack()).toEqual([{ audio: 'take-20260907-100000', at: 96000, duration: 24000, read: 0 }]);
++  });
++
++  it("anchors a take heard off its entry's bar to its time, where field-cli plays it", async () => {
++    await recordedSong(
++      ['at: [2]'],
++      [{ asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') }],
++      'take-20260907-100000',
++    );
++    const before = playedTake();
++    expect(before).toEqual([{ audio: 'take-20260907-100000', at: 96000 + 4600, duration: 24000, read: 0 }]);
++    convertSong(root, 'creek');
++    expect(readFileSync(join(root, 'songs/creek.field/tracks/keys/parts/keys-1.yaml'), 'utf8')).not.toContain('anchor');
++    expect(readBack()).toEqual(before);
++  });
++
++  it('keeps the silence a slip past the source offset puts before a chosen take', async () => {
++    await recordedSong(
++      ['anchor: absolute', 'at: 9600', 'slip: 300'],
++      [{ asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') }],
++      'take-20260907-100000',
++    );
++    const before = playedTake();
++    expect(before).toEqual([{ audio: 'take-20260907-100000', at: 14200, duration: 24300, read: -300 }]);
++    convertSong(root, 'creek');
++    // The same sound, read back with the silence before it left out.
++    expect(readBack()).toEqual([{ audio: 'take-20260907-100000', at: 14500, duration: 24000, read: 0 }]);
++  });
++
++  it("keeps how each take was monitored and where it started in bars in the take's record", async () => {
++    await recordedSong(
++      ['anchor: absolute', 'at: 9600'],
++      [
++        {
++          asset: 'take-20260907-100000',
++          lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00', [
++            'musical_position: [1, 2]',
++            'monitoring: apollo-direct',
++            'console_preset: vocal-tracking',
++          ]),
++        },
++      ],
++      'take-20260907-100000',
++    );
++    convertSong(root, 'creek');
++    const record = parse(readFileSync(join(root, 'songs/creek.field/audio/take-20260907-100000/audio.yaml'), 'utf8'));
++    expect(record).toMatchObject({ musical_position: [1, 2], monitoring: 'apollo-direct', console_preset: 'vocal-tracking' });
++  });
++
++  it('refuses takes with none chosen, which a pick has nothing to play', async () => {
++    await recordedSong(
++      ['anchor: absolute', 'at: 9600'],
++      [{ asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') }],
++    );
++    const project = loadProject(root);
++    expect(() => packageFiles(project, project.songs.find((s) => s.name === 'creek')!)).toThrow(/has takes but none chosen/);
++    expect(() => convertSong(root, 'creek')).toThrow(/has errors/);
++    expect(existsSync(join(root, 'songs/creek/audio/keys/takes.yaml'))).toBe(true);
++  });
++
+   it("writes a cable as the app's send and one receive for each lane that plays the sender, and reads it back", async () => {
+     await source('riff', 48000, (i) => Math.sin(i / 20) * 0.5);
+     createTrack(root, 'creek', 'keys');
+diff --git a/src/package/write.ts b/src/package/write.ts
+index dc5ac498..8b386247 100644
+--- a/src/package/write.ts
++++ b/src/package/write.ts
+@@ -24,6 +24,9 @@ export interface PackageFiles {
+   version: number;
+   // Package-relative paths to their text.
+   files: Map<string, string>;
++  // Files the song's own layout keeps that the package holds another way,
++  // such as a record entry's takes.yaml, whose takes become the app's.
++  drop: string[];
+ }
+ 
+ // Keys whose maps and lists the app writes on one line.
+@@ -120,6 +123,7 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+   const problems: string[] = [];
+   const refuse = (where: string, what: string) => problems.push(`${where}: ${what}`);
+   const files = new Map<string, string>();
++  const drop: string[] = [];
+   let version = VERSION;
+   const projectRate = project.manifest?.data.sample_rate ?? 48000;
+   const songRate = song.song?.data.rate ?? projectRate;
+@@ -311,8 +315,114 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+         );
+         return;
+       }
++      // A record entry's takes are the app's takes, in one comp whose pick
++      // plays the chosen one, as the app keeps a lane's takes
++      // (song-packages.md §9.2). The part plays what field-cli plays: the
++      // chosen take from where it was heard, never before the song's
++      // start, read from the entry's source offset less its slip, for
++      // the window's length or to the take's end. The entry's edit moves
++      // every take alike, so each sits in the comp where it would play if
++      // it were chosen. An entry with no takes plays nothing, and a
++      // package's track records without one, so it has nothing to write.
++      if (entry.record !== undefined) {
++        if (track.instrument !== undefined) return refuse(what, "records MIDI, which Field doesn't write yet");
++        if (isOutput) return refuse(what, 'records on the output, where a package places only tracks — record onto a track of its own');
++        if (entry.pan !== 0) return refuse(what, "pans inside its track, which a package can't hold");
++        const node = generatorName(entry, track.name);
++        const record = song.recordTakes.get(node)?.data;
++        drop.push(`audio/${node}/takes.yaml`);
++        const rows = record?.takes ?? [];
++        if (rows.length === 0) return;
++        const chosen = rows.find((t) => t.asset === record!.chosen);
++        if (chosen === undefined) return refuse(what, `has takes but none chosen, and a pick plays one — field choose ${song.name}/${node} --take <name> first`);
++        const toSamples = (t: number) => (entry.anchor === 'absolute' ? t : tempoMap.ticksToSamples(t));
++        const start = toSamples(entry.at);
++        const flicks = (samples: number) => flicksOf(samples, rate);
++        // Where each take sounds: the window start plus its start less the
++        // latency it was captured behind, as field-cli places a take.
++        const heard = (row: (typeof rows)[number]) => start + row.started_at_samples - row.latency;
++        const at = Math.max(0, heard(chosen));
++        const takes: { row: (typeof rows)[number]; asset: Asset; fileRate: number; read: number }[] = [];
++        for (const row of rows) {
++          const asset = assets.get(row.asset);
++          if (asset === undefined) return refuse(what, `has the take "${row.asset}", which isn't in the song's ledger`);
++          if (fileFrom(asset) === undefined) return refuse(what, `has the take ${asset.file}, outside audio/, where the package keeps audio`);
++          if (asset.frames === undefined) return refuse(what, `has the take ${asset.file}, whose length isn't in the ledger`);
++          // The sample of the take's own file that plays where the part
++          // starts, which is before the file's first sample when the
++          // entry slips it later than that.
++          const fileRate = asset.sample_rate ?? rate;
++          const read = entry.source_offset - entry.slip + Math.round(((at - heard(row)) * fileRate) / rate);
++          takes.push({ row, asset, fileRate, read });
++        }
++        const inputs = takes.map(({ asset, fileRate, read }) => {
++          const frames = asset.frames!;
++          return read >= 0
++            ? { audio: asset.name, ...(read !== 0 ? { source_offset: read } : {}), duration: flicksOf(Math.max(0, frames - read), fileRate) }
++            : { audio: asset.name, at: flicksOf(-read, fileRate), duration: flicksOf(frames, fileRate) };
++        });
++        for (const { row, asset } of takes) {
++          if (written.has(asset.name)) continue;
++          written.add(asset.name);
++          files.set(
++            `audio/${asset.name}/audio.yaml`,
++            yamlText({
++              type: 'take',
++              recording: 'punch',
++              file: posix.relative(`audio/${asset.name}`, asset.file),
++              track: track.name,
++              started: { source: 's1', at: flicks(heard(row)) },
++              latency: row.latency,
++              ...('device' in row ? { device: row.device, input: row.input } : {}),
++              // What field-cli recorded of the take that the app has no
++              // key for, kept here once its takes file is gone.
++              ...(row.musical_position !== undefined ? { musical_position: row.musical_position } : {}),
++              ...('monitoring' in row && row.monitoring !== undefined ? { monitoring: row.monitoring } : {}),
++              ...('console_preset' in row && row.console_preset !== undefined ? { console_preset: row.console_preset } : {}),
++              recorded_at: row.recorded_at,
++              sha256: asset.sha256,
++              bytes: asset.bytes,
++              ...(asset.sample_rate !== undefined
++                ? { sample_rate: asset.sample_rate, bit_depth: asset.bit_depth, channels: asset.channels, frames: asset.frames }
++                : {}),
++            }),
++          );
++        }
++        const picked = takes.find((t) => t.row === chosen)!;
++        const length =
++          entry.duration !== undefined
++            ? toSamples(entry.at + entry.duration) - start
++            : Math.max(0, Math.round(((picked.asset.frames! - picked.read) * rate) / picked.fileRate));
++        if (length <= 0) return;
++        for (const other of placed) {
++          if (at < other.end && other.start < at + length) {
++            return refuse(what, `overlaps ${other.what}, and a package plays one placement where two meet`);
++          }
++        }
++        placed.push({ start: at, end: at + length, what: `input ${i + 1}` });
++        const id = claim(`${track.name}-${i + 1}`);
++        files.set(`comps/${id}.yaml`, yamlText({ inputs, picks: [{ from: 0, to: flicks(length), audio: chosen.asset }] }));
++        files.set(
++          `${folder}/parts/${id}.yaml`,
++          yamlText({
++            source: 's1',
++            comp: id,
++            // Only a part that starts on its entry's tick can keep to its
++            // bar, which counts whole ticks; one heard off the grid keeps
++            // its time, as the app anchors a recording (§9.8).
++            ...(entry.anchor === 'musical' && at === start ? { anchor: 'bar', bar: musicalPosition(meterMap, entry.at) } : {}),
++            ...(at !== 0 ? { at: flicks(at) } : {}),
++            duration: flicks(length),
++            ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
++            ...(entry.mute ? { muted: true } : {}),
++            ...(entry.fade_in !== 0 ? { fade_in: entry.fade_in } : {}),
++            ...(entry.fade_out !== 0 ? { fade_out: entry.fade_out } : {}),
++            raised: { at: new Date(i).toISOString() },
++          }),
++        );
++        return;
++      }
+       if (entry.audio === undefined) {
+-        if (entry.record !== undefined) return refuse(what, "is a record: entry, which Field doesn't write yet");
+         return refuse(what, `plays ${entryKind(entry)}, which Field doesn't write yet`);
+       }
+       const asset = assets.get(entry.audio);
+@@ -437,7 +547,7 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+   if (problems.length > 0) throw new Unwritable(problems.join('\n'));
+   files.set('song.yaml', files.get('song.yaml')!.replace(`version: ${VERSION}`, `version: ${version}`));
+   files.set('app.yaml', yamlText({ version }));
+-  return { version, files };
++  return { version, files, drop };
+ }
+ 
+ // An import's audio.yaml, for a file of the ledger's shape.
