@@ -347,7 +347,7 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
   }
   const order = additions.length > 1 ||
     additions.some((a) => a.data['type'] === 'removal' || a.data['replaces'] !== undefined || (fraction(a.data['speed']) ?? 1) !== 1)
-    ? timeOrder(at, additions, songRate, { tempo, meter }, kept, warn)
+    ? timeOrder(at, additions, songRate, { tempo, meter }, kept, songFile['length'], warn)
     : undefined;
   const songTime =
     kept ??
@@ -1383,6 +1383,7 @@ function timeOrder(
   songRate: number,
   first: { tempo: number; meter: { numerator: number; denominator: number } },
   kept: SongTime | undefined,
+  length: unknown,
   warn: Report,
 ): SongOrder {
   // Before the order exists, a notes part's length counts at the slowest
@@ -1427,6 +1428,27 @@ function timeOrder(
   for (const id of yamlNames(at('markers'))) {
     const start = map(readYaml(at(`markers/${id}.yaml`))?.['start']);
     reach(str(start['source']) ?? 's1', int(start['position']));
+  }
+  // field-cli's own `length` reaches as far as the song does, so a tempo
+  // or meter change past the end of what's placed still plays, and the
+  // song keeps the time it was written with. The song's end is counted
+  // through its time as if each range with no end played on, then found
+  // on the source that plays there.
+  if (length !== undefined) {
+    const open = 1n << 50n;
+    const probe = songOrder(records, (onSource) => {
+      const end = extent.get(onSource);
+      return end !== undefined && end > open ? end : open;
+    });
+    const time = kept ?? songTimeOf(probe, first, () => {});
+    try {
+      const ticks = int(length) ?? (Array.isArray(length) ? new MeterMap(time.meter).spanTicks(0, length as number[]) : undefined);
+      const end = ticks !== undefined && ticks > 0 ? Math.round(new TempoMap(time.tempo, FLICKS_PER_SECOND).ticksToSamples(ticks)) : undefined;
+      const there = end !== undefined ? probe.sourcePositionAt(BigInt(end) - 1n) : undefined;
+      if (there !== undefined) reach(there.source, Number(there.position) + 1);
+    } catch {
+      // A length the song's time can't count says nothing of its end.
+    }
   }
   const order = songOrder(records, (onSource) => extent.get(onSource));
   return order;

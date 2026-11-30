@@ -16,6 +16,7 @@ import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { withTakes } from '../graph/graph.js';
 import { loadProject } from '../model/project.js';
+import { compactSong, writeCompactSong } from '../testing/compact-song.js';
 import { TempoMap } from '../time/tempo.js';
 import type { Track } from '../schema/index.js';
 import { stableSongId } from './write.js';
@@ -1155,6 +1156,32 @@ describe('field song convert', () => {
       }
       expect(worst).toBeLessThan(1e-6);
     });
+  });
+});
+
+// A song written as a package and read back, through the writer the tests
+// write their songs with, as brook beside the old layout's creek.
+describe('a written package, read back', () => {
+  const brook = () => loadProject(root).songs.find((s) => s.name === 'brook')!;
+
+  it("keeps a meter change past the end of what's placed, out to the song's length", () => {
+    // 4/4 for 8 bars, then 3/4, and nothing placed: 12 bars end 4 bars of
+    // 3/4 after the change.
+    const texts = {
+      song: [
+        'length: [12]',
+        'time:',
+        '  tempo:',
+        '    - { at: 0, bpm: 120 }',
+        '  meter:',
+        '    - { at: 0, numerator: 4, denominator: 4 }',
+        '    - { at: 30720, numerator: 3, denominator: 4 }',
+      ],
+    };
+    writeCompactSong(root, 'brook', texts);
+    expect(brook().time).toEqual(compactSong(root, 'brook', texts).song.time);
+    expect(brook().song?.data.length).toBe(30720 + 4 * 3 * 960);
+    expect(loadProject(root).diagnostics.filter((d) => d.file.startsWith('songs/brook'))).toEqual([]);
   });
 });
 
