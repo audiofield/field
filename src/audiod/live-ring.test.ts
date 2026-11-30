@@ -5,11 +5,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { scaffoldSong, createTrack } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { init } from '../commands/init.js';
 import { compileSession } from '../graph/live.js';
 import { writeWavFloat32 } from '../audio/wav.js';
 import { nrtScore, oscBundle, oscMessage, routeSynthDef, synthDefFile } from '../sc/voice/synthdef.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 import { removeTempProject } from '../testing/temp.js';
 import { AudiodClient, daemonBinary } from './client.js';
 
@@ -46,14 +47,8 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // shape an input window goes on.
 function scaffold(root: string): void {
   init({ dir: root, name: 'live-ring' });
-  scaffoldSong(root, 'monitor');
-  createTrack(root, 'monitor', 'voice');
-  writeFileSync(join(root, 'songs/monitor/tracks/voice.yaml'), 'name: voice\ninputs: []\n');
-  writeFileSync(join(root, 'songs/monitor/tracks/master.yaml'), 'name: master\ninputs:\n  - track: voice\n');
-  writeFileSync(
-    join(root, 'songs/monitor/song.yaml'),
-    'name: monitor\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: 0\n      numerator: 4\n      denominator: 4\nlength: [1]\n',
-  );
+  createSong(root, 'monitor');
+  writeCompactSong(root, 'monitor', { song: ['length: [1]'], tracks: { voice: 'inputs: []\n' } });
 }
 
 describe.skipIf(!binary || process.platform === 'win32')('the live input ring (live-supercollider.md chunk 2)', () => {

@@ -16,6 +16,7 @@ import { daemonBinary } from '../audiod/client.js';
 import { pluginInfoSchema, type PluginInfo } from './plugins.js';
 import { renderInsertChain } from './render-daemon.js';
 import { writeWavFloat32 } from './wav.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 import { removeTempProject } from '../testing/temp.js';
 
 const binary = (() => {
@@ -367,15 +368,42 @@ describe.skipIf(!binary || !haveFixture)('hosted chains live (plugin-hosting.md 
     process.env['FIELD_PLUGIN_PATH'] = fixtureDir!;
     fixture ??= scanFixture();
     const { init } = await import('../commands/init.js');
-    const { scaffoldSong } = await import('../commands/create.js');
+    const { createSong } = await import('../commands/create.js');
     init({ dir: root, name: 'test-album' });
-    scaffoldSong(root, 'opener');
-    // A tempo change mid-content, so segment boundaries land inside
-    // blocks on both render paths — the identity decision 13 is about.
-    writeFileSync(
-      join(root, 'songs/opener/song.yaml'),
-      [
-        'name: opener',
+    createSong(root, 'opener');
+    const tone = Float32Array.from({ length: 4800 }, (_, i) =>
+      0.4 * Math.sin((2 * Math.PI * 220 * i) / RATE),
+    );
+    writeWavFloat32(join(root, 'tone.wav'), RATE, [tone, tone]);
+    const { importAsset } = await import('../commands/import.js');
+    await importAsset(root, 'opener', join(root, 'tone.wav'), 'tone');
+    // The full chain surface in one insert: natural-unit gain, the
+    // playhead-reading gate, real exhibited latency, a declared tail.
+    lead = [
+      'inserts:',
+      '  - plugin: Field Fixture',
+      `    vst3: ${fixture.identifier}`,
+      `    version: ${fixture.version}`,
+      '    latency: 128',
+      '    tail: 0.01',
+      '    params:',
+      '      Gain: 6',
+      '      Beat Gate: 1',
+      '      Latency: 128',
+      'inputs:',
+      '  - audio: tone',
+    ];
+    opener();
+  });
+
+  // The lead's text, which a test may replace before it writes the song.
+  let lead!: string[];
+  // Writes the opener: the lead, under the main given or one placing it,
+  // and a tempo change mid-content, so segment boundaries land inside
+  // blocks on both render paths — the identity decision 13 is about.
+  const opener = (master?: string[]) =>
+    writeCompactSong(root, 'opener', {
+      song: [
         'time:',
         '  tempo:',
         '    - at: 0',
@@ -386,41 +414,9 @@ describe.skipIf(!binary || !haveFixture)('hosted chains live (plugin-hosting.md 
         '    - at: 0',
         '      numerator: 4',
         '      denominator: 4',
-        '',
-      ].join('\n'),
-    );
-    const tone = Float32Array.from({ length: 4800 }, (_, i) =>
-      0.4 * Math.sin((2 * Math.PI * 220 * i) / RATE),
-    );
-    writeWavFloat32(join(root, 'tone.wav'), RATE, [tone, tone]);
-    const { importAsset } = await import('../commands/import.js');
-    await importAsset(root, 'opener', join(root, 'tone.wav'), 'tone');
-    // The full chain surface in one insert: natural-unit gain, the
-    // playhead-reading gate, real exhibited latency, a declared tail.
-    writeFileSync(
-      join(root, 'songs/opener/tracks/lead.yaml'),
-      [
-        'name: lead',
-        'inserts:',
-        '  - plugin: Field Fixture',
-        `    vst3: ${fixture.identifier}`,
-        `    version: ${fixture.version}`,
-        '    latency: 128',
-        '    tail: 0.01',
-        '    params:',
-        '      Gain: 6',
-        '      Beat Gate: 1',
-        '      Latency: 128',
-        'inputs:',
-        '  - audio: tone',
-        '',
-      ].join('\n'),
-    );
-    writeFileSync(
-      join(root, 'songs/opener/tracks/master.yaml'),
-      'name: master\ninputs:\n  - track: lead\n',
-    );
-  });
+      ],
+      tracks: { lead, ...(master !== undefined ? { master } : {}) },
+    });
 
   afterEach(async () => {
     await removeTempProject(root);
@@ -483,23 +479,18 @@ describe.skipIf(!binary || !haveFixture)('hosted chains live (plugin-hosting.md 
     // latency plugin there exercises primeOutput plus the pending
     // drain: the load consumes the latency window off the callback,
     // and the rendered bytes must still equal the offline stem.
-    writeFileSync(
-      join(root, 'songs/opener/tracks/master.yaml'),
-      [
-        'name: master',
-        'inserts:',
-        '  - plugin: Field Fixture',
-        `    vst3: ${fixture.identifier}`,
-        `    version: ${fixture.version}`,
-        '    latency: 96',
-        '    params:',
-        '      Gain: 3',
-        '      Latency: 96',
-        'inputs:',
-        '  - track: lead',
-        '',
-      ].join('\n'),
-    );
+    opener([
+      'inserts:',
+      '  - plugin: Field Fixture',
+      `    vst3: ${fixture.identifier}`,
+      `    version: ${fixture.version}`,
+      '    latency: 96',
+      '    params:',
+      '      Gain: 3',
+      '      Latency: 96',
+      'inputs:',
+      '  - track: lead',
+    ]);
     const { compileSession } = await import('../graph/live.js');
     const { execFile } = await import('node:child_process');
     const { promisify } = await import('node:util');
@@ -609,19 +600,8 @@ describe.skipIf(!binary || !haveFixture)('hosted chains live (plugin-hosting.md 
           failed: [],
         }),
       );
-      writeFileSync(
-        join(root, 'songs/opener/tracks/lead.yaml'),
-        [
-          'name: lead',
-          'inserts:',
-          '  - plugin: Field Fixture',
-          '    au: aufx/Ffx1/Fldf',
-          '    version: 1.0.0',
-          'inputs:',
-          '  - audio: tone',
-          '',
-        ].join('\n'),
-      );
+      lead = ['inserts:', '  - plugin: Field Fixture', '    au: aufx/Ffx1/Fldf', '    version: 1.0.0', 'inputs:', '  - audio: tone'];
+      opener();
       const { AudiodClient } = await import('../audiod/client.js');
       const { compileSession } = await import('../graph/live.js');
       const compiled = await compileSession(root, 'opener', { loop: true });
@@ -658,21 +638,17 @@ describe.skipIf(!binary || !haveFixture)('hosted chains live (plugin-hosting.md 
     // Declared 0, exhibited 64: the refusal fires after prepareToPlay
     // on the load thread, which is also the constructor-throw teardown
     // path — a clean load error must stay a clean load error.
-    writeFileSync(
-      join(root, 'songs/opener/tracks/lead.yaml'),
-      [
-        'name: lead',
-        'inserts:',
-        '  - plugin: Field Fixture',
-        `    vst3: ${fixture.identifier}`,
-        `    version: ${fixture.version}`,
-        '    params:',
-        '      Latency: 64',
-        'inputs:',
-        '  - audio: tone',
-        '',
-      ].join('\n'),
-    );
+    lead = [
+      'inserts:',
+      '  - plugin: Field Fixture',
+      `    vst3: ${fixture.identifier}`,
+      `    version: ${fixture.version}`,
+      '    params:',
+      '      Latency: 64',
+      'inputs:',
+      '  - audio: tone',
+    ];
+    opener();
     const { compileSession } = await import('../graph/live.js');
     const { execFile } = await import('node:child_process');
     const { promisify } = await import('node:util');

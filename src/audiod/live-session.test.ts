@@ -6,13 +6,14 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels } from '../commands/build.js';
-import { scaffoldSong, createTrack } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { compileSession, convertedLength, diffSessions } from '../graph/live.js';
 import { watchLiveSession } from '../commands/watch-live.js';
 import { AudiodClient, daemonBinary } from './client.js';
 import { sessionInsertSchema, type Session } from './session.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 import { removeTempProject } from '../testing/temp.js';
 
 // Chunk 2's definition of correct (realtime.md decision 3 at graph
@@ -32,12 +33,95 @@ const binary = (() => {
 
 const execFileAsync = promisify(execFile);
 
+// The opener's texts: voice and wash, and the main placing voice twice
+// and wash once. A test that edits one between compiles writes the song
+// again with the edited text.
+const VOICE = [
+  'sends:',
+  '  wash:',
+  '    gain_db: -12',
+  '    tap: pre',
+  'inserts:',
+  '  - effect: eq',
+  '    normalize: false',
+  '    bands:',
+  '      - type: bell',
+  '        frequency: 900',
+  '        gain_db: 3',
+  '        bandwidth: 1.5',
+  // A limiter on a child: its stream lag must not shift the summed
+  // timeline (the comp_delay double-compensation Codex caught).
+  '  - effect: limit',
+  '    ceiling_db: -2',
+  '    lookahead_ms: 3',
+  '    release_ms: 60',
+  'inputs:',
+  '  - audio: tone',
+  '    anchor: absolute',
+  '    at: 0',
+  '',
+].join('\n');
+const WASH = [
+  'inserts:',
+  '  - effect: freeverb',
+  '    mix: 0.5',
+  '    decay: 0.4',
+  '    predelay_ms: 5',
+  '    damping: 0.4',
+  'inputs:',
+  '  - receive: wash',
+  '',
+].join('\n');
+const MAIN = [
+  'inserts:',
+  '  - effect: limit',
+  '    ceiling_db: -1',
+  '    lookahead_ms: 5',
+  '    release_ms: 80',
+  'inputs:',
+  '  - track: voice',
+  '    anchor: absolute',
+  '    at: 0',
+  '    fade_in: 480',
+  '  - track: voice',
+  '    anchor: absolute',
+  '    at: 30000',
+  '    gain_db: -6',
+  '    pan: 0.4',
+  '    fade_out: 960',
+  '  - track: wash',
+  '    anchor: absolute',
+  '    at: 0',
+  '',
+].join('\n');
+// A declared extent, unlooped: the one pass the golden compares.
+const SONG = 'length: 72000\n';
+
+function opener(root: string, texts: { voice?: string; master?: string; song?: string } = {}): void {
+  writeCompactSong(root, 'opener', {
+    song: texts.song ?? SONG,
+    tracks: { voice: texts.voice ?? VOICE, wash: WASH, master: texts.master ?? MAIN },
+  });
+}
+
+// A song whose main plays `tone` through the chain the lines spell. The
+// tone sits on a track of its own, which the main places: a package
+// places audio on a track, never on its output.
+function toneUnder(root: string, chain: string[]): void {
+  writeCompactSong(root, 'opener', {
+    tracks: {
+      tone: ['inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0'],
+      master: [...(chain.length > 0 ? ['inserts:', ...chain] : []), 'inputs:', '  - track: tone', '    anchor: absolute', '    at: 0'],
+    },
+  });
+}
+
 // A project exercising the window and chain surface: a placed track
 // (twice, with pan and fades), a file clip, a pre-tap cable, and a
 // main chain of all three effects within the live limiter's horizon.
 async function scaffold(root: string): Promise<void> {
   init({ dir: root, name: 'live-golden' });
-  scaffoldSong(root, 'opener');
+  createSong(root, 'opener');
 
   const tone = join(tmpdir(), `live-tone-${process.pid}.wav`);
   const frames = 24000;
@@ -51,95 +135,7 @@ async function scaffold(root: string): Promise<void> {
   await importAsset(root, 'opener', tone, 'tone');
   rmSync(tone);
 
-  createTrack(root, 'opener', 'voice');
-  writeFileSync(
-    join(root, 'songs/opener/tracks/voice.yaml'),
-    [
-      'name: voice',
-      'sends:',
-      '  wash:',
-      '    gain_db: -12',
-      '    tap: pre',
-      'inserts:',
-      '  - effect: eq',
-      '    normalize: false',
-      '    bands:',
-      '      - type: bell',
-      '        frequency: 900',
-      '        gain_db: 3',
-      '        bandwidth: 1.5',
-      // A limiter on a child: its stream lag must not shift the summed
-      // timeline (the comp_delay double-compensation Codex caught).
-      '  - effect: limit',
-      '    ceiling_db: -2',
-      '    lookahead_ms: 3',
-      '    release_ms: 60',
-      'inputs:',
-      '  - audio: tone',
-      '    anchor: absolute',
-      '    at: 0',
-      '',
-    ].join('\n'),
-  );
-  createTrack(root, 'opener', 'wash');
-  writeFileSync(
-    join(root, 'songs/opener/tracks/wash.yaml'),
-    [
-      'name: wash',
-      'inserts:',
-      '  - effect: freeverb',
-      '    mix: 0.5',
-      '    decay: 0.4',
-      '    predelay_ms: 5',
-      '    damping: 0.4',
-      'inputs:',
-      '  - receive: wash',
-      '',
-    ].join('\n'),
-  );
-  writeFileSync(
-    join(root, 'songs/opener/tracks/master.yaml'),
-    [
-      'name: master',
-      'inserts:',
-      '  - effect: limit',
-      '    ceiling_db: -1',
-      '    lookahead_ms: 5',
-      '    release_ms: 80',
-      'inputs:',
-      '  - track: voice',
-      '    anchor: absolute',
-      '    at: 0',
-      '    fade_in: 480',
-      '  - track: voice',
-      '    anchor: absolute',
-      '    at: 30000',
-      '    gain_db: -6',
-      '    pan: 0.4',
-      '    fade_out: 960',
-      '  - track: wash',
-      '    anchor: absolute',
-      '    at: 0',
-      '',
-    ].join('\n'),
-  );
-  // A declared extent, unlooped: the one pass the golden compares.
-  writeFileSync(
-    join(root, 'songs/opener/song.yaml'),
-    [
-      'name: opener',
-      'time:',
-      '  tempo:',
-      '    - at: 0',
-      '      bpm: 120',
-      '  meter:',
-      '    - at: 0',
-      '      numerator: 4',
-      '      denominator: 4',
-      'length: 72000',
-      '',
-    ].join('\n'),
-  );
+  opener(root);
 }
 
 function wavData(path: string): Buffer {
@@ -218,9 +214,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     await scaffold(root);
     const { session: before } = await compileSession(root, 'opener');
 
-    const mainPath = join(root, 'songs/opener/tracks/master.yaml');
-    const mainYaml = readFileSync(mainPath, 'utf8');
-    writeFileSync(mainPath, mainYaml.replace('gain_db: -6', 'gain_db: -12'));
+    opener(root, { master: MAIN.replace('gain_db: -6', 'gain_db: -12') });
     const { session: gained } = await compileSession(root, 'opener');
     const rampEdit = diffSessions(before, gained);
     expect(rampEdit).toEqual({
@@ -228,25 +222,23 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
       ramps: [{ track: 'master', input: 2, gain_db: -12 }],
     });
 
-    writeFileSync(mainPath, mainYaml.replace('at: 30000', 'at: 36000'));
+    opener(root, { master: MAIN.replace('at: 30000', 'at: 36000') });
     const { session: moved } = await compileSession(root, 'opener');
     expect(diffSessions(before, moved)).toEqual({ kind: 'swap' });
-    writeFileSync(mainPath, mainYaml);
+    opener(root);
 
     // An edited chain is structural even when the edited field is
     // spelled gain_db — an eq band's gain is not the mixer surface
     // (minjudd's finding: a name-keyed mask classified this `same` and
     // the edit never reached the daemon in either direction).
-    const voicePath = join(root, 'songs/opener/tracks/voice.yaml');
-    const voiceYaml = readFileSync(voicePath, 'utf8');
-    writeFileSync(voicePath, voiceYaml.replace('gain_db: 3', 'gain_db: 6'));
+    opener(root, { voice: VOICE.replace('gain_db: 3', 'gain_db: 6') });
     const { session: chained } = await compileSession(root, 'opener');
     expect(diffSessions(before, chained)).toEqual({ kind: 'swap' });
 
     // A window gain on a non-output track swaps too: children bake
     // their gains into buffers pre-rendered at load, so a ramp there
     // would report success and change nothing (Codex's finding).
-    writeFileSync(voicePath, voiceYaml.replace('    at: 0', '    at: 0\n    gain_db: -3'));
+    opener(root, { voice: VOICE.replace('    at: 0', '    at: 0\n    gain_db: -3') });
     const { session: childGained } = await compileSession(root, 'opener');
     expect(diffSessions(before, childGained)).toEqual({ kind: 'swap' });
 
@@ -269,11 +261,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
       // retires. The edit is real (a moved placement, minjudd's
       // finding): a copy of the playing session would pass these
       // assertions even if loadSession ignored its argument.
-      const mainPath = join(root, 'songs/opener/tracks/master.yaml');
-      writeFileSync(
-        mainPath,
-        readFileSync(mainPath, 'utf8').replace('at: 30000', 'at: 36000'),
-      );
+      opener(root, { master: MAIN.replace('at: 30000', 'at: 36000') });
       const { session: swapped } = await compileSession(root, 'opener');
       expect(diffSessions(session, swapped)).toEqual({ kind: 'swap' });
       await client.session(swapped);
@@ -303,14 +291,11 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
 
   it('the authored loop is the fold; the transport loop is the flag; the extent is finite', async () => {
     await scaffold(root);
-    const songPath = join(root, 'songs/opener/song.yaml');
-    const songYaml = readFileSync(songPath, 'utf8');
-
     // `loop: true` in song.yaml shapes the render — the fold, one
     // seamless pass (clip-looping.md) — and never reaches the
     // transport; repetition is the --loop flag (Codex's finding: a
     // bare play of a declared-loop song repeated forever).
-    writeFileSync(songPath, songYaml.replace('length: 72000', 'length: 72000\nloop: true'));
+    opener(root, { song: `${SONG}loop: true\n` });
     const declared = await compileSession(root, 'opener');
     expect(declared.session.loop).toBeUndefined();
     expect(declared.session.length_samples).toBe(1_800_000);
@@ -321,7 +306,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     // natural length — content end plus chain growth, where the
     // artifact ends — instead of playing silence forever (Codex's
     // finding).
-    writeFileSync(songPath, songYaml.replace('length: 72000\n', ''));
+    opener(root, { song: '' });
     const natural = await compileSession(root, 'opener');
     expect(natural.session.length_samples).toBeGreaterThanOrEqual(54000);
   });
@@ -336,7 +321,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     // sample n as sample n — the alignment cursor's review asked
     // after, pinned here by the bytes.
     init({ dir: root, name: 'plate-golden' });
-    scaffoldSong(root, 'opener');
+    createSong(root, 'opener');
     const tone = join(tmpdir(), `plate-tone-${process.pid}.wav`);
     const frames = 24000;
     const mono = new Float32Array(frames);
@@ -344,24 +329,14 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     writeWavFloat32(tone, 48000, [mono, mono]);
     await importAsset(root, 'opener', tone, 'tone');
     rmSync(tone);
-    writeFileSync(
-      join(root, 'songs/opener/tracks/master.yaml'),
-      [
-        'name: master',
-        'inserts:',
-        '  - effect: limit',
-        '  - effect: plate',
-        '    decay: 1.5',
-        '    mix: 0.4',
-        '    predelay_ms: 12',
-        '    modulation: 0.3',
-        'inputs:',
-        '  - audio: tone',
-        '    anchor: absolute',
-        '    at: 0',
-        '',
-      ].join('\n'),
-    );
+    toneUnder(root, [
+      '  - effect: limit',
+      '  - effect: plate',
+      '    decay: 1.5',
+      '    mix: 0.4',
+      '    predelay_ms: 12',
+      '    modulation: 0.3',
+    ]);
 
     const { session } = await compileSession(root, 'opener');
     expect(session.tracks.find((t) => t.name === 'master')!.chain[1]).toMatchObject({
@@ -371,11 +346,9 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     // The session parse mirrors the authoring floor and cap that the
     // tail arithmetic rests on (cursor's finding): a plate the
     // authoring schema would refuse must not reach the engine.
-    expect(sessionInsertSchema.safeParse({ ...session.tracks[0]!.chain[1], decay: 0.5 }).success)
-      .toBe(false);
-    expect(
-      sessionInsertSchema.safeParse({ ...session.tracks[0]!.chain[1], diffusion: 0.99 }).success,
-    ).toBe(false);
+    const plate = session.tracks.find((t) => t.name === 'master')!.chain[1];
+    expect(sessionInsertSchema.safeParse({ ...plate, decay: 0.5 }).success).toBe(false);
+    expect(sessionInsertSchema.safeParse({ ...plate, diffusion: 0.99 }).success).toBe(false);
     const sessionPath = join(root, 'session.json');
     writeFileSync(sessionPath, JSON.stringify(session));
     const livePath = join(root, 'live.wav');
@@ -391,7 +364,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     // on their own detuned LFOs, all phase-locked to the unwrapped
     // clock, so blocked and whole-buffer renders agree byte for byte.
     init({ dir: root, name: 'hall-golden' });
-    scaffoldSong(root, 'opener');
+    createSong(root, 'opener');
     const tone = join(tmpdir(), `hall-tone-${process.pid}.wav`);
     const frames = 24000;
     const mono = new Float32Array(frames);
@@ -399,26 +372,16 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     writeWavFloat32(tone, 48000, [mono, mono]);
     await importAsset(root, 'opener', tone, 'tone');
     rmSync(tone);
-    writeFileSync(
-      join(root, 'songs/opener/tracks/master.yaml'),
-      [
-        'name: master',
-        'inserts:',
-        '  - effect: hall',
-        '    decay: 1.5',
-        '    decay_low: 1.3',
-        '    decay_high: 0.4',
-        '    size: 0.8',
-        '    mix: 0.4',
-        '    predelay_ms: 12',
-        '    modulation: 0.3',
-        'inputs:',
-        '  - audio: tone',
-        '    anchor: absolute',
-        '    at: 0',
-        '',
-      ].join('\n'),
-    );
+    toneUnder(root, [
+      '  - effect: hall',
+      '    decay: 1.5',
+      '    decay_low: 1.3',
+      '    decay_high: 0.4',
+      '    size: 0.8',
+      '    mix: 0.4',
+      '    predelay_ms: 12',
+      '    modulation: 0.3',
+    ]);
 
     const { session } = await compileSession(root, 'opener');
     const chain = session.tracks.find((t) => t.name === 'master')!.chain;
@@ -442,7 +405,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
 
   it('a cross-rate child runs live and renders byte-identically (cross-rate-live.md)', async () => {
     init({ dir: root, name: 'xrate' });
-    scaffoldSong(root, 'opener');
+    createSong(root, 'opener');
     const tone = join(tmpdir(), `xrate-tone-${process.pid}.wav`);
     const frames = 22050;
     const left = new Float32Array(frames);
@@ -454,15 +417,12 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     writeWavFloat32(tone, 44100, [left, right]);
     await importAsset(root, 'opener', tone, 'tone44', { allowMismatch: true });
     rmSync(tone);
-    createTrack(root, 'opener', 'low');
-    writeFileSync(
-      join(root, 'songs/opener/tracks/low.yaml'),
-      ['name: low', 'rate: 44100', 'inputs:', '  - audio: tone44', '    anchor: absolute', '    at: 0', ''].join('\n'),
-    );
-    writeFileSync(
-      join(root, 'songs/opener/tracks/master.yaml'),
-      ['name: master', 'inputs:', '  - track: low', '    anchor: absolute', '    at: 0', ''].join('\n'),
-    );
+    writeCompactSong(root, 'opener', {
+      tracks: {
+        low: ['rate: 44100', 'inputs:', '  - audio: tone44', '    anchor: absolute', '    at: 0'],
+        master: ['inputs:', '  - track: low', '    anchor: absolute', '    at: 0'],
+      },
+    });
 
     // Cold: the conversion is uncached, so the child evaluates live at
     // its own rate — no refusal, and no synchronous stem build inside
@@ -507,7 +467,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
 
   it('a device that cannot switch converts delivery instead of refusing', async () => {
     init({ dir: root, name: 'fortyfour', sampleRate: 44100 });
-    scaffoldSong(root, 'opener');
+    createSong(root, 'opener');
     const tone = join(tmpdir(), `ff-tone-${process.pid}.wav`);
     const frames = 22050; // half a second: the natural end arrives fast
     const mono = new Float32Array(frames);
@@ -515,10 +475,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     writeWavFloat32(tone, 44100, [mono, mono]);
     await importAsset(root, 'opener', tone, 'tone');
     rmSync(tone);
-    writeFileSync(
-      join(root, 'songs/opener/tracks/master.yaml'),
-      ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
-    );
+    toneUnder(root, []);
 
     const { session } = await compileSession(root, 'opener');
     expect(session.rate).toBe(44100);
@@ -559,7 +516,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     // pair must keep it — dropping it skips 10–20 ms on every
     // live-watch edit.
     init({ dir: root, name: 'fortyfour', sampleRate: 44100 });
-    scaffoldSong(root, 'opener');
+    createSong(root, 'opener');
     const tone = join(tmpdir(), `ff-swap-${process.pid}.wav`);
     const frames = 88200; // two seconds: room to pause mid-stream
     const mono = new Float32Array(frames);
@@ -567,10 +524,7 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
     writeWavFloat32(tone, 44100, [mono, mono]);
     await importAsset(root, 'opener', tone, 'tone');
     rmSync(tone);
-    writeFileSync(
-      join(root, 'songs/opener/tracks/master.yaml'),
-      ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
-    );
+    toneUnder(root, []);
 
     const { session } = await compileSession(root, 'opener');
     const client = await AudiodClient.connect(root, { nullOutput: true, idleSeconds: 60 });

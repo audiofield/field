@@ -1,12 +1,13 @@
 import { execFile } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { scaffoldSong, createTrack } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { init } from '../commands/init.js';
 import { compileSession } from '../graph/live.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 import { removeTempProject } from '../testing/temp.js';
 import { AudiodClient, daemonBinary } from './client.js';
 import type { ArmTrack } from './protocol.js';
@@ -31,14 +32,8 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 // window goes on.
 function scaffold(root: string): void {
   init({ dir: root, name: 'live-monitor' });
-  scaffoldSong(root, 'monitor');
-  createTrack(root, 'monitor', 'voice');
-  writeFileSync(join(root, 'songs/monitor/tracks/voice.yaml'), 'name: voice\ninputs: []\n');
-  writeFileSync(join(root, 'songs/monitor/tracks/master.yaml'), 'name: master\ninputs:\n  - track: voice\n');
-  writeFileSync(
-    join(root, 'songs/monitor/song.yaml'),
-    'name: monitor\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: 0\n      numerator: 4\n      denominator: 4\nlength: [1]\n',
-  );
+  createSong(root, 'monitor');
+  writeCompactSong(root, 'monitor', { song: ['length: [1]'], tracks: { voice: 'inputs: []\n' } });
 }
 
 describe.skipIf(!binary || process.platform === 'win32')('host monitoring (live-supercollider.md §12)', () => {

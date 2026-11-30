@@ -6,8 +6,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AudiodClient, daemonBinary } from '../../audiod/client.js';
-import { scaffoldSong, createTrack } from '../../commands/create.js';
+import { createSong } from '../../commands/create.js';
 import { init } from '../../commands/init.js';
+import { writeCompactSong } from '../../testing/compact-song.js';
 import { removeTempProject } from '../../testing/temp.js';
 import { compileSession } from '../../graph/live.js';
 import { liveInputsFor } from '../../audiod/live-inputs.js';
@@ -26,6 +27,9 @@ const binary = (() => {
   }
 })();
 
+// The track each song's output places: a voice on pad, recording.
+const BASS = ['instrument: pad', 'inputs:', '  - record:'];
+
 describe.skipIf(!binary || process.platform === 'win32')('routing armed tracks through the daemon', () => {
   let root: string;
   let fieldOut: string;
@@ -41,17 +45,14 @@ describe.skipIf(!binary || process.platform === 'win32')('routing armed tracks t
     init({ dir: root, name: 'routing' });
     writeFileSync(join(root, 'shared/instruments/pad.scd'), '// a voice\n');
     for (const song of ['creek', 'tall-grass', 'fast']) {
-      scaffoldSong(root, song);
-      createTrack(root, song, 'bass');
-      writeFileSync(join(root, `songs/${song}/tracks/bass.yaml`), 'name: bass\ninstrument: pad\ninputs:\n  - record:\n');
-      writeFileSync(join(root, `songs/${song}/tracks/master.yaml`), 'name: master\ninputs:\n  - track: bass\n');
+      createSong(root, song);
+      writeCompactSong(root, song, {
+        // A song at a rate the null device does not run at, so the daemon
+        // converts its delivery.
+        ...(song === 'fast' ? { song: 'rate: 44100\n' } : {}),
+        tracks: { bass: BASS },
+      });
     }
-    // A song at a rate the null device does not run at, so the daemon
-    // converts its delivery.
-    writeFileSync(
-      join(root, 'songs/fast/song.yaml'),
-      'name: fast\nrate: 44100\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: 0\n      numerator: 4\n      denominator: 4\n',
-    );
   });
   afterEach(async () => {
     try {
@@ -156,10 +157,9 @@ describe.skipIf(!binary || process.platform === 'win32')('routing armed tracks t
     // A stop or a pause rebuilds the idle path's chain, whose limiter then
     // withholds its lookahead again; the delay after it must hold that
     // many zeros again, or the next idle block reads past its end.
-    writeFileSync(
-      join(root, 'songs/creek/tracks/master.yaml'),
-      'name: master\ninserts:\n  - effect: limit\n    ceiling_db: -1\ninputs:\n  - track: bass\n',
-    );
+    writeCompactSong(root, 'creek', {
+      tracks: { bass: BASS, master: ['inserts:', '  - effect: limit', '    ceiling_db: -1', 'inputs:', '  - track: bass'] },
+    });
     const routed = (await routeVoices([{ program: pad(), track: 'creek/bass' }], root, { kind: 'keys', env })) as Routing;
     const client = await AudiodClient.connect(root);
     try {

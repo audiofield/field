@@ -6,10 +6,11 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels } from '../commands/build.js';
-import { scaffoldSong, createTrack } from '../commands/create.js';
+import { createSong, createTrack, scaffoldSong } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { compileSession } from '../graph/live.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 import { removeTempProject } from '../testing/temp.js';
 import { daemonBinary } from './client.js';
 import { insertLatency, type SessionTrack } from './session.js';
@@ -70,20 +71,7 @@ const VOICE_INSERTS = [
 
 const MAIN_INSERTS = ['inserts:', '  - effect: limit', '    ceiling_db: -1', '    lookahead_ms: 5', '    release_ms: 80'];
 
-const SONG = (name: string, length: string) =>
-  [
-    `name: ${name}`,
-    'time:',
-    '  tempo:',
-    '    - at: 0',
-    '      bpm: 120',
-    '  meter:',
-    '    - at: 0',
-    '      numerator: 4',
-    '      denominator: 4',
-    `length: ${length}`,
-    '',
-  ].join('\n');
+const SONG = 'length: [1]\n';
 
 // `opener` plays the tone from a file through voice's chain into main;
 // `monitor` has the same chains with nothing on voice, so an input on it
@@ -91,41 +79,36 @@ const SONG = (name: string, length: string) =>
 // reach once.
 async function scaffold(root: string): Promise<void> {
   init({ dir: root, name: 'live-input' });
-  scaffoldSong(root, 'opener');
+  createSong(root, 'opener');
   const src = join(tmpdir(), `live-input-tone-${process.pid}.wav`);
   writeWavFloat32(src, 48000, tone());
   await importAsset(root, 'opener', src, 'tone');
   rmSync(src);
-  createTrack(root, 'opener', 'voice');
-  writeFileSync(
-    join(root, 'songs/opener/tracks/voice.yaml'),
-    ['name: voice', ...VOICE_INSERTS, 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
-  );
-  writeFileSync(
-    join(root, 'songs/opener/tracks/master.yaml'),
-    ['name: master', ...MAIN_INSERTS, 'inputs:', '  - track: voice', '    anchor: absolute', '    at: 0', ''].join('\n'),
-  );
-  writeFileSync(join(root, 'songs/opener/song.yaml'), SONG('opener', '[1]'));
+  writeCompactSong(root, 'opener', {
+    song: SONG,
+    tracks: {
+      voice: [...VOICE_INSERTS, 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0'],
+      master: [...MAIN_INSERTS, 'inputs:', '  - track: voice', '    anchor: absolute', '    at: 0'],
+    },
+  });
 
-  scaffoldSong(root, 'monitor');
-  createTrack(root, 'monitor', 'voice');
-  writeFileSync(join(root, 'songs/monitor/tracks/voice.yaml'), ['name: voice', ...VOICE_INSERTS, 'inputs: []', ''].join('\n'));
-  writeFileSync(
-    join(root, 'songs/monitor/tracks/master.yaml'),
-    [
-      'name: master',
-      ...MAIN_INSERTS,
-      'inputs:',
-      '  - track: voice',
-      '    anchor: absolute',
-      '    at: 0',
-      '  - track: voice',
-      '    anchor: absolute',
-      '    at: 30000',
-      '',
-    ].join('\n'),
-  );
-  writeFileSync(join(root, 'songs/monitor/song.yaml'), SONG('monitor', '[1]'));
+  createSong(root, 'monitor');
+  writeCompactSong(root, 'monitor', {
+    song: SONG,
+    tracks: {
+      voice: [...VOICE_INSERTS, 'inputs: []'],
+      master: [
+        ...MAIN_INSERTS,
+        'inputs:',
+        '  - track: voice',
+        '    anchor: absolute',
+        '    at: 0',
+        '  - track: voice',
+        '    anchor: absolute',
+        '    at: 30000',
+      ],
+    },
+  });
 }
 
 // Paths of unequal latency into main: voice (a limiter, 145 samples)
@@ -138,76 +121,42 @@ async function splitScaffold(root: string): Promise<void> {
   const src = join(tmpdir(), `live-split-tone-${process.pid}.wav`);
   writeWavFloat32(src, 48000, tone());
   for (const song of ['split-offline', 'split-live']) {
-    scaffoldSong(root, song);
-    for (const name of ['voice', 'crush', 'wash']) createTrack(root, song, name);
+    createSong(root, song);
     const voiceInputs =
       song === 'split-offline' ? ['inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0'] : ['inputs: []'];
     if (song === 'split-offline') await importAsset(root, song, src, 'tone');
-    writeFileSync(
-      join(root, `songs/${song}/tracks/voice.yaml`),
-      [
-        'name: voice',
-        'sends:',
-        '  crush:',
-        '    gain_db: 0',
-        '  wash:',
-        '    gain_db: -12',
-        '    tap: pre',
-        ...VOICE_INSERTS,
-        ...voiceInputs,
-        '',
-      ].join('\n'),
-    );
-    writeFileSync(
-      join(root, `songs/${song}/tracks/crush.yaml`),
-      // A ceiling under what voice's limiter lets through, so crush's
-      // limiter reduces gain too; the same lookahead, so the same latency.
-      [
-        'name: crush',
-        'inserts:',
-        '  - effect: limit',
-        '    ceiling_db: -6',
-        '    lookahead_ms: 3',
-        '    release_ms: 60',
-        'inputs:',
-        '  - receive: crush',
-        '',
-      ].join('\n'),
-    );
-    writeFileSync(
-      join(root, `songs/${song}/tracks/wash.yaml`),
-      [
-        'name: wash',
-        'inserts:',
-        '  - effect: freeverb',
-        '    mix: 0.5',
-        '    decay: 0.4',
-        '    predelay_ms: 5',
-        '    damping: 0.4',
-        'inputs:',
-        '  - receive: wash',
-        '',
-      ].join('\n'),
-    );
-    writeFileSync(
-      join(root, `songs/${song}/tracks/master.yaml`),
-      [
-        'name: master',
-        ...MAIN_INSERTS,
-        'inputs:',
-        '  - track: voice',
-        '    anchor: absolute',
-        '    at: 0',
-        '  - track: crush',
-        '    anchor: absolute',
-        '    at: 0',
-        '  - track: wash',
-        '    anchor: absolute',
-        '    at: 0',
-        '',
-      ].join('\n'),
-    );
-    writeFileSync(join(root, `songs/${song}/song.yaml`), SONG(song, '[1]'));
+    writeCompactSong(root, song, {
+      song: SONG,
+      tracks: {
+        voice: ['sends:', '  crush:', '    gain_db: 0', '  wash:', '    gain_db: -12', '    tap: pre', ...VOICE_INSERTS, ...voiceInputs],
+        // A ceiling under what voice's limiter lets through, so crush's
+        // limiter reduces gain too; the same lookahead, so the same latency.
+        crush: ['inserts:', '  - effect: limit', '    ceiling_db: -6', '    lookahead_ms: 3', '    release_ms: 60', 'inputs:', '  - receive: crush'],
+        wash: [
+          'inserts:',
+          '  - effect: freeverb',
+          '    mix: 0.5',
+          '    decay: 0.4',
+          '    predelay_ms: 5',
+          '    damping: 0.4',
+          'inputs:',
+          '  - receive: wash',
+        ],
+        master: [
+          ...MAIN_INSERTS,
+          'inputs:',
+          '  - track: voice',
+          '    anchor: absolute',
+          '    at: 0',
+          '  - track: crush',
+          '    anchor: absolute',
+          '    at: 0',
+          '  - track: wash',
+          '    anchor: absolute',
+          '    at: 0',
+        ],
+      },
+    });
   }
   rmSync(src);
 }
@@ -312,33 +261,30 @@ describe('compiling a session with inputs (live-supercollider.md chunk 1)', () =
   // all under main; every stem built, so each would freeze.
   async function busScaffold(): Promise<void> {
     init({ dir: root, name: 'live-bus' });
-    scaffoldSong(root, 'creek');
+    createSong(root, 'creek');
     const src = join(tmpdir(), `live-bus-tone-${process.pid}.wav`);
     writeWavFloat32(src, 48000, tone());
     await importAsset(root, 'creek', src, 'tone');
     rmSync(src);
-    for (const name of ['keys', 'keys-bus', 'pad', 'stray']) createTrack(root, 'creek', name);
-    writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'name: keys\ninputs: []\n');
-    writeFileSync(
-      join(root, 'songs/creek/tracks/keys-bus.yaml'),
-      [
-        'name: keys-bus',
-        'inserts:',
-        '  - effect: eq',
-        '    normalize: false',
-        '    bands:',
-        '      - type: lowpass',
-        '        frequency: 700',
-        '        gain_db: 0',
-        '        bandwidth: 1',
-        'inputs:',
-        '  - track: keys',
-        '',
-      ].join('\n'),
-    );
-    writeFileSync(join(root, 'songs/creek/tracks/pad.yaml'), 'name: pad\ninputs:\n  - audio: tone\n    anchor: absolute\n    at: 0\n');
-    writeFileSync(join(root, 'songs/creek/tracks/stray.yaml'), 'name: stray\ninputs: []\n');
-    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: keys-bus\n  - track: pad\n');
+    writeCompactSong(root, 'creek', {
+      tracks: {
+        keys: 'inputs: []\n',
+        'keys-bus': [
+          'inserts:',
+          '  - effect: eq',
+          '    normalize: false',
+          '    bands:',
+          '      - type: lowpass',
+          '        frequency: 700',
+          '        gain_db: 0',
+          '        bandwidth: 1',
+          'inputs:',
+          '  - track: keys',
+        ],
+        pad: ['inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0'],
+        master: ['inputs:', '  - track: keys-bus', '  - track: pad'],
+      },
+    });
     await buildLabels(root, ['//songs/creek/track:keys-bus', '//songs/creek/track:pad']);
   }
 
@@ -362,13 +308,10 @@ describe('compiling a session with inputs (live-supercollider.md chunk 1)', () =
     expect(dirty.some((label) => /track:(keys|keys-bus)$/.test(label))).toBe(false);
   });
 
-  it('refuses an input that names no track, sits under nothing, or is named twice', async () => {
+  it('refuses an input that names no track or is named twice', async () => {
     await busScaffold();
     await expect(compileSession(root, 'creek', { inputs: [{ track: 'organ', input: 'mic' }] })).rejects.toThrow(
       'input "mic" names "organ", which is not a track in song "creek"',
-    );
-    await expect(compileSession(root, 'creek', { inputs: [{ track: 'stray', input: 'mic' }] })).rejects.toThrow(
-      '"stray" is not under master, so input "mic" would not be heard',
     );
     await expect(
       compileSession(root, 'creek', {
@@ -378,5 +321,17 @@ describe('compiling a session with inputs (live-supercollider.md chunk 1)', () =
         ],
       }),
     ).rejects.toThrow('input "mic" is named twice');
+  });
+
+  // A package places each track it holds under its output, so only the
+  // old layout can hold a track under nothing.
+  it('refuses an input on a track that sits under nothing', async () => {
+    init({ dir: root, name: 'live-bus' });
+    scaffoldSong(root, 'creek');
+    for (const name of ['keys', 'stray']) createTrack(root, 'creek', name);
+    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: keys\n');
+    await expect(compileSession(root, 'creek', { inputs: [{ track: 'stray', input: 'mic' }] })).rejects.toThrow(
+      '"stray" is not under master, so input "mic" would not be heard',
+    );
   });
 });
