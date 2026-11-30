@@ -196,6 +196,13 @@ void validateInsert (const juce::var& insert, const std::string& path)
         for (int i = 0; i < bands.size(); ++i)
             validateBand (bands[i], path + ".bands[" + std::to_string (i) + "]");
     }
+    else if (effect == "gain")
+    {
+        checkObject (insert,
+                     path,
+                     { { "effect", Kind::string, true },
+                       { "gain_db", Kind::number, true, limits::gainDbMin, limits::gainDbMax } });
+    }
     else if (effect == "limit")
     {
         checkObject (insert,

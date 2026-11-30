@@ -40,7 +40,7 @@ export function monoSources(project: LoadedProject, song: LoadedSong): (ref: str
         child !== undefined &&
         audible.length > 0 &&
         !song.cables.some((c) => c.receiver === child.name && c.arrivals.length > 0) &&
-        child.inserts.every((i) => !isHostedInsert(i) && (i.effect === 'eq' || i.effect === 'limit')) &&
+        child.inserts.every((i) => !isHostedInsert(i) && (i.effect === 'eq' || i.effect === 'limit' || i.effect === 'gain')) &&
         audible.every((e) => e.pan === 0 && mono(entryRef(e, child.name)));
     }
     memo.set(ref, result);

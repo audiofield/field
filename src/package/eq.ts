@@ -98,7 +98,10 @@ export function eqInsert(
         bandwidth: clamp(b.bandwidth, 0.1, 16),
       }),
     );
-  if (bands.length === 0) return undefined;
+  // A bell or a shelf at 0 dB passes the signal as it is, so an EQ of
+  // only those plays nothing, and its compensation is 0 dB too.
+  const flat = bands.every((b) => b.gain_db === 0 && b.type !== 'highpass' && b.type !== 'lowpass');
+  if (bands.length === 0 || flat) return undefined;
   // `normalize: false` is Field's own key, which the app reads past and
   // plays compensated.
   return { effect: 'eq', bands, normalize: settings['normalize'] !== false };

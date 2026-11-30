@@ -650,11 +650,16 @@ function channelInserts(at: (rel: string) => string, folder: string, onMaster: b
     }
     if ((effect === 'fader' || effect === 'pan') && data['control'] === 'lane') continue;
     if (data['power'] === false) continue;
+    // The app's gain and a fader that isn't the lane's both set a level in
+    // the chain, which Field's gain plays.
+    if (effect === 'gain' || effect === 'fader') {
+      const gain = Math.min(effect === 'gain' ? 12 : 6, Math.max(-96, num(data['gain_db']) ?? 0));
+      if (gain !== 0) inserts.push({ effect: 'gain', gain_db: gain });
+      continue;
+    }
     if (effect === 'mastering') continue; // the master's, read there
     const neutral =
-      (effect === 'gain' || effect === 'fader') && (num(data['gain_db']) ?? 0) === 0
-        ? true
-        : effect === 'pan' && (num(data['pan']) ?? 0) === 0 && (num(data['width']) ?? 1) === 1 && (num(data['stereoize']) ?? 0) === 0;
+      effect === 'pan' && (num(data['pan']) ?? 0) === 0 && (num(data['width']) ?? 1) === 1 && (num(data['stereoize']) ?? 0) === 0;
     if (!neutral) warn(file, `is a ${effect}, ${NOT_YET}`);
   }
   return inserts;
@@ -691,11 +696,17 @@ function masterInserts(
   if (power && map(dynamics['compressor'])['comp'] === true) {
     warn(file, `has the bus compressor in, ${NOT_YET} — it plays through the Fyra Mastering Audio Unit once Field hosts it`);
   }
-  if (outputGain !== 0) warn(`${folder}/track.yaml`, `sets the output fader to ${outputGain} dB, ${NOT_YET}`);
+  // The output fader plays after the dynamics and before the limiter.
+  const fader = Math.min(3, Math.max(-6, outputGain));
   const limiter = section ?? firstOf('limit');
   const ceiling = Math.min(0, Math.max(-6, num(limiter?.['ceiling_db']) ?? (limiter === undefined ? 0 : -1)));
   // The master's other inserts play before its section, which is last.
-  return [...inserts, ...(eq !== undefined ? [eq] : []), { effect: 'limit', ceiling_db: ceiling }];
+  return [
+    ...inserts,
+    ...(eq !== undefined ? [eq] : []),
+    ...(fader !== 0 ? [{ effect: 'gain', gain_db: fader }] : []),
+    { effect: 'limit', ceiling_db: ceiling },
+  ];
 }
 
 function neutralBands(bands: unknown): boolean {

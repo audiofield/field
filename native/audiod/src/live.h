@@ -126,6 +126,9 @@ private:
         std::unique_ptr<dsp::Plate> plate;
         std::unique_ptr<dsp::Hall> hall;
         std::unique_ptr<LivePluginStage> plugin;
+        // A gain stage, which holds no state, only its level.
+        bool gain = false;
+        double gainDb = 0.0;
         // A limiter's output, reserved at build, so running the chain in
         // the callback never allocates for it.
         std::vector<std::vector<float>> scratch;
@@ -135,7 +138,8 @@ private:
     // reconstructs from these.
     struct ChainSpec
     {
-        int kind = 0; // 0 eq, 1 limit, 2 reverb, 3 plate, 4 hall, 5 plugin
+        int kind = 0; // 0 eq, 1 limit, 2 reverb, 3 plate, 4 hall, 5 plugin, 6 gain
+        double gainDb = 0.0;
         std::vector<dsp::Band> bands;
         bool normalize = false;
         dsp::LimiterSettings limiter;

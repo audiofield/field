@@ -124,6 +124,10 @@ void applyInsert (const juce::var& insert,
             throw std::runtime_error ("eq insert is missing \"normalize\"");
         dsp::eq (channels, bands, (bool) normalize, sampleRate);
     }
+    else if (effect == "gain")
+    {
+        dsp::applyGain (channels, requireNumber (insert, "gain_db", "gain insert"));
+    }
     else if (effect == "limit")
     {
         dsp::LimiterSettings settings;

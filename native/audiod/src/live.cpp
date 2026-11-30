@@ -207,6 +207,11 @@ LiveSession::LiveSession (const juce::var& session, const juce::File& projectRoo
                 }
                 spec.normalize = (bool) insert.getProperty ("normalize", juce::var (false));
             }
+            else if (effect == "gain")
+            {
+                spec.kind = 6;
+                spec.gainDb = requireNumber (insert, "gain_db", "gain insert");
+            }
             else if (effect == "limit")
             {
                 spec.kind = 1;
@@ -731,6 +736,11 @@ void LiveSession::buildStages (std::vector<ChainStage>& chain,
             stage.hall = std::make_unique<dsp::Hall> (spec.hall, (size_t) 2);
             stage.hall->startAt (startClock);
         }
+        else if (spec.kind == 6)
+        {
+            stage.gain = true;
+            stage.gainDb = spec.gainDb;
+        }
         else
         {
             if (reused < surviving.size())
@@ -935,6 +945,8 @@ void LiveSession::runStages (std::vector<ChainStage>& chain,
         auto& stage = chain[k];
         if (stage.eq != nullptr)
             stage.eq->process (working);
+        else if (stage.gain)
+            dsp::applyGain (working, stage.gainDb);
         else if (stage.reverb != nullptr)
             stage.reverb->process (working);
         else if (stage.plate != nullptr)

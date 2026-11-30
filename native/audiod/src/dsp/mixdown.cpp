@@ -105,6 +105,14 @@ void panGains (double pan, bool equalPower, double& left, double& right)
     right = std::sqrt (2.0) * std::sin (angle);
 }
 
+void applyGain (std::vector<std::vector<float>>& channels, double gainDb)
+{
+    const double scale = std::pow (10.0, gainDb / 20.0);
+    for (auto& channel : channels)
+        for (auto& sample : channel)
+            sample = (float) ((double) sample * scale);
+}
+
 void applyDeclaredLength (std::vector<std::vector<float>>& channels, long declared, bool loop)
 {
     if (declared < 0)
