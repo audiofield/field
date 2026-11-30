@@ -1,0 +1,161 @@
+{
+ "version": 1,
+ "name": "Songs from other apps",
+ "project": "",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 290,
+  "title": "Read a song package under another extension, and play notes through an instrument field-cli can't run from the renders their parts carry",
+  "head": "ef17154724a6143bf8dd31eb314fc5d643da4cea",
+  "headRef": "carried-renders",
+  "base": "00a1697c511caff8141bb1e492ffa813362e8731",
+  "baseRef": "delete-old-layout",
+  "basePr": 287
+ },
+ "overview": {
+  "summary": [
+   "field-cli reads a song package, a directory of YAML files and audio, to build or play its tracks. This change opens packages from apps that choose another extension and plays notes from audio those apps supply when field-cli cannot run their instrument format.",
+   "A directory ending in <code>.field</code> remains a package by name. A directory under another extension becomes one when <code>song.yaml</code> or <code>app.yaml</code> gives version 5 or later. Its labels use the directory name without the extension, and two packages claiming the same song name are an error.",
+   "A notes part on a track whose instrument has an extension other than <code>.scd</code> plays its <code>renders/&lt;key&gt;.wav</code> file as committed audio. Missing renders are muted with a warning. Builds preserve the supplied parts and renders.",
+   "All three review findings are verified fixed. Carried parts respect the selected source range, bar anchors resolve through time edits, and cropping adds to an entry's authored render offset. The saved offset reproduction reads sample 72,000 and produces the expected first sample, 0.375, on two consecutive builds. No finding remains open."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Terms used on this page",
+    "html": "<ul class=\"tight\"><li><b>Carried render:</b> a WAV file another app rendered and named in a part's <code>render</code> field.</li><li><b>Generation node:</b> a build-graph source naming committed audio, with no rendering command.</li><li><b>Source:</b> a timeline that the song's time records place, trim, or repeat.</li><li><b>SuperCollider:</b> the program runner field-cli uses for its own instrument files.</li></ul>"
+   },
+   {
+    "id": "review",
+    "title": "Review and validation",
+    "html": "<ul class=\"tight\"><li><b>Verdict:</b> <a href=\"https://github.com/audiofield/field/pull/290#pullrequestreview-6115509823\">Clean</a>. All three findings are verified fixed and resolved, and this head is signed off.</li><li><b>Checks:</b> type checking, CLI build, project validation, and all nine carried-render tests passed at this head. The earlier broader package checks remain applicable to unchanged code.</li><li><b>Controls:</b> sample-level offset composition, source ranges, bar placement, repeated builds, WAV replacement, and file preservation all passed.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "reader",
+   "title": "Recognize the package and its supplied audio",
+   "kicker": "Package versions identify other extensions, and instrument names select carried audio.",
+   "intro": [
+    "The package reader translates an app's files into the track model that field-cli understands. A non-SuperCollider instrument keeps its notes entries, but each entry receives a committed WAV source from the part's render key rather than a request to run an instrument.",
+    "A part whose entry has no identity takes its part-file name, keeping distinct parts from claiming one generation node. A notes-only entry takes the part's placement, restricted to the source range the song plays. Bar anchors resolve through the song's time map, including songs with several time records."
+   ],
+   "checks": [
+    {
+     "kind": "context",
+     "text": "The existing first-piece limit for generated parts crossing a cut or repetition remains. The findings concern the source window and bar used to place that first piece."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/generators/supercollider.ts",
+     "note": "Classifies an instrument as SuperCollider when its extension is empty or .scd."
+    },
+    {
+     "path": "src/package/read.ts",
+     "note": "Recognizes other package extensions, reads carried WAV sources, and supplies part identities and placement with source-range cropping.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 720,
+       "text": "The saved native-build controls produce one second from the correct render offset when a part crosses a trimmed start, and silence for parts past the source end or on another source."
+      },
+      {
+       "kind": "verify",
+       "line": 746,
+       "text": "The saved time-edit control places a carried part anchored to bar 4 at 6 seconds, matching an equivalent ordinary audio part despite its stale stored position."
+      },
+      {
+       "kind": "verify",
+       "line": 728,
+       "text": "The saved 48 kHz offset reproduction now adds the one-second trim to the authored source_offset of 24000, reads sample 72000, and produces 0.375 on two consecutive builds. The uncropped control retains offset 24000 and produces 0.125."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "graph",
+   "title": "Carry the source through validation and the graph",
+   "kicker": "The loader warns about unsupported instruments and the graph consumes the supplied WAV.",
+   "intro": [
+    "The project loader discovers each package by its logical song name and keeps its actual directory for commands that write into it. It records carried renders beside the package's other loaded data, so source resolution and build planning use the same file.",
+    "The graph represents each carried render as committed audio under the entry's generation label. Its content hash contributes to the consuming track's cache key, and rate conversion can inspect the committed WAV rather than invoking SuperCollider."
+   ],
+   "files": [
+    {
+     "path": "src/model/project.ts",
+     "note": "Finds packages under their chosen extension, rejects duplicate song names, and exposes carried audio to validation and source resolution.",
+     "checks": [
+      {
+       "kind": "context",
+       "text": "The earlier full review tested extension discovery, import into the existing package, rejection of an unversioned alternate directory, and duplicate logical song names. This fix leaves those paths unchanged."
+      }
+     ]
+    },
+    {
+     "path": "src/graph/graph.ts",
+     "note": "Uses carried notes renders as committed generation nodes and skips unsupported instrument rendering.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "A temporary repeated-build fixture reused its second stem build, then replacing the carried WAV changed the stem key and audible samples from 0.25 to 0.5."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "preservation",
+   "title": "Preserve app-owned files while building",
+   "kicker": "Builds keep the carried render key and its WAV rather than rewriting the part.",
+   "intro": [
+    "After a build, field-cli normally records the key and placement of each generated render in its part file, and removes renders that no part names. A carried render belongs to the app that made it, so this change retains its key and leaves its part unchanged.",
+    "The tests exercise discovery, missing audio, placement, playback, and preservation. All nine carried-render tests passed at this head, including three native tests. The previous review's 123 package tests covered the surrounding reader and writer paths; this commit changes only offset composition and its crop assertion. The retained Release daemon matches this head's native source and build inputs."
+   ],
+   "files": [
+    {
+     "path": "src/package/renders.ts",
+     "note": "Keeps carried render names alive during cleanup and skips rewriting their part files.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The carried-render tests passed for sample-level playback and preservation of all part text and render names. The temporary repeated-build fixture also preserved them after replacing the WAV."
+      }
+     ]
+    },
+    {
+     "path": "src/package/carried.test.ts",
+     "note": "Covers unsupported instruments, source-range cropping with an authored offset, bar anchors across tempo changes, missing renders, native playback, and file preservation.",
+     "collapsed": true
+    },
+    {
+     "path": "src/model/project.test.ts",
+     "note": "Covers other package extensions, command writes into them, and duplicate song-name diagnostics.",
+     "collapsed": true
+    }
+   ]
+  },
+  {
+   "id": "docs",
+   "title": "Describe the package and instrument contract",
+   "kicker": "The living docs explain discovery, naming, carried playback, and warnings.",
+   "intro": [
+    "The project model describes how field-cli identifies a package and derives its song name. The track reference describes when an instrument uses supplied audio, how missing audio is reported, and how parts provide default identity and placement."
+   ],
+   "files": [
+    {
+     "path": "docs/project-model.md",
+     "note": "Documents alternate extensions, version requirements, logical song names, and duplicate-package handling.",
+     "collapsed": true
+    },
+    {
+     "path": "docs/tracks.md",
+     "note": "Documents carried-render playback, source-range clipping, and bar placement through time edits.",
+     "collapsed": true
+    }
+   ]
+  }
+ ]
+}
