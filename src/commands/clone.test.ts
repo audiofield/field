@@ -15,11 +15,12 @@ import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildLabels } from './build.js';
 import { clone, describeWarm, gitConfigForRemote } from './clone.js';
-import { scaffoldSong } from './create.js';
+import { createSong } from './create.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
 import { git, gitLfsAvailable, tryGit } from '../git.js';
 import { fileStore } from '../remote/credentials.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 import { fakeRemote, type FakeRemote } from '../testing/fake-remote.js';
 import type { GeneratorRunner } from '../graph/build.js';
 
@@ -78,23 +79,17 @@ beforeEach(async () => {
   work = join(tmp, 'work');
   mkdirSync(work);
   init({ dir: source, name: 'chemicals' });
-  scaffoldSong(source, 'creek');
+  createSong(source, 'creek');
   const wav = join(tmp, 'pad.wav');
   writeWav(wav);
   await importAsset(source, 'creek', wav, 'pad');
-  writeFileSync(
-    join(source, 'songs/creek/tracks/pad-eq.yaml'),
-    'name: pad-eq\ninserts:\n  - effect: eq\n    bands:\n      - type: lowpass\n        frequency: 700\ninputs:\n  - audio: pad\n',
-  );
-  writeFileSync(join(source, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: pad-eq\n');
+  writeCompactSong(source, 'creek', {
+    tracks: { 'pad-eq': 'inserts:\n  - effect: eq\n    bands:\n      - type: lowpass\n        frequency: 700\ninputs:\n  - audio: pad\n' },
+  });
   // A recipe-only song beside it (bloom-in-tree.md §7): its takes are
   // not committed, so nothing above the request can be keyed.
-  scaffoldSong(source, 'tall-grass');
-  writeFileSync(
-    join(source, 'songs/tall-grass/tracks/topline.yaml'),
-    'name: topline\ninputs:\n  - generative:\n      text: the water knows the way\n',
-  );
-  writeFileSync(join(source, 'songs/tall-grass/tracks/master.yaml'), 'name: master\ninputs:\n  - track: topline\n');
+  createSong(source, 'tall-grass');
+  writeCompactSong(source, 'tall-grass', { tracks: { topline: 'inputs:\n  - generative:\n      text: the water knows the way\n' } });
 
   // The author built creek, committed, and pushed — including LFS
   // objects when LFS is here to push them.
@@ -195,9 +190,9 @@ describe('field clone', { timeout: GIT_HEAVY_MS }, () => {
     // the hooks a later push needs are in place.
     expect(git(['config', '--get', 'filter.lfs.smudge'], { cwd: dir })).toBe('git-lfs smudge -- %f');
     expect(git(['config', '--get', 'filter.lfs.required'], { cwd: dir })).toBe('true');
-    const audio = join(dir, 'songs/creek/audio/pad/pad.wav');
+    const audio = join(dir, 'songs/creek.field/audio/pad/pad.wav');
     if (gitLfsAvailable()) {
-      expect(statSync(audio).size).toBe(statSync(join(source, 'songs/creek/audio/pad/pad.wav')).size);
+      expect(statSync(audio).size).toBe(statSync(join(source, 'songs/creek.field/audio/pad/pad.wav')).size);
       expect(git(['lfs', 'ls-files'], { cwd: dir })).toContain('pad.wav');
       expect(existsSync(join(dir, '.git', 'hooks', 'pre-push'))).toBe(true);
     } else {

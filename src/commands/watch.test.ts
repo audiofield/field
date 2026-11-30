@@ -5,11 +5,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BuildOutcome, GeneratorRunner } from '../graph/build.js';
 import { sha256Text } from '../hash.js';
 import { TAKES_FILENAME } from '../schema/index.js';
-import { convertSong } from './convert.js';
-import { scaffoldSong } from './create.js';
+import { createSong } from './create.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
 import { watchBuild, type WatchOptions } from './watch.js';
+import { writeCompactSong, type CompactTexts } from '../testing/compact-song.js';
 
 // The watch loop against a real project and real FS events (FSEvents via
 // fs.watch — macOS is the charter): baseline build, hash-moved reporting,
@@ -39,10 +39,14 @@ function writeWav(path: string): void {
   writeFileSync(path, Buffer.concat([header, data]));
 }
 
-const writeSound = (name: string, yaml: string) => {
-  mkdirSync(join(root, 'songs/creek/tracks'), { recursive: true });
-  writeFileSync(join(root, `songs/creek/tracks/${name}.yaml`), yaml);
+// The song's tracks so far, which each writeSound writes again as the
+// package, with any other files the texts name.
+let sounds: Record<string, string>;
+const writeSound = (name: string, yaml: string, files?: CompactTexts['files']) => {
+  sounds[name] = yaml;
+  writeCompactSong(root, 'creek', { tracks: sounds, ...(files !== undefined ? { files } : {}) });
 };
+const pkg = () => join(root, 'songs/creek.field');
 
 const eqYaml = (frequency: number) =>
   [
@@ -115,7 +119,8 @@ async function until<T>(get: () => T | undefined, ms = 8000): Promise<T> {
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'field-watch-'));
   init({ dir: root, name: 'test-album' });
-  scaffoldSong(root, 'creek');
+  createSong(root, 'creek');
+  sounds = {};
   const src = join(root, '..', `field-watch-src-${Math.random()}.wav`);
   writeWav(src);
   await importAsset(root, 'creek', src, 'pad');
@@ -130,22 +135,17 @@ afterEach(() => {
 describe('watchBuild', { timeout: 20_000 }, () => {
   it("bounces a song package's generated renders on each pass, and settles", async () => {
     writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
-    writeFileSync(
-      join(root, 'songs/creek/tracks/tone.yaml'),
-      'name: tone\ninputs:\n  - supercollider:\n      source: tone.scd\n      seed: 1\n      duration: 1\n',
-    );
-    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: tone\n');
-    for (const name of ['pad-eq']) rmSync(join(root, 'songs/creek/tracks', `${name}.yaml`), { force: true });
-    convertSong(root, 'creek');
+    writeCompactSong(root, 'creek', {
+      tracks: { tone: 'inputs:\n  - supercollider:\n      source: tone.scd\n      seed: 1\n      duration: 1\n' },
+    });
     const { events, abort, done } = startWatch(['//songs/creek/track:master']);
     await until(() => events.find((e) => e.kind === 'outcomes'));
     await quiet(events);
     abort.abort();
     await done;
-    const pkg = join(root, 'songs/creek.field');
-    const renders = readdirSync(join(pkg, 'renders'));
+    const renders = readdirSync(join(pkg(), 'renders'));
     expect(renders).toHaveLength(1);
-    expect(readFileSync(join(pkg, 'tracks/tone/parts/tone.yaml'), 'utf8').split('\n')[0]).toBe(`render: ${renders[0]!.slice(0, -4)}`);
+    expect(readFileSync(join(pkg(), 'tracks/tone/parts/tone.yaml'), 'utf8').split('\n')[0]).toBe(`render: ${renders[0]!.slice(0, -4)}`);
   });
 
   it('baselines, then reports the label whose output hash moved', async () => {
@@ -172,7 +172,10 @@ describe('watchBuild', { timeout: 20_000 }, () => {
     const { events, abort, done } = startWatch(['//songs/creek/track:pad-eq']);
     await until(() => events.find((e) => e.kind === 'outcomes'));
 
-    writeSound('pad-eq', 'name: [broken\n');
+    // A package's YAML is the writer's, so the break goes in the track's
+    // file in place, as a type of track this Field doesn't read. (Its
+    // reader passes over a file that isn't YAML without a diagnostic.)
+    writeFileSync(join(pkg(), 'tracks/pad-eq/track.yaml'), 'name: pad-eq\ntype: bus\n');
     const red = await until(() => events.find((e) => e.kind === 'diagnostics'));
     if (red.kind !== 'diagnostics') return;
     expect(red.lines.join('\n')).toContain('pad-eq');
@@ -194,18 +197,17 @@ describe('watchBuild', { timeout: 20_000 }, () => {
     const { events, abort, done } = startWatch(['//songs/creek/track:pad-eq']);
     await until(() => events.find((e) => e.kind === 'outcomes'));
 
-    // A dangling send is a warning: the edit must report it AND rebuild —
-    // the frequency moved in the same write, so a change proves the build
-    // ran rather than waiting for the file to come clean.
-    writeSound(
-      'pad-eq',
-      ['name: pad-eq', 'sends:', '  verb:', ...eqYaml(400).split('\n').slice(1)].join('\n'),
-    );
+    // An effect Field doesn't play yet is a warning: the edit must report
+    // it AND rebuild — the frequency moved in the same write, so a change
+    // proves the build ran rather than waiting for the file to come clean.
+    // (A dangling send was the warning here, which a package can't hold.)
+    writeSound('pad-eq', eqYaml(400), { 'tracks/pad-eq/inserts/squash.yaml': ['effect: compressor', 'position: 2'] });
     const warned = await until(() =>
       events.find((e) => e.kind === 'diagnostics' && e.lines.join().includes('warning:')),
     );
     if (warned.kind !== 'diagnostics') return;
-    expect(warned.lines.join()).toContain('warning: send "verb" has no receive');
+    expect(warned.lines.join()).toContain('tracks/pad-eq/inserts/squash.yaml: warning:');
+    expect(warned.lines.join()).toContain('which this Field does not play yet');
     const rebuilt = await until(() =>
       events.find((e) => e.kind === 'outcomes' && e.changed.length > 0),
     );
@@ -223,7 +225,8 @@ describe('watchBuild', { timeout: 20_000 }, () => {
     // A comment is invisible to the parsed spec — the action key holds,
     // the output hash holds, and the report says so (watch.md §1.3: a
     // fmt pass is all cache hits).
-    writeSound('pad-eq', `# tweaked comment\n${eqYaml(700)}`);
+    const file = join(pkg(), 'tracks/pad-eq/track.yaml');
+    writeFileSync(file, `# tweaked comment\n${readFileSync(file, 'utf8')}`);
     const quiet = await until(() => {
       const later = events.filter((e) => e.kind === 'outcomes').slice(1);
       return later[0];
@@ -268,7 +271,7 @@ describe('watchBuild', { timeout: 20_000 }, () => {
   it('a chosen-variant repoint reports with the committed path (#35 P2)', async () => {
     // A hand-authored generative leaf: two committed takes, chosen: 1.
     const writeGenerative = (chosen: number): void => {
-      const songDir = join(root, 'songs/creek');
+      const songDir = pkg();
       mkdirSync(join(songDir, 'audio/gen1'), { recursive: true });
       const variants = ['variant one bytes', 'variant two bytes'].map((content, i) => {
         writeFileSync(join(songDir, `audio/gen1/${i + 1}.wav`), content);
@@ -381,7 +384,7 @@ describe('watchBuild', { timeout: 20_000 }, () => {
     // that had simply died would also report no rebuild.
     const { events, abort, done } = startWatch(['//songs/creek/track:pad-eq']);
     await until(() => events.find((e) => e.kind === 'outcomes'));
-    // Settle first: the fixture's own writes (init, scaffoldSong, import)
+    // Settle first: the fixture's own writes (init, createSong, import)
     // can still be in FSEvents' pipeline when the baseline lands, and a
     // straggler rebuild would otherwise be blamed on the probe below.
     await quiet(events);

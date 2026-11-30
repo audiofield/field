@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -12,8 +13,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { check } from './check.js';
-import { convertSong } from './convert.js';
-import { scaffoldSong } from './create.js';
+import { createSong, scaffoldSong } from './create.js';
 import { chooseVariant, generateVariants } from './generate.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
@@ -21,6 +21,7 @@ import { sha256File, sha256Text } from '../hash.js';
 import { generatorName } from '../generators/stem.js';
 import { loadProject } from '../model/project.js';
 import { type GenerativeEntry, type GenerativeTakes } from '../schema/index.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 
 // The CLI seam: one `field generate` over two generators, and the first
 // code in field that *writes* a content hash into a committed file rather
@@ -57,7 +58,7 @@ const itSpawnsAWorker = it.skipIf(process.platform === 'win32');
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-generate-'));
   init({ dir: root, name: 'test-album' });
-  scaffoldSong(root, 'creek');
+  createSong(root, 'creek');
   process.env['FIELD_VOICED_PYTHON'] = stubWorker;
   process.env['FIELD_ACED_PYTHON'] = stubWorker;
 });
@@ -78,7 +79,7 @@ async function importReference(name = 'ref-voice', song = 'creek'): Promise<stri
   writeFileSync(source, REF_BYTES);
   const result = await importAsset(root, song, source, name);
   rmSync(source);
-  return join(root, 'songs', song, result.file);
+  return join(root, 'songs', `${song}.field`, result.file);
 }
 
 // The request as the project reads it: the generative entry minting this
@@ -189,11 +190,10 @@ describe('field generate: resolving the voice a line is generated in', () => {
     // A reference recording must be a committed asset, because that is
     // where the provenance comes from (§1.3). A generator's node
     // resolving here would be the #58 finding's other half.
-    mkdirSync(join(root, 'songs/creek/tracks'), { recursive: true });
-    writeFileSync(
-      join(root, 'songs/creek/tracks/spoken.yaml'),
-      'name: spoken\ninputs:\n  - supercollider:\n      source: tone.scd\n      seed: 1\n      duration: 1\n',
-    );
+    writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
+    writeCompactSong(root, 'creek', {
+      tracks: { spoken: 'inputs:\n  - supercollider:\n      source: tone.scd\n      seed: 1\n      duration: 1\n' },
+    });
     await expect(generateVariants(root, 'line', { ...voice, voiceRef: 'spoken' })).rejects.toThrow(
       'is not a committed asset',
     );
@@ -207,7 +207,7 @@ describe('field generate: resolving the voice a line is generated in', () => {
     // second, a resolver that ignored the scope and took the first match
     // would still land on creek and this would pass while proving
     // nothing.
-    scaffoldSong(root, 'bank');
+    createSong(root, 'bank');
     await importReference('ref-voice', 'bank');
     await expect(
       generateVariants(root, 'line', { ...voice, voiceRef: 'ref-voice' }),
@@ -220,6 +220,11 @@ describe('field generate: resolving the voice a line is generated in', () => {
     // whichever row sorted first and wrote that arbitrary choice down as
     // provenance (#61 review). Different bytes per row, so "the first
     // one" is a genuinely different recording, not a tie.
+    //
+    // A package's ledger is its audio folders, one name each, so it can't
+    // hold two rows of one name: creek is a song directory here.
+    rmSync(join(root, 'songs/creek.field'), { recursive: true });
+    scaffoldSong(root, 'creek');
     const other = 'a different voice entirely\n';
     writeFileSync(join(root, 'songs/creek/audio/a.wav'), REF_BYTES);
     writeFileSync(join(root, 'songs/creek/audio/b.wav'), other);
@@ -388,7 +393,7 @@ describe('field generate: resolving the voice a line is generated in', () => {
     const written = entryOf('line');
     expect(written.voice_ref).toBeUndefined();
     expect(written.voice_ref_sha256).toBeUndefined();
-    expect(readFileSync(join(root, 'songs/creek/tracks/line.yaml'), 'utf8')).not.toContain(
+    expect(readFileSync(join(root, 'songs/creek.field/tracks/line/parts/line.yaml'), 'utf8')).not.toContain(
       'voice_ref',
     );
     const job = stubRequests().find((r) => r['op'] === 'generate')!;
@@ -403,8 +408,8 @@ describe('field generate: what lands on disk', () => {
   itSpawnsAWorker('lands variants in seed order, hashed as written, and check-green', async () => {
     const result = await generateVariants(root, 'line', voice);
     expect(result.files).toEqual([
-      join('songs', 'creek', 'audio', 'line', '1.wav'),
-      join('songs', 'creek', 'audio', 'line', '2.wav'),
+      join('songs', 'creek.field', 'audio', 'line', '1.wav'),
+      join('songs', 'creek.field', 'audio', 'line', '2.wav'),
     ]);
     expect(result.seeds).toEqual([7, 8]);
 
@@ -424,7 +429,7 @@ describe('field generate: what lands on disk', () => {
     for (const [i, variant] of takes.variants.entries()) {
       expect(variant.seed).toBe(7 + i);
       expect(variant.generated_at).toBe(takes.variants[0]!.generated_at);
-      expect(variant.sha256).toBe(await sha256File(join(root, 'songs/creek', variant.file)));
+      expect(variant.sha256).toBe(await sha256File(join(root, 'songs/creek.field', variant.file)));
       expect(variant.sha256).toBe(sha256Text(`stub audio seed=${7 + i}\n`));
     }
     const checked = await check(root);
@@ -436,11 +441,12 @@ describe('field generate: what lands on disk', () => {
     // The create path's file is a track like any other — the shape every
     // request lives in (nested-tracks.md §18, decision 12) — and it must
     // be exactly the file a person would write: no defaulted placement
-    // noise, canonical order, check-green.
+    // noise, canonical order, check-green. In a package the request is
+    // the track's one part.
     const result = await generateVariants(root, 'line', voice);
-    expect(result.recipePath).toBe(join('songs', 'creek', 'tracks', 'line.yaml'));
-    const raw = readFileSync(join(root, 'songs/creek/tracks/line.yaml'), 'utf8');
-    expect(raw).toContain('name: line');
+    expect(result.recipePath).toBe('songs/creek.field/tracks/line/parts/line.yaml');
+    expect(readFileSync(join(root, 'songs/creek.field/tracks/line/track.yaml'), 'utf8')).toContain('name: line');
+    const raw = readFileSync(join(root, 'songs/creek.field/tracks/line/parts/line.yaml'), 'utf8');
     expect(raw).toContain('generative:');
     expect(raw).toContain('text: the water knows the way');
     expect(raw).not.toContain('anchor:'); // defaults stay unwritten
@@ -493,7 +499,7 @@ describe('field generate: what lands on disk', () => {
     const job = stubRequests().find((r) => r['op'] === 'generate')!;
     expect('exaggeration' in job).toBe(false);
     expect('conviction' in job).toBe(false);
-    const raw = readFileSync(join(root, 'songs/creek/tracks/line.yaml'), 'utf8');
+    const raw = readFileSync(join(root, 'songs/creek.field/tracks/line/parts/line.yaml'), 'utf8');
     expect(raw).not.toContain('exaggeration');
     expect(raw).not.toContain('conviction');
   });
@@ -515,7 +521,6 @@ describe('field generate: what lands on disk', () => {
 // becomes the file — which is also why nothing here passes --text.
 describe('field generate and field choose in a song package', () => {
   itSpawnsAWorker('scaffolds a new request as a package track whose part holds the entry, and chooses in place', async () => {
-    convertSong(root, 'creek');
     const pkg = join(root, 'songs/creek.field');
     const result = await generateVariants(root, 'line', { song: 'creek', text: 'the water knows the way', seed: 7, variants: 2 });
     expect(result.files).toEqual([join('songs', 'creek.field', 'audio', 'line', '1.wav'), join('songs', 'creek.field', 'audio', 'line', '2.wav')]);
@@ -536,19 +541,22 @@ describe('field generate: filling a leaf that shipped without takes', () => {
     'name: topline\ninputs:\n  - generative:\n      text: the water knows the way\n';
   const run = { song: 'creek', seed: 7, variants: 2 };
 
-  function writeLeaf(yaml: string): void {
-    mkdirSync(join(root, 'songs/creek/tracks'), { recursive: true });
-    writeFileSync(join(root, 'songs/creek/tracks/topline.yaml'), yaml);
+  // In a package the leaf's request is its part, which the writer names
+  // for its generator, so a comment goes on that file.
+  const leafPath = () => join(root, 'songs/creek.field/tracks/topline/parts/topline.yaml');
+  function writeLeaf(yaml: string, comment?: string): void {
+    writeCompactSong(root, 'creek', { tracks: { topline: yaml } });
+    if (comment !== undefined) writeFileSync(leafPath(), `${comment}\n${readFileSync(leafPath(), 'utf8')}`);
   }
 
   itSpawnsAWorker('takes the request from the entry and fills it in place, comments intact', async () => {
-    writeLeaf(`# generate your own — nobody's creek is anybody else's\n${TAKELESS}`);
+    writeLeaf(TAKELESS, "# generate your own — nobody's creek is anybody else's");
     const result = await generateVariants(root, 'topline', run);
     expect(result.files).toHaveLength(2);
 
     // The comment surviving is the point: a shipped request explains
     // itself, and the fill path never touches the file at all.
-    const raw = readFileSync(join(root, 'songs/creek/tracks/topline.yaml'), 'utf8');
+    const raw = readFileSync(leafPath(), 'utf8');
     expect(raw).toContain("# generate your own — nobody's creek is anybody else's");
 
     expect(entryOf('topline').text).toBe('the water knows the way');
@@ -565,7 +573,7 @@ describe('field generate: filling a leaf that shipped without takes', () => {
     ).rejects.toThrow('the entry already says what to generate, so --text');
     // Nothing was spent: the refusal is pre-flight, and the same run
     // without the flag still works.
-    expect(existsSync(join(root, 'songs/creek/audio/topline'))).toBe(false);
+    expect(existsSync(join(root, 'songs/creek.field/audio/topline'))).toBe(false);
     await generateVariants(root, 'topline', run);
     expect(takesOf('topline').variants).toHaveLength(2);
   });
@@ -592,7 +600,7 @@ describe('field generate: filling a leaf that shipped without takes', () => {
     await expect(generateVariants(root, 'topline', { ...run, text: 'a line' })).rejects.toThrow(
       '"topline" is already a track in creek',
     );
-    expect(existsSync(join(root, 'songs/creek/audio/topline'))).toBe(false);
+    expect(existsSync(join(root, 'songs/creek.field/audio/topline'))).toBe(false);
   });
 
   itSpawnsAWorker('leaves the leaf byte-identical, writing the takes beside the audio', async () => {
@@ -600,21 +608,20 @@ describe('field generate: filling a leaf that shipped without takes', () => {
     // committed, and generating into it made using the tool as documented
     // produce a diff. Bytes, not just content — a re-emit that happened to
     // round-trip would still rewrite comments and key order.
-    writeLeaf(`# generate your own\n${TAKELESS}`);
-    const leafPath = join(root, 'songs/creek/tracks/topline.yaml');
-    const before = readFileSync(leafPath);
+    writeLeaf(TAKELESS, '# generate your own');
+    const before = readFileSync(leafPath());
     await generateVariants(root, 'topline', run);
-    expect(readFileSync(leafPath).equals(before)).toBe(true);
+    expect(readFileSync(leafPath()).equals(before)).toBe(true);
 
     // …and the takes went to their own file, beside the WAVs they pin.
-    expect(existsSync(join(root, 'songs/creek/audio/topline/variants.yaml'))).toBe(true);
+    expect(existsSync(join(root, 'songs/creek.field/audio/topline/variants.yaml'))).toBe(true);
     expect(takesOf('topline').chosen).toBe(1);
     expect(takesOf('topline').variants).toHaveLength(2);
 
     // Choosing is the same promise: it moves a line in the takes file and
     // the track file still does not change.
     await chooseVariant(root, 'topline', { song: 'creek', variant: 2 });
-    expect(readFileSync(leafPath).equals(before)).toBe(true);
+    expect(readFileSync(leafPath()).equals(before)).toBe(true);
     expect(takesOf('topline').chosen).toBe(2);
     expect((await check(root)).diagnostics).toEqual([]);
   });
@@ -637,29 +644,30 @@ describe('field generate: entry mechanics (nested-tracks.md §18 step 3)', () =>
   // name; the run writes gen-keyed takes and must leave every authored
   // file byte-identical.
   function writeGenLeaf(): void {
-    mkdirSync(join(root, 'songs/creek/tracks'), { recursive: true });
-    writeFileSync(
-      join(root, 'songs/creek/tracks/rain-pad.yaml'),
-      'name: rain-pad\ninputs:\n  - generative:\n      prompt: soft rain over a warm pad\n' +
-        '      bpm: 96\n      duration_seconds: 10\n',
-    );
+    writeCompactSong(root, 'creek', {
+      tracks: {
+        'rain-pad':
+          'inputs:\n  - generative:\n      prompt: soft rain over a warm pad\n      bpm: 96\n      duration_seconds: 10\n',
+      },
+    });
   }
 
   itSpawnsAWorker('fills by gen node name and leaves the track file untouched', async () => {
     writeGenLeaf();
-    const trackPath = join(root, 'songs/creek/tracks/rain-pad.yaml');
+    const trackPath = join(root, 'songs/creek.field/tracks/rain-pad/parts/rain-pad.yaml');
     const before = readFileSync(trackPath, 'utf8');
     const result = await generateVariants(root, 'rain-pad', {
       song: 'creek',
       seed: 7,
       variants: 2,
     });
-    expect(result.recipePath).toBe('songs/creek/tracks/rain-pad.yaml');
+    // A fill names the file of the track the entry is on.
+    expect(result.recipePath).toBe('songs/creek.field/tracks/rain-pad/track.yaml');
     // The design constraint, asserted at the byte level: generating
     // changes nothing about the track file.
     expect(readFileSync(trackPath, 'utf8')).toBe(before);
     const takes = readFileSync(
-      join(root, 'songs/creek/audio/rain-pad/variants.yaml'),
+      join(root, 'songs/creek.field/audio/rain-pad/variants.yaml'),
       'utf8',
     );
     expect(takes).toContain('gen: rain-pad');
@@ -693,11 +701,8 @@ describe('field generate: entry mechanics (nested-tracks.md §18 step 3)', () =>
     writeFileSync(src, 'asset bytes');
     await importAsset(root, 'creek', src, 'other');
     rmSync(src);
-    const assetsPath = join(root, 'songs/creek/assets.yaml');
-    writeFileSync(
-      assetsPath,
-      readFileSync(assetsPath, 'utf8').replaceAll('other', 'rain-pad'),
-    );
+    // A package's asset is named by its folder.
+    renameSync(join(root, 'songs/creek.field/audio/other'), join(root, 'songs/creek.field/audio/rain-pad'));
     await expect(
       generateVariants(root, 'rain-pad', { song: 'creek', seed: 7, variants: 1 }),
     ).rejects.toThrow('is also an asset in creek');
@@ -706,11 +711,10 @@ describe('field generate: entry mechanics (nested-tracks.md §18 step 3)', () =>
   });
 
   it('a supercollider node is built, not generated', async () => {
-    mkdirSync(join(root, 'songs/creek/tracks'), { recursive: true });
-    writeFileSync(
-      join(root, 'songs/creek/tracks/kit.yaml'),
-      'name: kit\ninputs:\n  - supercollider:\n      source: kit.scd\n      seed: 1\n      duration: 2\n',
-    );
+    writeFileSync(join(root, 'shared/instruments/kit.scd'), '{ WhiteNoise.ar }');
+    writeCompactSong(root, 'creek', {
+      tracks: { kit: 'inputs:\n  - supercollider:\n      source: kit.scd\n      seed: 1\n      duration: 2\n' },
+    });
     await expect(
       generateVariants(root, 'kit', { song: 'creek', seed: 7, variants: 1 }),
     ).rejects.toThrow('built by a rule, not generated');
@@ -722,7 +726,7 @@ describe('field generate: entry mechanics (nested-tracks.md §18 step 3)', () =>
     const result = await chooseVariant(root, 'rain-pad', { song: 'creek', variant: 2 });
     expect(result.previous).toBe(1);
     const takes = readFileSync(
-      join(root, 'songs/creek/audio/rain-pad/variants.yaml'),
+      join(root, 'songs/creek.field/audio/rain-pad/variants.yaml'),
       'utf8',
     );
     expect(takes).toContain('gen: rain-pad');
@@ -736,7 +740,7 @@ describe('field generate: entry mechanics (nested-tracks.md §18 step 3)', () =>
     // never sees the choice.
     writeGenLeaf();
     await generateVariants(root, 'rain-pad', { song: 'creek', seed: 7, variants: 2 });
-    const takesPath = join(root, 'songs/creek/audio/rain-pad/variants.yaml');
+    const takesPath = join(root, 'songs/creek.field/audio/rain-pad/variants.yaml');
     const raw = readFileSync(takesPath, 'utf8');
     writeFileSync(takesPath, raw.replace('gen: rain-pad', 'gen: other-name'));
     await expect(

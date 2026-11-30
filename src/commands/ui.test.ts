@@ -9,7 +9,7 @@ import { writeWavFloat32 } from '../audio/wav.js';
 import { placedWindow } from '../generators/stem.js';
 import { loadProject } from '../model/project.js';
 import { check } from './check.js';
-import { scaffoldSong } from './create.js';
+import { createSong } from './create.js';
 import { init } from './init.js';
 import { TempoMap } from '../time/tempo.js';
 import { timeHash } from '../package/time.js';
@@ -46,7 +46,7 @@ describe('starting field ui', () => {
     const port = typeof address === 'object' && address !== null ? address.port : 0;
     try {
       init({ dir: root, name: 'album' });
-      scaffoldSong(root, 'creek');
+      createSong(root, 'creek');
       await expect(runUi(root, 'creek', { port, open: false })).rejects.toThrow(
         `port ${port} is already in use`,
       );

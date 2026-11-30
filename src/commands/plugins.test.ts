@@ -7,12 +7,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { scaffoldSong } from './create.js';
+import { createSong, scaffoldSong } from './create.js';
 import { init } from './init.js';
 import { pinProject, pinBeforeCheck } from './plugins.js';
 import { sha256Text } from '../hash.js';
 import { loadProject, verifyAssetHashes } from '../model/project.js';
 import type { PluginInventory } from '../audio/plugins.js';
+import { compactSong, writeCompactSong } from '../testing/compact-song.js';
 
 let root: string;
 
@@ -40,17 +41,33 @@ const inventory: PluginInventory = {
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-plugins-test-'));
   init({ dir: root, name: 'test-album' });
-  scaffoldSong(root, 'opener');
+  createSong(root, 'opener');
+  tracks = {};
 });
 
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+// pinProject writes a pin into a track file's inserts, which a package
+// keeps in files of their own, so its tests run on a song directory.
 function writeTrack(yaml: string, name = 'lead'): string {
   const path = join(root, 'songs/opener/tracks', `${name}.yaml`);
   writeFileSync(path, yaml);
   return path;
+}
+
+// The package's tracks so far. `inMemory` reads them as the package
+// would hold them, for a song with errors a package can't be written
+// with; `onDisk` writes the package and loads the project.
+let tracks: Record<string, string>;
+function track(yaml: string, name = 'lead'): void {
+  tracks[name] = yaml;
+}
+const inMemory = () => compactSong(root, 'opener', { tracks }).project;
+function onDisk() {
+  writeCompactSong(root, 'opener', { tracks });
+  return loadProject(root);
 }
 
 function writeInventory(): void {
@@ -67,6 +84,11 @@ function stateBlob(content: string, slugDir = 'field-fixture'): string {
 }
 
 describe('pinProject (decision 2)', () => {
+  beforeEach(() => {
+    rmSync(join(root, 'songs/opener.field'), { recursive: true });
+    scaffoldSong(root, 'opener');
+  });
+
   it('writes identity, version and latency back, keeping comments, and is idempotent', () => {
     const path = writeTrack(
       [
@@ -143,16 +165,6 @@ describe('pinProject (decision 2)', () => {
     expect(readFileSync(path, 'utf8')).toContain('vst3: 1beeb215');
   });
 
-  it('keeps the built-in arms their own diagnostics through the dispatch (minjudd)', () => {
-    writeTrack('name: lead\ninserts:\n  - effect: freeverb\n    decayy: 2.0\ninputs: []\n');
-    const typo = loadProject(root).diagnostics.map((d) => d.message);
-    expect(typo.some((m) => m.includes('decayy'))).toBe(true);
-
-    writeTrack('name: lead\ninserts:\n  - effect: revrb\n    mix: 0.3\ninputs: []\n');
-    const wrongEffect = loadProject(root).diagnostics.map((d) => d.message);
-    expect(wrongEffect.some((m) => m.includes('freeverb'))).toBe(true);
-  });
-
   it('updates a drifted version only under --update (decision 9)', () => {
     const path = writeTrack(
       'name: lead\ninserts:\n  - plugin: Field Fixture\n    vst3: 1beeb215\n    version: 0.9.0\ninputs: []\n',
@@ -194,14 +206,24 @@ describe('pinProject (decision 2)', () => {
 });
 
 describe('hosted-insert check rules', () => {
+  it('keeps the built-in arms their own diagnostics through the dispatch (minjudd)', () => {
+    track('name: lead\ninserts:\n  - effect: freeverb\n    decayy: 2.0\ninputs: []\n');
+    const typo = inMemory().diagnostics.map((d) => d.message);
+    expect(typo.some((m) => m.includes('decayy'))).toBe(true);
+
+    track('name: lead\ninserts:\n  - effect: revrb\n    mix: 0.3\ninputs: []\n');
+    const wrongEffect = inMemory().diagnostics.map((d) => d.message);
+    expect(wrongEffect.some((m) => m.includes('freeverb'))).toBe(true);
+  });
+
   it('flags an unpinned insert as an error naming the scan', () => {
-    writeTrack('name: lead\ninserts:\n  - plugin: Field Fixture\ninputs: []\n');
-    const project = loadProject(root);
+    track('name: lead\ninserts:\n  - plugin: Field Fixture\ninputs: []\n');
+    const project = inMemory();
     expect(project.diagnostics.some((d) => d.message.includes('is not pinned'))).toBe(true);
   });
 
   it('requires ids when one chain repeats a plugin (decision 6), scoped per track', () => {
-    writeTrack(
+    track(
       [
         'name: lead',
         'inserts:',
@@ -216,11 +238,8 @@ describe('hosted-insert check rules', () => {
       ].join('\n'),
     );
     // The same plugin on another track needs nothing.
-    writeTrack(
-      'name: pad\ninserts:\n  - plugin: Field Fixture\n    vst3: 1beeb215\n    version: 1.0.0\ninputs: []\n',
-      'pad',
-    );
-    const project = loadProject(root);
+    track('name: pad\ninserts:\n  - plugin: Field Fixture\n    vst3: 1beeb215\n    version: 1.0.0\ninputs: []\n', 'pad');
+    const project = inMemory();
     const messages = project.diagnostics.map((d) => d.message);
     expect(messages.some((m) => m.includes('appears 2 times in one chain'))).toBe(true);
     expect(messages.filter((m) => m.includes('appears'))).toHaveLength(1);
@@ -228,7 +247,7 @@ describe('hosted-insert check rules', () => {
 
   it('resolves state refs: missing errors, ambiguity errors, misplaced warns (decision 4)', async () => {
     const sha = stateBlob('{"offset":0.1}');
-    writeTrack(
+    track(
       [
         'name: lead',
         'inserts:',
@@ -240,7 +259,7 @@ describe('hosted-insert check rules', () => {
         '',
       ].join('\n'),
     );
-    expect(loadProject(root).diagnostics).toEqual([]);
+    expect(onDisk().diagnostics).toEqual([]);
 
     // Misplaced: correct content, unconventional directory — a warning.
     rmSync(join(root, 'shared', 'plugins'), { recursive: true });
@@ -251,7 +270,7 @@ describe('hosted-insert check rules', () => {
 
     // Missing entirely: an error.
     rmSync(join(root, 'shared', 'plugins'), { recursive: true });
-    const missing = loadProject(root);
+    const missing = inMemory();
     expect(missing.diagnostics.some((d) => d.message.includes('no state blob matching'))).toBe(
       true,
     );
@@ -266,7 +285,7 @@ describe('hosted-insert check rules', () => {
   });
 
   it('validates params against the inventory when installed, defers when not (decision 3)', () => {
-    writeTrack(
+    track(
       [
         'name: lead',
         'inserts:',
@@ -281,7 +300,7 @@ describe('hosted-insert check rules', () => {
       ].join('\n'),
     );
     // No inventory: repository facts only — the typo is deferred.
-    expect(loadProject(root).diagnostics).toEqual([]);
+    expect(onDisk().diagnostics).toEqual([]);
 
     writeInventory();
     const messages = loadProject(root).diagnostics.map((d) => d.message);
@@ -293,7 +312,7 @@ describe('hosted-insert check rules', () => {
 
   it('strings are for labels the plugin offers, numbers for the rest (decision 3, minjudd)', () => {
     writeInventory();
-    writeTrack(
+    track(
       [
         'name: lead',
         'inserts:',
@@ -307,24 +326,24 @@ describe('hosted-insert check rules', () => {
         '',
       ].join('\n'),
     );
-    const messages = loadProject(root).diagnostics.map((d) => d.message);
+    const messages = inMemory().diagnostics.map((d) => d.message);
     expect(
       messages.some((m) => m.includes('param "Gain" takes a number')),
     ).toBe(true);
     expect(messages.some((m) => m.includes('"9:1" is not one of 2:1, 4:1, 8:1'))).toBe(true);
 
-    writeTrack(
+    track(
       'name: lead\ninserts:\n  - plugin: Field Fixture\n    vst3: 1beeb215\n    version: 1.0.0\n    params:\n      Ratio: 4:1\ninputs: []\n',
     );
-    expect(loadProject(root).diagnostics).toEqual([]);
+    expect(onDisk().diagnostics).toEqual([]);
   });
 
   it('warns on version drift against the inventory without failing the gate (decision 9)', () => {
-    writeTrack(
+    track(
       'name: lead\ninserts:\n  - plugin: Field Fixture\n    vst3: 1beeb215\n    version: 0.9.0\ninputs: []\n',
     );
     writeInventory();
-    const drift = loadProject(root).diagnostics.find((d) =>
+    const drift = onDisk().diagnostics.find((d) =>
       d.message.includes('pinned at 0.9.0; installed is 1.0.0'),
     );
     expect(drift?.severity).toBe('warning');

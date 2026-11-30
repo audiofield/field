@@ -4,12 +4,13 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildLabels } from './build.js';
-import { scaffoldSong } from './create.js';
+import { createSong } from './create.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
 import { describeOffer, push, remoteGitConfig, runningCliHelper } from './push.js';
 import { git } from '../git.js';
 import { fileStore } from '../remote/credentials.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 import { fakeRemote, type FakeRemote } from '../testing/fake-remote.js';
 import type { GeneratorRunner } from '../graph/build.js';
 
@@ -67,22 +68,16 @@ beforeEach(async () => {
   tmp = mkdtempSync(join(tmpdir(), 'field-push-'));
   source = join(tmp, 'source');
   init({ dir: source, name: 'chemicals' });
-  scaffoldSong(source, 'creek');
+  createSong(source, 'creek');
   const wav = join(tmp, 'pad.wav');
   writeWav(wav);
   await importAsset(source, 'creek', wav, 'pad');
-  writeFileSync(
-    join(source, 'songs/creek/tracks/pad-eq.yaml'),
-    'name: pad-eq\ninserts:\n  - effect: eq\n    bands:\n      - type: lowpass\n        frequency: 700\ninputs:\n  - audio: pad\n',
-  );
-  writeFileSync(join(source, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: pad-eq\n');
+  writeCompactSong(source, 'creek', {
+    tracks: { 'pad-eq': 'inserts:\n  - effect: eq\n    bands:\n      - type: lowpass\n        frequency: 700\ninputs:\n  - audio: pad\n' },
+  });
   // A recipe-only song beside it: nothing above its request can be keyed.
-  scaffoldSong(source, 'tall-grass');
-  writeFileSync(
-    join(source, 'songs/tall-grass/tracks/topline.yaml'),
-    'name: topline\ninputs:\n  - generative:\n      text: the water knows the way\n',
-  );
-  writeFileSync(join(source, 'songs/tall-grass/tracks/master.yaml'), 'name: master\ninputs:\n  - track: topline\n');
+  createSong(source, 'tall-grass');
+  writeCompactSong(source, 'tall-grass', { tracks: { topline: 'inputs:\n  - generative:\n      text: the water knows the way\n' } });
   await buildLabels(source, ['//songs/creek/track:master'], copyingRunner);
   commit('chemicals');
   branch = git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: source });
@@ -163,7 +158,7 @@ describe('field push', { timeout: GIT_HEAVY_MS }, () => {
   });
 
   it('offers nothing for a working tree with uncommitted changes, and says so', async () => {
-    writeFileSync(join(source, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: pad-eq\n# edited\n');
+    writeFileSync(join(source, 'songs/creek.field/tracks/master/track.yaml'), 'name: master\n# edited\n');
     const { opts, out } = options();
     const result = await push(opts);
     expect(result.note).toContain('uncommitted changes');

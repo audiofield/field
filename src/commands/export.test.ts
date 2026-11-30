@@ -1,5 +1,4 @@
 import {
-  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -11,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { GeneratorRunner } from '../graph/build.js';
-import { scaffoldSong } from './create.js';
+import { createSong } from './create.js';
 import {
   exportBaseName,
   exportLabels,
@@ -22,6 +21,7 @@ import {
 import { importAsset } from './import.js';
 import { readWavHeader, writeWavFloat32 } from '../audio/wav.js';
 import { init } from './init.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 
 // Export is a copy with a readable name and a version number, so the
 // tests are about the name, which files land, and — most of all — that
@@ -51,10 +51,7 @@ function writeWav(path: string): void {
   writeFileSync(path, Buffer.concat([header, data]));
 }
 
-const writeTrack = (name: string, yaml: string) => {
-  mkdirSync(join(root, 'songs/creek/tracks'), { recursive: true });
-  writeFileSync(join(root, `songs/creek/tracks/${name}.yaml`), yaml);
-};
+const writeTrack = (name: string, yaml: string) => writeCompactSong(root, 'creek', { tracks: { [name]: yaml } });
 
 const eqYaml = (name: string, frequency = 700) =>
   [
@@ -84,7 +81,7 @@ beforeEach(async () => {
   // Never the real Desktop: every test passes an explicit --to.
   dest = mkdtempSync(join(tmpdir(), 'field-export-dest-'));
   init({ dir: root, name: 'test-album' });
-  scaffoldSong(root, 'creek');
+  createSong(root, 'creek');
   const src = join(root, '..', `field-export-src-${Math.random()}.wav`);
   writeWav(src);
   await importAsset(root, 'creek', src, 'pad');
@@ -224,7 +221,7 @@ describe('exportLabels', () => {
   it('exports committed sources too, straight from the song', async () => {
     const [asset] = await exportLabels(root, ['//songs/creek/asset:pad'], { to: dest, runner });
     expect(asset!.to).toBe(join(dest, 'creek-asset-pad-v1.wav'));
-    expect(asset!.from).toBe(join(root, 'songs/creek/audio/pad/pad.wav'));
+    expect(asset!.from).toBe(join(root, 'songs/creek.field/audio/pad/pad.wav'));
   });
 
   it('a changed mix becomes the next version, and the old one survives', async () => {
@@ -351,7 +348,7 @@ describe('exportLabels', () => {
     // committed file when it consumes it as an input. Exporting it as
     // `current` would put different audio on the Desktop under a name
     // that says it matches the project.
-    writeFileSync(join(root, 'songs/creek/audio/pad/pad.wav'), 'different audio entirely');
+    writeFileSync(join(root, 'songs/creek.field/audio/pad/pad.wav'), 'different audio entirely');
 
     await expect(
       exportLabels(root, ['//songs/creek/asset:pad'], { to: dest, runner }),
@@ -370,7 +367,7 @@ describe('exportLabels', () => {
     writeWav(src);
     await importAsset(root, 'creek', src, 'aaa-first');
     rmSync(src);
-    writeFileSync(join(root, 'songs/creek/audio/pad/pad.wav'), 'drifted after import');
+    writeFileSync(join(root, 'songs/creek.field/audio/pad/pad.wav'), 'drifted after import');
 
     await expect(
       exportLabels(root, ['//songs/creek/asset:aaa-first', '//songs/creek/asset:pad'], {
@@ -423,7 +420,7 @@ describe('delivery formatting (multi-rate.md decision 1)', () => {
     const reference = join(dest, 'reference.wav');
     await renderInsertChain({
       op: 'normalize',
-      input: join(root, 'songs/creek/audio/pad/pad.wav'),
+      input: join(root, 'songs/creek.field/audio/pad/pad.wav'),
       output: reference,
       sample_rate: 44100,
       bit_depth: 16,
