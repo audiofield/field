@@ -951,13 +951,16 @@ function renderFacts(
       const own = num(notes['sample_rate']);
       const ticks = int(row['started_at_ticks']);
       const inTicks = own === undefined && ticks !== undefined;
-      // A take in ticks resolves from where it starts, which is its own
-      // bars' start; its end is then that far through the track's tempo.
-      const length = notesTicks(notes, clock.bars, clock.from + (inTicks ? ticks : 0));
+      // A take in ticks resolves from where it starts, `started_at_ticks`
+      // after the whole tick its part starts on, as the build anchors it:
+      // its bars count from there, and its end is that far through the
+      // track's tempo.
+      const anchor = inTicks ? Math.round(clock.from) + ticks : clock.from;
+      const length = notesTicks(notes, clock.bars, anchor);
       const lead = inTicks ? 0 : (((int(row['started_at_samples']) ?? 0) - (int(row['latency']) ?? 0)) * FLICKS_PER_SECOND) / trackRate;
       if (length !== undefined) {
         const played =
-          own !== undefined && own > 0 ? (length * FLICKS_PER_SECOND) / own : clock.flicksOf((inTicks ? ticks : 0) + length);
+          own !== undefined && own > 0 ? (length * FLICKS_PER_SECOND) / own : clock.flicksOf(anchor - clock.from + length);
         const flicks = lead + played + RELEASE_TAIL_SECONDS * FLICKS_PER_SECOND;
         render = { frames: Math.max(0, Math.round((flicks * trackRate) / FLICKS_PER_SECOND)), rate: trackRate };
       }

@@ -1013,6 +1013,29 @@ describe('reading a song package', () => {
         expect(track('keys').inputs[0]!.mute).not.toBe(true);
         expect((await messages()).filter((m) => !m.includes('warning'))).toEqual([]);
       });
+
+      it("measures a take in ticks from the whole tick its part starts on, as it plays, across its track's meter change", () => {
+        // A bar-long note, on a track that goes from 4/4 to 16/4 at tick
+        // 3840. Its part starts a sample before that tick, which plays the
+        // take from the tick itself, in 16/4: 8 s at 120.
+        const notes = 'notes:\n  - {at: [1], length: [1], note: 60, velocity: 100}\ncontrols: []\nbends: []\n';
+        writeFileSync(join(pkg, 'audio', 'keys', `${TAKE}.notes.yaml`), notes);
+        write(
+          `audio/${TAKE}/audio.yaml`,
+          `type: take\nkind: midi\nfile: ../keys/${TAKE}.notes.yaml\ntrack: keys\nlatency: 0\nsha256: ${createHash('sha256').update(notes).digest('hex')}\nbytes: ${Buffer.byteLength(notes)}\n`,
+        );
+        write(
+          'tracks/keys/track.yaml',
+          'name: keys\ninstrument: pad\ntime:\n  meter:\n    - { at: 0, numerator: 4, denominator: 4 }\n    - { at: 3840, numerator: 16, denominator: 4 }\n',
+        );
+        write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n');
+        write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(30 * RATE)}, ${f(31 * RATE)}]\n`);
+        write('markers/after.yaml', `start: { source: s1, position: ${f(40 * RATE)} }\n`);
+        write('tracks/keys/parts/keys.yaml', `at: ${f(95999)}\nentry:\n  record: null\n`);
+        // From tick 3840, 2 s in, through 16 beats to 10 s, and on for the
+        // voices' 4 s release.
+        expect(track('keys').inputs.map((e) => [e.at, e.duration])).toEqual([[95999, 10 * RATE - 95999 + 4 * RATE]]);
+      });
     });
   });
 });
