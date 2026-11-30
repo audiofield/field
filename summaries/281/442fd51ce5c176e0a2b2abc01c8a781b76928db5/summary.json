@@ -1,0 +1,181 @@
+{
+ "version": 1,
+ "name": "Song package migration",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 281,
+  "title": "Move the live-session, live-input, MIDI-out, plugin-hosting, and voice-routing tests onto song packages",
+  "head": "442fd51ce5c176e0a2b2abc01c8a781b76928db5",
+  "headRef": "migrate-audio",
+  "base": "6815fc4d9d962383be3e7a4b67def404e3e570fe",
+  "baseRef": "test-songs",
+  "basePr": 280
+ },
+ "overview": {
+  "summary": [
+   "The audio tests create songs, compile them into live sessions, and compare what the daemon plays with offline renders. A live session is the track graph sent to the audio daemon for playback. This change writes those fixtures as song packages, the directory layout that Field and the app share.",
+   "The tests use <code>createSong</code> and the compact-song writer from the layer below. They keep their authored tracks, effects, timing, and assertions. Audio that sat directly on the output moves onto a child track because a package holds audio on tracks and places those tracks under <code>master</code>, its output.",
+   "This head rebases the same nine-file migration onto package-reader silence handling and fixture-write rollback fixes. The migration itself is byte-identical to the earlier clean head. The review retains that evidence and checks the package integration again."
+  ],
+  "cards": [
+   {
+    "id": "coverage",
+    "title": "Behavior checked",
+    "html": "<ul class=\"tight\"><li>All 97 affected tests passed at <code>a47c873</code>, including real FieldOut routing and the Audio Unit socket case.</li><li>At this head, all 26 live-session, live-input, and compact-song helper tests passed against the new base.</li><li>TypeScript passed at this head. Native build inputs and the nine migrated files are unchanged.</li></ul>"
+   },
+   {
+    "id": "exception",
+    "title": "One deliberate legacy fixture",
+    "html": "The unreachable-input refusal keeps a legacy song. A package makes every stored track reachable from its output, so it cannot represent the invalid graph this test needs. The missing-track and duplicate-input refusals use a package."
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "sessions",
+   "title": "Live sessions retain their audio and edit behavior",
+   "kicker": "Golden renders, cache freezing, and transport fixtures",
+   "intro": [
+    "The live-session tests compile authored tracks into the daemon’s playback graph. Their common fixture keeps two placements of a voice track, a reverb return, and the output effects. Tests that edit the fixture rewrite the complete song through the package writer.",
+    "The plate, hall, and converted-delivery fixtures put the tone on a child track and keep their effects on the output. The plate schema checks find <code>master</code> by name because adding a child changes the session’s track order."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/audiod/live-session.test.ts",
+     "note": "Writes complete package fixtures while retaining audio goldens, edit classification, transport, and cache assertions.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 220,
+       "text": "The gain edit still produces a ramp for output input 2. Forcing the compiler to report no edit made this assertion fail."
+      },
+      {
+       "kind": "verify",
+       "line": 347,
+       "text": "The plate checks read the output chain by name. All 12 live-session tests passed, including the plate, hall, and cross-rate audio comparisons."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "inputs",
+   "title": "Live inputs keep their routing and refusal checks",
+   "kicker": "File-fed audio, monitoring, and FieldOut rings",
+   "intro": [
+    "A live input carries sound from outside the song through a track’s effects and the buses above it. These fixtures keep that path, its latency compensation, and the rule that a live input stays audible only once even when its track is placed twice.",
+    "The monitor and ring fixtures need one empty voice track under a one-bar output. The package helper supplies that output placement. FieldOut is the SuperCollider plugin that writes voice audio into the daemon’s shared-memory ring."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/audiod/live-input.test.ts",
+     "note": "Moves valid input graphs to packages and separates the legacy unreachable-track case.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 333,
+       "text": "Removing the compiler’s reachability guard made this refusal test fail. The six tests also passed with the guard intact, including latency-aligned live/offline audio."
+      }
+     ]
+    },
+    {
+     "path": "src/audiod/live-monitor.test.ts",
+     "note": "Uses a package for the empty track that receives monitored capture audio.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All four monitoring tests passed against the real daemon, including playback while stopped and cleanup when the arming connection closes. This result is from the clean a47c873 review; this test file and the native build inputs are unchanged."
+      }
+     ]
+    },
+    {
+     "path": "src/audiod/live-ring.test.ts",
+     "note": "Uses the same package shape for the shared-memory input ring.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All eight ring tests passed with FieldOut built from this head, including both tests that run the real plugin. This result is from the clean a47c873 review; this test file and the native build inputs are unchanged."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "plugins-midi",
+   "title": "Hosted effects and MIDI keep their native seams",
+   "kicker": "Plugin identity, latency, and scheduled messages",
+   "intro": [
+    "The hosted-plugin tests keep their tone track and tempo change while writing them as a package. Tests that change the lead or output chain rewrite that fixture with the replacement chain.",
+    "The MIDI tests retain a twelve-bar silent song for their schedules. Their helper also accepts the alternate song rate needed to check converted delivery. The daemon, virtual MIDI ports, and monitors remain real collaborators."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/audio/plugin-hosting.test.ts",
+     "note": "Migrates the live plugin fixtures and their edited chains to packages.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All 26 plugin-hosting tests passed, including live/offline byte equality, output-chain latency, refusal diagnostics, and the Audio Unit socket teardown case. This result is from the clean a47c873 review; this test file and the native build inputs are unchanged."
+      }
+     ]
+    },
+    {
+     "path": "src/audiod/midi-out.test.ts",
+     "note": "Writes the silent bed and alternate-rate versions through one package helper.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All 11 MIDI tests passed, including converted delivery, note cleanup, loop timing, and MIDI clock. This result is from the clean a47c873 review; this test file and the native build inputs are unchanged."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "voices",
+   "title": "Voice commands route package tracks through the daemon",
+   "kicker": "Command fixtures and real SuperCollider voices",
+   "intro": [
+    "A track’s instrument identifies the SuperCollider program that plays its voice. These fixtures preserve the instrument and recording entry while moving the track under the package output.",
+    "The command and routing tests use a host stub where they check arguments and lifecycle. The end-to-end routing tests use real SuperCollider voices and MIDI sources to prove that each named source reaches only its assigned track."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/sc/voice/routing.test.ts",
+     "note": "Writes package voice tracks, including the alternate-rate song and output limiter case.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All eight routing tests passed, including input cleanup, preserved loop and solo state, and refusal under converted delivery. This result is from the clean a47c873 review; this test file and the native build inputs are unchanged."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/sc.test.ts",
+     "note": "Creates the voice-command track as a package and rewrites it to add the instrumentless refusal target.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All 20 command tests passed, including the four package-backed voice-command tests and the real sclang note cases. This result is from the clean a47c873 review; this test file and the native build inputs are unchanged."
+      }
+     ]
+    },
+    {
+     "path": "src/sc/voice/routing-voice.test.ts",
+     "note": "Creates and extends the package fixture used by real voice-routing tests.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "Both end-to-end tests passed with the built FieldOut plugin: a voice reached its daemon input, and each MIDI source played only its assigned voice. This result is from the clean a47c873 review; this test file and the native build inputs are unchanged."
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
