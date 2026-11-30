@@ -1,0 +1,72 @@
+{
+ "version": 1,
+ "name": "Playback parity handoff",
+ "project": "app-playback-parity",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 293,
+  "title": "Say where to start app-playback-parity, with what song-packages left for it",
+  "head": "d9199f2e42def6ed853c19941096ac20e28e4405",
+  "headRef": "parity-resume",
+  "base": "9b067b69f714aa52199d9498e4552c6d3b77945a",
+  "baseRef": "main"
+ },
+ "overview": {
+  "summary": [
+   "App playback parity is the work to make a song sound the same in field-cli and the Field app. Song-packages supplies the shared song format, but some playback features still differ. This change adds a starting point to the parity plan so the next person can resume without reconstructing the handoff.",
+   "The new §6 orders the work: settle two design questions, read the package contract and test helper, check two known bugs, and check the app-side tasks. Playback code and the plan’s <code>draft</code> status stay unchanged."
+  ],
+  "cards": [
+   {
+    "id": "decisions",
+    "title": "Decisions before implementation",
+    "html": "<ul class=\"tight\"><li><b>Channel effects.</b> Decide whether field-cli builds equivalents of the app’s effects or waits for Audio Units, the plugin format named in the plan.</li><li><b>Master section.</b> Decide whether parity work waits for plugin hosting or leaves the master section to that project.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "handoff",
+   "title": "Resume from the package contract",
+   "kicker": "The plan gains an ordered starting point after song-packages.",
+   "intro": [
+    "A song package is the folder format both programs read and write. The completed song-packages project records that format and its remaining playback limits. The new instructions send the next worker to that record, the current project model, and the helper that writes compact test inputs as packages.",
+    "The handoff also separates known implementation bugs from parity work. It names a late take that can exceed its recording window and a seeded SuperCollider render that can vary under load. The final step asks the worker to check which app-side changes are still outstanding."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "docs/projects/app-playback-parity/readme.md",
+     "collapsed": false,
+     "note": "§6 gives the next worker the decisions, source material, known bugs, and app-side checks needed to resume playback parity.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 73,
+       "text": "The two design questions already exist in §5, and the plan remains draft/next at both base and head. This section does not claim the design is ready."
+      },
+      {
+       "kind": "verify",
+       "line": 77,
+       "text": "Both relative links resolve. The song-packages plan has sections 9 and 10, its outcome records shipment on 2026-11-30, and the named compact-song helper writes test songs through the package writer."
+      },
+      {
+       "kind": "verify",
+       "line": 85,
+       "text": "Issues #288 and #289 are open and match these descriptions. No audio tests were run for this documentation-only change."
+      },
+      {
+       "kind": "context",
+       "line": 92,
+       "text": "These are app-side tasks to check when work resumes. This review checks the public package contract and field-cli behavior; it does not establish the app’s current implementation status."
+      },
+      {
+       "kind": "verify",
+       "text": "project check passed, project show app-playback-parity printed the added section, and git diff --check found no whitespace errors."
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
