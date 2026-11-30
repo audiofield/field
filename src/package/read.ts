@@ -783,12 +783,16 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       if (order === undefined) return [{ shift: 0, lo: 0, hi: songEndFrames }];
       const onSource = sourceOf.get(p.id) ?? 's1';
       const spans = spansOn(onSource, rate);
-      const sped = onBar.has(p.id)
-        ? spedOn(onSource, rate).find(({ piece }) => piece.sourceStart <= BigInt(p.at) && BigInt(p.at) < piece.sourceEnd)
-        : undefined;
-      if (sped === undefined) return spans;
-      const start = songFrame(p.at, { sourceStart: Number(sped.piece.sourceStart), songStart: Number(sped.piece.songStart), speed: sped.stretch.speed });
-      return [...spans, { shift: start - p.at, lo: Number(sped.piece.songStart), hi: Number(sped.piece.songEnd) }];
+      if (!onBar.has(p.id)) return spans;
+      // Every pass of such a stretch that holds its start, as doubled bars
+      // play a part twice.
+      const sped = spedOn(onSource, rate)
+        .filter(({ piece }) => piece.sourceStart <= BigInt(p.at) && BigInt(p.at) < piece.sourceEnd)
+        .map(({ piece, stretch }) => {
+          const start = songFrame(p.at, { sourceStart: Number(piece.sourceStart), songStart: Number(piece.songStart), speed: stretch.speed });
+          return { shift: start - p.at, lo: Number(piece.songStart), hi: Number(piece.songEnd) };
+        });
+      return [...spans, ...sped];
     };
     const panOf = new Map<string, { pan: number; law: 'equal_power' | undefined }>();
     const parts: {

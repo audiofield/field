@@ -653,6 +653,18 @@ describe('reading a song package', () => {
       write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [2, 1, 1]\nat: ${f(BAR)}\nduration: ${f(BAR)}\n`);
       expect(audio('track-1').map((e) => [e.at, e.duration, e.stretch])).toEqual([[BAR, (2 * BAR) / 3, undefined]]);
     });
+
+    it('plays a part anchored to its bar at every pass of a stretch at another speed', () => {
+      // Bar 1 at 3/2, then bar 1 again at 3/2: two passes of two thirds of a bar.
+      write('time/a.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: start\ntempo: 180\nmeter: { numerator: 4, denominator: 4 }\nspeed: 3/2\n`);
+      write('time/b.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: { segment: a, position: ${f(BAR)} }\ntempo: 180\nmeter: { numerator: 4, denominator: 4 }\nspeed: 3/2\n`);
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [1, 1, 1]\nduration: ${f(BAR / 2)}\n`);
+      const short = (2 * BAR) / 3;
+      expect(audio('track-1').map((e) => [e.at, e.duration, e.stretch])).toEqual([
+        [0, BAR / 2, undefined],
+        [short, BAR / 2, undefined],
+      ]);
+    });
   });
 
   it('reads each marker at its sample, leaving loops and skips to the app', () => {
