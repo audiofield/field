@@ -696,7 +696,8 @@ write that adds an error is put back.
 - **What a track file refuses:** splitting or front-trimming a looped
   clip, or a lane placing a track at another rate.
 - **Any edit to a part on a track at another rate** than the session's,
-  whose frames the view's samples don't count.
+  audio or generated, whose frames, and a generated entry's samples and
+  render, the view's samples don't count.
 - **Splitting a `generative:` or `record:` entry,** whose takes go by
   its name, so its second half would have none.
 

@@ -414,6 +414,20 @@ describe('editing a clip in a song package', () => {
       await clean();
     });
 
+    it("refuses a generated part on a track at another rate than the session's", () => {
+      write('tracks/keys/track.yaml', 'name: keys\ninstrument: pad\nrate: 44100\n');
+      for (const gesture of [
+        { op: 'split', offset: BAR },
+        { op: 'move', delta: BAR },
+        { op: 'stretch', edge: 'start', offset: BEAT },
+      ] as const) {
+        expect(edit('keys', 0, gesture)).toEqual({ ok: false, message: "a cross-rate track's clips cannot be moved, split, or trimmed yet" });
+      }
+      expect(read('tracks/keys/parts/keys.yaml')).toBe(
+        `anchor: bar\nbar: [2]\nat: ${f(BAR)}\nduration: ${f(2 * BAR)}\nentry:\n  notes: riff\n  at: [2]\n  duration: [2]\n`,
+      );
+    });
+
     it('refuses to split a generation, whose second half would have no takes', () => {
       write(
         'tracks/keys/parts/keys.yaml',

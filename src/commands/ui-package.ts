@@ -70,9 +70,10 @@ export function editPackageClip(clip: PackageClip, gesture: ClipGesture): ClipOu
   if (front && placed?.data.rate !== undefined && placed.data.rate !== clip.rate) {
     return { ok: false, message: `a cross-rate track cannot be ${verb} yet` };
   }
-  // A part's frames are its own track's, which the view's samples count
-  // only at the session's rate.
-  if (origin.kind === 'part' && clip.owner.data.rate !== undefined && clip.owner.data.rate !== clip.rate) {
+  // A part's frames are its own track's, as a generated entry's samples
+  // and its render's are, which the view's samples count only at the
+  // session's rate.
+  if ((origin.kind === 'part' || origin.kind === 'generated') && clip.owner.data.rate !== undefined && clip.owner.data.rate !== clip.rate) {
     return { ok: false, message: "a cross-rate track's clips cannot be moved, split, or trimmed yet" };
   }
   if (origin.kind === 'lane') return editLane(clip, entry, origin.file, gesture);

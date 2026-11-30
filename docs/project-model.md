@@ -391,8 +391,8 @@ stays as it was:
   takes under it, any part in a song whose time has several records, and
   a lane the output plays a stray track in, which has no lane file. It
   also refuses what it refuses in a track file: splitting or front-trimming
-  a looped clip or a track at another rate, and any edit to a part on a
-  track at another rate than the session's. It doesn't split a
+  a looped clip or a track at another rate, and any edit to a part, audio
+  or generated, on a track at another rate than the session's. It doesn't split a
   `generative:` or `record:` entry, whose takes go by its name.
 
 `field fmt` leaves a package's files alone.
