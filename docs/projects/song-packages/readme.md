@@ -19,8 +19,9 @@ The reader reads field-cli's own keys for a
 track's own time, a pan inside a track, a tempo ramp, and a MIDI take
 (§9.13). `field song create` makes a package, and bloom has moved (§9.4
 step 2). Tests writing their songs as packages, then retiring the old
-layout with `field song convert` (§9.12), and time-stretched segments
-are next. Every session on the author's devices, ten
+layout with `field song convert` (§9.12), are next. `field ui` edits a
+package's clips (§9.14), and a segment at another speed plays its parts'
+audio stretched (§9.15). Every session on the author's devices, ten
 at versions 16 and 17, passes `field check` and builds, and three tracks
 match the app's frame counts exactly (§8).
 
@@ -534,9 +535,9 @@ session written so far takes, so those still play as §8 measured them.
 
 Not yet:
 
-- **A stretch at another speed** plays nothing, with a warning, because
-  field-cli has no time-stretcher. That includes a part whose own speed
-  cancels its segment's.
+- **A part's own speed** plays nothing, with a warning, including a
+  speed that cancels its segment's. A stretch at another speed plays its
+  parts' audio stretched (§9.15).
 - **A file still downloading** isn't distinguished from a missing anchor,
   so a segment anchored to one plays at the end.
 - **A bar on a source played twice** counts through the song rather than
@@ -705,3 +706,97 @@ Rejected: rewriting a part's comp to move or cut what it plays, which
 the app shows as a different take; and editing the part behind a clip
 that plays only some of it, which would move audio the gesture didn't
 touch.
+
+### 9.15 A stretch at another speed plays a stretched render (2026-11-29)
+
+A segment that plays its source at another speed, which the Field app
+writes when **STRETCH** is on and the tempo changes, plays in field-cli
+as the app plays it: each part's audio, stretched by the segment's
+speed, where the segment puts it in the song. field-cli matches the app
+in sound, not bit for bit.
+
+- **What stretches.** Only audio. A part's comp plays its takes and
+  imports stretched. A generated part, a notes part, and a MIDI take
+  render from the song's tempo already, so each plays unstretched from
+  where the stretch puts its start, and the click follows the segment's
+  tempo. A part anchored to its bar is never stretched either, as §9.8
+  decided: where a stretch at another speed holds its start, it plays at
+  speed 1 from where the stretch puts that start, as far as the stretch
+  reaches. A part's effective speed is its own times its segment's.
+  field-cli doesn't read a part's own speed yet, so the effective speed
+  is the segment's, and a part with a speed of its own still warns and
+  plays nothing. A song of one addition at another speed plays through
+  the full time order, like a song of several.
+- **The model.** The reader lowers a sped stretch's parts on its source
+  alone, as though it played at speed 1 there, and moves each window onto
+  the song. The window's start and end, its fades, and its offset into
+  its file each divide by the speed, rounding a half up as the time
+  order rounds. Its start and end move separately, so windows that abut
+  on the source abut in the song. Each window becomes an `audio:` entry
+  with `stretch: {speed, keeps_pitch}`, whose `source_offset`, `slip`,
+  and fades count the frames of the audio's stretched render. `speed` is
+  the exact fraction as `p/q`. The key is field-cli's alone: the
+  package's time records already hold the speed, the app never reads
+  the key, and the package writer refuses an entry that holds one. The
+  schema refuses `stretch:` on anything but `audio:`, and on an entry
+  that loops, since the reader lowers a loop to windows before it
+  stretches them.
+- **The graph.** An entry with `stretch:` plays
+  `//songs/<song>/stretch:<audio>-<p>-<q>`, with `-tape` added where the
+  pitch isn't kept: one node for each audio, speed, and choice, however
+  many entries play it. It renders at the audio's own rate and converts
+  at the edge like any source. Its action key holds the audio's content
+  hash, the speed, `keeps_pitch`, and the stretcher's version, so the
+  build cache holds each stretch once. The render is a cache entry and
+  is never written into the package.
+- **The daemon.** `field-audiod --render` gains a `stretch` op, and the
+  render plan's version goes to 12. Frame f of the render is frame
+  f × speed of the audio, and the render holds the audio's frames divided
+  by the speed, rounding a half up and never to nothing.
+  - With its pitch kept, Signalsmith Stretch 1.4.0 runs at its default
+    preset, `configure(channels, 0.12 × rate, 0.03 × rate)`, written out
+    so a later release that changes the preset can't change a cached
+    stretch. Its randomness, which runs only below half speed, is
+    seeded, and its input arrives in blocks of 4096 frames, so one input
+    always gives one output. A seek that pre-rolls takes out its input
+    and output latency, so output frame 0 lines up with input frame 0,
+    and a flush reads its tail to the exact length. A sound shorter than
+    twice the seek is stretched with silence after it and cut back.
+  - Like tape, a Kaiser-windowed sinc reads the audio at exactly
+    f × speed: 128 taps wide at the lower of the two rates, with 100 dB
+    of stopband and its cutoff at that rate's Nyquist, read from a table
+    of 1024 points a tap and interpolated between them. It is the rate
+    converter's design, but not its polyphase code, which designs one
+    phase for each step of the denominator: a speed such as 12137/12000,
+    an ordinary tempo change, would need 12000.
+  - `field-dsp-check stretch` measures both ways at eight speeds: each
+    length, two runs giving the same bits, a tone burst landing where its
+    position divided by the speed puts it, the pitch kept or following
+    the speed, and nothing folded down from past the output's Nyquist.
+- **The libraries.** Signalsmith Stretch and Signalsmith Linear 0.6.6,
+  the FFT library it builds on, are both MIT-licensed. They come into
+  `native/audiod/CMakeLists.txt` through FetchContent from their GitHub
+  repositories, each pinned to its release's commit rather than its tag,
+  so a moved tag can't change what a cached stretch holds. Linear's
+  Accelerate backend is off, so the FFT is the library's own on every
+  platform, built with the daemon's `-ffp-contract=off`. That makes a
+  stretch the same every time on one build. It isn't promised across
+  platforms, which the determinism policy allows for a render that
+  sounds the same.
+- **Seams.** Each sped stretch is lowered on its own, so a part that
+  plays across the join of a sped stretch and its neighbor fades out on
+  one side and in on the other over the 5 ms seam fade, divided by the
+  speed on the sped side, rather than crossfading.
+
+Rejected: stretching each part's comp as one render, as the app does.
+The graph would need a node keyed on a comp's whole tree and lowering,
+and a comp's windows stretched one take at a time sound the same except
+within a stretcher block of a seam, and they share one cached render
+across every comp that places the take. Also rejected: stretching in
+the live engine as it plays, which would give a play and a bounce two
+paths and make playback depend on the stretcher keeping up.
+
+Not yet: a part's own speed, and a head or a tail past a part's window,
+which the reader still warns of. A part anchored to its bar that runs on
+past the end of a stretch at another speed stops there rather than
+playing on into the next stretch.

@@ -91,6 +91,18 @@ export function convertRefName(ref: string): string | undefined {
   return ref.startsWith(CONVERT_REF_PREFIX) ? ref.slice(CONVERT_REF_PREFIX.length) : undefined;
 }
 
+// A stretched render the graph minted for an `audio:` entry with a
+// `stretch:` (song-packages.md §9.15): `stretch:<name>` in wiring,
+// //songs/<song>/stretch:<name> as a label, named for the audio, the speed,
+// and whether the pitch is kept. Never authored, like gen: and convert:.
+const STRETCH_REF_PREFIX = 'stretch:';
+export function stretchRef(name: string): string {
+  return `${STRETCH_REF_PREFIX}${name}`;
+}
+export function stretchRefName(ref: string): string | undefined {
+  return ref.startsWith(STRETCH_REF_PREFIX) ? ref.slice(STRETCH_REF_PREFIX.length) : undefined;
+}
+
 // A record entry's node in wiring: `record:<name>` names the record node
 // (recording.md §4) — the owning track's name, or <track>-<id> — whose
 // chosen take the entry plays. The graph expands every record entry

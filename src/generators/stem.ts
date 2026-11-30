@@ -7,7 +7,7 @@ import { readWavHeader } from '../audio/wav.js';
 // spelling is free and only the resulting order matters, which is why
 // the buildable sort below is spelling-blind: order is the one channel
 // a spelling change could reach the key through.
-import { convertRefName, genRef, genRefName, recordRef, tapRefName, trackRef, trackRefName } from '../labels.js';
+import { convertRefName, genRef, genRefName, recordRef, stretchRefName, tapRefName, trackRef, trackRefName } from '../labels.js';
 import type { EffectInsert, InputEntry, Track } from '../schema/index.js';
 import { isHostedInsert } from '../schema/index.js';
 import type { NotesFile, ResolvedNotes } from '../schema/notes.js';
@@ -438,7 +438,7 @@ export function planTrack(
   // — where the two really are different sources and the order only has
   // to be deterministic.
   const buildableName = (r: string): string =>
-    trackRefName(r) ?? genRefName(r) ?? convertRefName(r) ?? tapRefName(r) ?? r;
+    trackRefName(r) ?? genRefName(r) ?? convertRefName(r) ?? tapRefName(r) ?? stretchRefName(r) ?? r;
   const buildable = refs
     .filter((r) => !sha256BySource.has(r))
     .sort((a, b) => {

@@ -122,6 +122,13 @@ Beyond the offsets, an entry can carry `duration`, `fade_in` and
 `fade_out`, `gain_db`, `pan` and `pan_law`, `mute`, a `loop:` map, and an optional
 `id` — the handle automation attaches to. Every edit is a diff.
 
+An `audio:` entry can also carry `stretch: {speed: 3/2}`, and
+`keeps_pitch: false` beside the speed to play it like tape. It plays the
+audio's stretched render, its frame f the audio's frame f × speed, and
+its `source_offset`, `slip`, and fades count that render's frames. The
+reader of a song package writes it on each window a segment at another
+speed plays (song-packages.md §9.15). A stretched entry doesn't loop.
+
 `mute: true` takes the placement out of the mix while leaving it, and
 every other field, in the file: the stem plans as though the entry were
 absent, so its sends go silent too, and `mute: false` brings it back

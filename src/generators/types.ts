@@ -1,5 +1,6 @@
 import type { ResampleSpec } from './resample.js';
 import type { StemSpec } from './stem.js';
+import type { StretchSpec } from './stretch.js';
 import type { VoiceRenderSpec } from './voice-render.js';
 
 // A Generator owns everything type-specific about realizing one spec
@@ -28,7 +29,7 @@ export interface SupercolliderSound {
   channels: 1 | 2;
 }
 
-export type GeneratorSpec = SupercolliderSound | StemSpec | ResampleSpec | VoiceRenderSpec;
+export type GeneratorSpec = SupercolliderSound | StemSpec | ResampleSpec | StretchSpec | VoiceRenderSpec;
 
 export interface RunContext {
   root: string; // absolute project root

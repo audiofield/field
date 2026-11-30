@@ -574,3 +574,42 @@ lets a MIDI take hear the daemon's own outputs, so a test can measure a
 schedule's timing in the daemon that sends it, and on macOS the null
 clock runs as a realtime thread, as a device's callback does, so its
 blocks start on time on a loaded machine.
+
+## Stretching a sound
+
+The build's `stretch` rule ([build-graph.md](build-graph.md)) runs
+`field-audiod --render` with the `stretch` op to play a sound at another
+speed, as a segment of a song package at another speed asks for
+([projects/song-packages/readme.md](projects/song-packages/readme.md)
+§9.15). The plan names the input and output files, the exact speed as a
+numerator and a denominator, and whether the pitch stays:
+
+```json
+{ "version": 12, "op": "stretch", "input": "take.wav", "output": "stretched.wav",
+  "speed_numerator": 3, "speed_denominator": 2, "keeps_pitch": true }
+```
+
+Frame f of the output is frame f × speed of the input. The output is at
+the input's rate, in float32, and holds the input's frames divided by
+the speed, rounding a half up and never to nothing. `src/dsp/stretch.cpp`
+stretches two ways:
+
+- **Keeping the pitch**, it runs Signalsmith Stretch 1.4.0 at its default
+  preset, a 0.12 s block every 0.03 s, with its randomness seeded and its
+  input fed in fixed blocks of 4096 frames, so one input always gives
+  one output. A seek that pre-rolls takes out the stretcher's input and
+  output latency, so output frame 0 lines up with input frame 0, and a
+  flush reads its tail to the exact length.
+- **Like tape**, with `keeps_pitch: false`, it reads the input at exactly
+  f × speed through a Kaiser-windowed sinc, 128 taps wide at the lower
+  of the input's and the output's rates, with its cutoff at that rate's
+  Nyquist, so the pitch follows the speed and a sound sped up doesn't
+  alias.
+
+Signalsmith Stretch and Signalsmith Linear, the FFT library it builds
+on, are MIT-licensed, and `native/audiod/CMakeLists.txt` fetches each
+from its GitHub repository at a pinned release commit. Linear's
+Accelerate backend stays off, so the FFT is the library's portable one.
+`field-dsp-check stretch` measures both ways: each length, the same bits
+from two runs, where a tone burst lands, the pitch, and the filter's
+stopband.

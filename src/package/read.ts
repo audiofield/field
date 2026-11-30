@@ -17,6 +17,7 @@ import {
   type SongSpan,
   type Window,
 } from './arrangement.js';
+import { songFrame, songWindow } from './stretch.js';
 import { cableName, SEND_GAIN } from './cable.js';
 import { parseTimeRecord, songOrder, songPieces, timeHash, type SongOrder, type TimeRecord } from './time.js';
 import { PPQ, RELEASE_TAIL_SECONDS } from '../constants.js';
@@ -261,7 +262,6 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       ({ source, start: sourceStart } = origin(data));
       const range = list(data['range']);
       sourceEnd = int(range[1]) ?? Infinity;
-      if ((fraction(data['speed']) ?? 1) !== 1) warn(`time/${first.id}.yaml`, 'plays at another speed, which this Field does not play yet');
       if (int(data['downbeat']) !== undefined && int(data['downbeat']) !== sourceStart) {
         warn(`time/${first.id}.yaml`, 'starts its bars off the segment start, which this Field does not show yet');
       }
@@ -269,8 +269,8 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   }
   // A song of more than one record, a double, a cut, or a change of tempo
   // or meter, plays its sources through the full time order, as stretches
-  // of song time. A song of one plain addition plays its one stretch as it
-  // always has.
+  // of song time, and so does one whose addition plays at another speed. A
+  // song of one plain addition plays its one stretch as it always has.
   // field-cli's exact time, a tempo ramp the app plays as steady stretches,
   // holds while the time records are the ones it was written beside; once
   // the app edits the time, the records say what plays.
@@ -289,7 +289,8 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   } else if (current && kept === undefined) {
     warn('song.yaml', "keeps a tempo ramp that isn't a tempo and meter field-cli can play, so the song plays the records' steady tempos");
   }
-  const order = additions.length > 1 || additions.some((a) => a.data['type'] === 'removal' || a.data['replaces'] !== undefined)
+  const order = additions.length > 1 ||
+    additions.some((a) => a.data['type'] === 'removal' || a.data['replaces'] !== undefined || (fraction(a.data['speed']) ?? 1) !== 1)
     ? timeOrder(at, additions, songRate, { tempo, meter }, kept, warn)
     : undefined;
   const songTime =
@@ -353,6 +354,12 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     }
     return spans;
   };
+  // The stretches at another speed that play each source, in frames at a
+  // rate, each lowered on its source and moved onto the song after.
+  const spedOn = (onSource: string, rate: number) =>
+    songPieces(order!, onSource, 0n, 1n << 60n, { rate })
+      .filter((piece) => !isOne(order!.stretches[piece.stretch]!.speed))
+      .map((piece) => ({ piece, stretch: order!.stretches[piece.stretch]! }));
 
   const song: Yaml = {
     name: songFile['name'],
@@ -547,12 +554,11 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
           length !== undefined ? framesOf(from + length, rate) : inferred !== undefined ? framesOf(from + inferred, rate) : Number.MAX_SAFE_INTEGER;
         // Stretches that follow on from each other, on the source and in the
         // song, play as one run: a tempo change alone neither cuts nor
-        // repeats the part, so it plays on across it.
-        const pieces = joinRuns(
-          songPieces(order, str(data['source']) ?? 's1', BigInt(start), BigInt(end), { rate }).filter((piece) =>
-            isOne(order.stretches[piece.stretch]!.speed),
-          ),
-        );
+        // repeats the part, so it plays on across it. A render isn't
+        // stretched, so in a stretch at another speed it plays at its own
+        // speed from where the stretch places its start, as its notes follow
+        // that stretch's tempo already.
+        const pieces = joinRuns(songPieces(order, str(data['source']) ?? 's1', BigInt(start), BigInt(end), { rate }));
         const first = pieces[0];
         const { anchor: _anchor, at: _at, duration: _duration, source_offset: offset, ...rest } = entry;
         // Cut, it plays nothing, and its entry stays, muted, so its takes
@@ -764,13 +770,26 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     // Each part's source, which says where it plays in a song of several
     // segments.
     const sourceOf = new Map<string, string>();
-    const spansOf = (p: Placement): SongSpan[] =>
-      order !== undefined ? spansOn(sourceOf.get(p.id) ?? 's1', rate) : [{ shift: 0, lo: 0, hi: songEndFrames }];
+    // The parts anchored to their bars, whose audio never stretches
+    // (§9.8): in a stretch at another speed, one plays at speed 1 from
+    // where the stretch puts its start, as far as the stretch goes.
+    const onBar = new Set<string>();
+    const spansOf = (p: Placement): SongSpan[] => {
+      if (order === undefined) return [{ shift: 0, lo: 0, hi: songEndFrames }];
+      const onSource = sourceOf.get(p.id) ?? 's1';
+      const spans = spansOn(onSource, rate);
+      const sped = onBar.has(p.id)
+        ? spedOn(onSource, rate).find(({ piece }) => piece.sourceStart <= BigInt(p.at) && BigInt(p.at) < piece.sourceEnd)
+        : undefined;
+      if (sped === undefined) return spans;
+      const start = songFrame(p.at, { sourceStart: Number(sped.piece.sourceStart), songStart: Number(sped.piece.songStart), speed: sped.stretch.speed });
+      return [...spans, { shift: start - p.at, lo: Number(sped.piece.songStart), hi: Number(sped.piece.songEnd) }];
+    };
     const panOf = new Map<string, { pan: number; law: 'equal_power' | undefined }>();
     const parts: {
       raised: [number, string, string];
       p: Placement;
-      over: Pick[];
+      over: { from: number; to: number }[]; // on the part's source, in flicks
       fades: [number, number];
       file: string;
       bar: boolean;
@@ -797,6 +816,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       if (order === undefined && partSource !== source) continue;
       sourceOf.set(id, partSource);
       const bar = data['anchor'] === 'bar' ? barPosition(data['bar']) : undefined;
+      if (data['anchor'] === 'bar') onBar.add(id);
       // In a song of several segments a bar counts through the song's
       // tempo and meter, and the part sits on its source where that bar
       // plays.
@@ -835,19 +855,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         over: list(data['over'])
           .map(map)
           .filter((o) => int(o['from']) !== undefined && int(o['to']) !== undefined && int(o['from'])! < int(o['to'])!)
-          // On the part's source, like its position: song frames are the
-          // source less where the song's stretch of it starts, and nothing
-          // past the stretch plays.
-          .flatMap((o) =>
-            order === undefined
-              ? [{ from: Math.max(0, toFrames(int(o['from'])! - sourceStart)), to: Math.min(songEndFrames, toFrames(int(o['to'])! - sourceStart)), id }]
-              : spansOn(partSource, rate).map((span) => ({
-                  from: Math.max(span.lo, toFrames(int(o['from'])!) + span.shift),
-                  to: Math.min(span.hi, toFrames(int(o['to'])!) + span.shift),
-                  id,
-                })),
-          )
-          .filter((o) => o.from < o.to),
+          .map((o) => ({ from: int(o['from'])!, to: int(o['to'])! })),
       });
     }
     parts.sort((a, b) => {
@@ -859,48 +867,65 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       return 0;
     });
 
+    // A part's over ranges on the song: on its source, like its position,
+    // so song frames are the source less where the song's stretch of it
+    // starts, and nothing past the stretch plays.
+    const overOf = (part: (typeof parts)[number], spans: SongSpan[]): Pick[] =>
+      part.over
+        .flatMap((o) =>
+          order === undefined
+            ? [{ from: Math.max(0, toFrames(o.from - sourceStart)), to: Math.min(songEndFrames, toFrames(o.to - sourceStart)), id: part.p.id }]
+            : spans.map((span) => ({
+                from: Math.max(span.lo, toFrames(o.from) + span.shift),
+                to: Math.min(span.hi, toFrames(o.to) + span.shift),
+                id: part.p.id,
+              })),
+        )
+        .filter((o) => o.from < o.to);
+
     const missing = new Set<string>();
     const capped = new Set<string>();
-    const windows = playedWindows(
-      parts.map((p) => p.p),
-      parts.flatMap((p) => p.over),
-      { comps: compPlacements, audio, missing, capped, loopSeams: new Map(), loopJoins: new Map() },
-      Math.round(0.005 * rate),
-      spansOf,
-    );
-    for (const { p, fades } of parts) {
-      if (fades[0] === 0 && fades[1] === 0) continue;
-      const start = p.at + p.slip;
-      const end = p.duration !== undefined ? start + p.duration : undefined;
-      // Where the part starts and ends in the song: once in a song of one
-      // segment, and each time a stretch plays its edge in several.
-      const spans = spansOf(p);
-      const starts = new Set(spans.filter((s) => start + s.shift >= s.lo && start + s.shift < s.hi).map((s) => start + s.shift));
-      const ends = new Set(
-        end === undefined ? [] : spans.filter((s) => end + s.shift > s.lo && end + s.shift <= s.hi).map((s) => end + s.shift),
+    // The windows the track's parts play where `spansOf` places them, with
+    // field-cli's own fades at their edges.
+    const lower = (spansOf: (p: Placement) => SongSpan[]): Window[] => {
+      const windows = playedWindows(
+        parts.map((p) => p.p),
+        parts.flatMap((p) => overOf(p, spansOf(p.p))),
+        { comps: compPlacements, audio, missing, capped, loopSeams: new Map(), loopJoins: new Map() },
+        Math.round(0.005 * rate),
+        spansOf,
       );
-      // Only the windows this part plays: another part raised over it may
-      // play where it starts or ends, and its fades aren't that part's.
-      for (const w of windows) {
-        if (w.part !== p.id) continue;
-        if (starts.has(w.at)) w.fadeIn = Math.max(w.fadeIn, fades[0]);
-        if (ends.has(w.at + w.duration)) w.fadeOut = Math.max(w.fadeOut, fades[1]);
-        if (w.fadeIn + w.fadeOut > w.duration) w.fadeOut = Math.max(0, w.duration - w.fadeIn);
+      for (const { p, fades } of parts) {
+        if (fades[0] === 0 && fades[1] === 0) continue;
+        const start = p.at + p.slip;
+        const end = p.duration !== undefined ? start + p.duration : undefined;
+        // Where the part starts and ends in the song: once in a song of one
+        // segment, and each time a stretch plays its edge in several.
+        const spans = spansOf(p);
+        const starts = new Set(spans.filter((s) => start + s.shift >= s.lo && start + s.shift < s.hi).map((s) => start + s.shift));
+        const ends = new Set(
+          end === undefined ? [] : spans.filter((s) => end + s.shift > s.lo && end + s.shift <= s.hi).map((s) => end + s.shift),
+        );
+        // Only the windows this part plays: another part raised over it may
+        // play where it starts or ends, and its fades aren't that part's.
+        for (const w of windows) {
+          if (w.part !== p.id) continue;
+          if (starts.has(w.at)) w.fadeIn = Math.max(w.fadeIn, fades[0]);
+          if (ends.has(w.at + w.duration)) w.fadeOut = Math.max(w.fadeOut, fades[1]);
+          if (w.fadeIn + w.fadeOut > w.duration) w.fadeOut = Math.max(0, w.duration - w.fadeIn);
+        }
       }
-    }
-    for (const id of capped) {
-      warn(`tracks/${trackId}`, `loops "${id}" more than 4096 times, past what the Field app plays — it plays the first 4096`);
-    }
-    for (const id of missing) {
-      if (audioRecords.has(id) && !pinned.has(id)) continue;
-      warn(`tracks/${trackId}`, `places "${id}", which isn't in the song yet — it plays nothing there`);
-    }
+      return windows.filter((w) => pinned.has(w.audio));
+    };
+    const panned = (w: Window) =>
+      panOf.has(w.part) ? { pan: panOf.get(w.part)!.pan, ...(panOf.get(w.part)!.law ? { pan_law: 'equal_power' } : {}) } : {};
+    const played = lower(spansOf);
     // A part is a clip where it plays as exactly one, whole: from its own
     // start for its own length, with no other part over any of it and no
     // pick in its comp switching takes under it.
     const low = { comps: compPlacements, audio, missing: new Set<string>(), capped: new Set<string>() };
     const windowsOf = new Map<string, number>();
-    for (const w of windows) windowsOf.set(w.part, (windowsOf.get(w.part) ?? 0) + 1);
+    for (const w of played) windowsOf.set(w.part, (windowsOf.get(w.part) ?? 0) + 1);
     const partOf = new Map(parts.map((part) => [part.p.id, part]));
     const originOf = (w: Window): InputOrigin => {
       const { p, file, bar, loops } = partOf.get(w.part)!;
@@ -910,25 +935,66 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       if (!whole) return { kind: 'none', file, why: COVERED_PART };
       return { kind: 'part', file, bar, at: p.at, ...(p.duration !== undefined ? { duration: p.duration } : {}), sourceOffset: p.sourceOffset, slip: p.slip };
     };
-    return windows
-      .filter((w) => pinned.has(w.audio))
-      .map((w) => {
-        const rec = audioRecords.get(w.audio)!;
-        const offset = convertFrames(w.fileOffset, rate, rec.rate);
-        const entry = {
-          audio: w.audio,
-          anchor: 'absolute',
-          ...(w.at !== 0 ? { at: w.at } : {}),
-          duration: w.duration,
-          ...(offset > 0 ? { source_offset: offset } : offset < 0 ? { slip: -offset } : {}),
-          ...(w.gainDb !== 0 ? { gain_db: w.gainDb } : {}),
-          ...(w.fadeIn > 0 ? { fade_in: w.fadeIn } : {}),
-          ...(w.fadeOut > 0 ? { fade_out: w.fadeOut } : {}),
-          ...(panOf.has(w.part) ? { pan: panOf.get(w.part)!.pan, ...(panOf.get(w.part)!.law ? { pan_law: 'equal_power' } : {}) } : {}),
-        };
-        inputOrigins.set(entry, originOf(w));
-        return entry;
-      });
+    const placements: Yaml[] = played.map((w) => {
+      const rec = audioRecords.get(w.audio)!;
+      const offset = convertFrames(w.fileOffset, rate, rec.rate);
+      const entry = {
+        audio: w.audio,
+        anchor: 'absolute',
+        ...(w.at !== 0 ? { at: w.at } : {}),
+        duration: w.duration,
+        ...(offset > 0 ? { source_offset: offset } : offset < 0 ? { slip: -offset } : {}),
+        ...(w.gainDb !== 0 ? { gain_db: w.gainDb } : {}),
+        ...(w.fadeIn > 0 ? { fade_in: w.fadeIn } : {}),
+        ...(w.fadeOut > 0 ? { fade_out: w.fadeOut } : {}),
+        ...panned(w),
+      };
+      inputOrigins.set(entry, originOf(w));
+      return entry;
+    });
+    // A stretch at another speed plays its parts' audio stretched
+    // (song-packages.md §9.15). Its parts are lowered on its source alone,
+    // as if it played at speed 1 there, and each window moves onto the
+    // song, reading its audio's stretched render, with every span divided
+    // by the speed. A part anchored to its bar plays unstretched, as
+    // spansOf places it. A part's own speed would multiply the stretch's,
+    // which field-cli doesn't read yet.
+    if (order !== undefined) {
+      for (const onSource of new Set(sourceOf.values())) {
+        for (const { piece, stretch } of spedOn(onSource, rate)) {
+          const span = { shift: 0, lo: Number(piece.sourceStart), hi: Number(piece.sourceEnd) };
+          const sped = { sourceStart: span.lo, songStart: Number(piece.songStart), speed: stretch.speed };
+          const speed = `${stretch.speed.numerator}/${stretch.speed.denominator}`;
+          for (const w of lower((p) => ((sourceOf.get(p.id) ?? 's1') === onSource && !onBar.has(p.id) ? [span] : []))) {
+            const rec = audioRecords.get(w.audio)!;
+            const played = songWindow({ ...w, fileOffset: convertFrames(w.fileOffset, rate, rec.rate) }, sped);
+            if (played === undefined) continue;
+            const entry = {
+              audio: w.audio,
+              stretch: { speed, ...(stretch.keepsPitch ? {} : { keeps_pitch: false }) },
+              anchor: 'absolute',
+              ...(played.at !== 0 ? { at: played.at } : {}),
+              duration: played.duration,
+              ...(played.offset > 0 ? { source_offset: played.offset } : played.offset < 0 ? { slip: -played.offset } : {}),
+              ...(w.gainDb !== 0 ? { gain_db: w.gainDb } : {}),
+              ...(played.fadeIn > 0 ? { fade_in: played.fadeIn } : {}),
+              ...(played.fadeOut > 0 ? { fade_out: played.fadeOut } : {}),
+              ...panned(w),
+            };
+            inputOrigins.set(entry, originOf(w));
+            placements.push(entry);
+          }
+        }
+      }
+    }
+    for (const id of capped) {
+      warn(`tracks/${trackId}`, `loops "${id}" more than 4096 times, past what the Field app plays — it plays the first 4096`);
+    }
+    for (const id of missing) {
+      if (audioRecords.has(id) && !pinned.has(id)) continue;
+      warn(`tracks/${trackId}`, `places "${id}", which isn't in the song yet — it plays nothing there`);
+    }
+    return placements;
   }
 }
 
@@ -1185,9 +1251,6 @@ function timeOrder(
     reach(str(start['source']) ?? 's1', int(start['position']));
   }
   const order = songOrder(records, (onSource) => extent.get(onSource));
-  for (const s of order.stretches) {
-    if (!isOne(s.speed)) warn(`time/${s.segment}.yaml`, 'plays at another speed, which this Field does not play yet — its parts play nothing there');
-  }
   return order;
 }
 

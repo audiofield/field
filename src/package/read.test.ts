@@ -599,12 +599,43 @@ describe('reading a song package', () => {
       expect((await messages()).filter((m) => !m.includes('warning'))).toEqual([]);
     });
 
-    it('warns of a stretch at another speed, and plays nothing there', async () => {
-      write('time/c.yaml', `replaces:\n  - segment: a\n    source: s1\n    range: [${f(BAR)}, ${f(2 * BAR)}]\ntempo: 156\nmeter: { numerator: 4, denominator: 4 }\nspeed: 1.3\n`);
-      expect(audio('track-1').every((e) => e.at < BAR || e.at >= BAR + Math.round(BAR / 1.3))).toBe(true);
-      expect(await messages()).toContain(
-        'songs/creek.field/time/c.yaml: warning: plays at another speed, which this Field does not play yet — its parts play nothing there',
-      );
+    it("plays a stretch at another speed from its audio's stretched render, its window divided by the speed", async () => {
+      // Bar 2 at 3/2 the speed, so 180 bpm: two thirds of a bar of song time.
+      write('time/c.yaml', `replaces:\n  - segment: a\n    source: s1\n    range: [${f(BAR)}, ${f(2 * BAR)}]\ntempo: 180\nmeter: { numerator: 4, denominator: 4 }\nspeed: 3/2\n`);
+      const short = (2 * BAR) / 3;
+      expect(audio('track-1').map((e) => [e.at, e.duration, e.source_offset, e.stretch, e.fade_in, e.fade_out])).toEqual([
+        [0, BAR, 0, undefined, 0, 240],
+        [BAR + short, BAR, 2 * BAR, undefined, 240, 240],
+        // Frame f of the render is frame 3f/2 of the take, so the take's
+        // bar 2 starts 64000 frames into it, and its fades shrink too.
+        [BAR, short, short, { speed: '3/2', keeps_pitch: true }, 160, 160],
+      ]);
+      expect(song().time?.tempo).toEqual([
+        { at: 0, bpm: 120 },
+        { at: 3840, bpm: 180 },
+        { at: 7680, bpm: 120 },
+      ]);
+      expect((await messages()).filter((m) => m.includes('speed'))).toEqual([]);
+      expect((await messages()).filter((m) => !m.includes('warning'))).toEqual([]);
+    });
+
+    it('plays a song of one addition at another speed, like tape where it keeps no pitch', () => {
+      write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 80\nmeter: { numerator: 4, denominator: 4 }\nspeed: 2/3\nkeeps_pitch: false\n');
+      // Two thirds the speed: the take's three bars play for four and a half.
+      expect(audio('track-1').map((e) => [e.at, e.duration, e.source_offset, e.stretch])).toEqual([
+        [0, (9 * BAR) / 2, 0, { speed: '2/3', keeps_pitch: false }],
+      ]);
+    });
+
+    it('plays a part anchored to its bar unstretched, from where a stretch at another speed puts its bar', () => {
+      write('time/c.yaml', `replaces:\n  - segment: a\n    source: s1\n    range: [${f(BAR)}, ${f(2 * BAR)}]\ntempo: 180\nmeter: { numerator: 4, denominator: 4 }\nspeed: 3/2\n`);
+      // Half a bar of the take on bar 2, which plays at 3/2 for two thirds
+      // of a bar of song time; the take plays at its own speed there.
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [2, 1, 1]\nat: ${f(BAR)}\nduration: ${f(BAR / 2)}\n`);
+      expect(audio('track-1').map((e) => [e.at, e.duration, e.source_offset, e.stretch])).toEqual([[BAR, BAR / 2, 0, undefined]]);
+      // Running past the stretch, it stops where the stretch ends.
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: [2, 1, 1]\nat: ${f(BAR)}\nduration: ${f(BAR)}\n`);
+      expect(audio('track-1').map((e) => [e.at, e.duration, e.stretch])).toEqual([[BAR, (2 * BAR) / 3, undefined]]);
     });
   });
 
@@ -910,6 +941,24 @@ describe('reading a song package', () => {
       expect(rendered.length).toBe(2500);
       for (const i of [0, 1, 99, 1234, 2259]) expect(rendered[i]).toBeCloseTo(((i + 1000) % 100) / 100, 6);
       expect(rendered[2499]).toBe(0);
+    });
+
+    it('renders a part in a stretch at another speed for its length divided by the speed, at its pitch', async () => {
+      // One second of 440 Hz, played at 3/2 the speed with its pitch kept.
+      take('take-1', 48000, (i) => 0.5 * Math.sin((2 * Math.PI * 440 * i) / RATE));
+      write('tracks/track-1/track.yaml', 'name: track-1\n');
+      write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(48000)}\n`);
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(48000)}\n`);
+      lane('master', 'track-1');
+      write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 180\nmeter: { numerator: 4, denominator: 4 }\nspeed: 3/2\n');
+      await buildLabels(root, ['//songs/creek/track:track-1']);
+      const stretched = readWav(join(root, '.field/out/songs/creek/stretch/take-1-3-2.wav')).channels[0]!;
+      const rendered = readWav(join(root, '.field/out/songs/creek/track/track-1.wav')).channels[0]!;
+      expect(stretched.length).toBe(32000);
+      expect(rendered.length).toBe(32000);
+      const crossings: number[] = [];
+      for (let i = 8001; i < 24000; i++) if (rendered[i - 1]! < 0 && rendered[i]! >= 0) crossings.push(i);
+      expect((RATE * (crossings.length - 1)) / (crossings.at(-1)! - crossings[0]!)).toBeCloseTo(440, -1);
     });
   });
 

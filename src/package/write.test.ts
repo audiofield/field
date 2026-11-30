@@ -219,6 +219,16 @@ describe('field song convert', () => {
     expect(() => convertSong(root, 'creek')).toThrow('plays audio on the output, where a package places only tracks');
   });
 
+  it('refuses a stretched entry, whose speed a package holds only in its time', async () => {
+    await source('riff', 1000, () => 0.25);
+    createTrack(root, 'creek', 'keys');
+    trackFile('creek', 'keys', ['inputs:', '  - audio: riff', '    stretch: { speed: 3/2 }', '    anchor: absolute']);
+    trackFile('creek', 'master', ['inputs:', '  - track: keys']);
+    expect(() => convertSong(root, 'creek')).toThrow(
+      "songs/creek/tracks/keys.yaml: input 1: plays its audio stretched, which a package's part can't hold",
+    );
+  });
+
   it("keeps a file's length at another rate, and places bars at the track's rate", async () => {
     const path = join(root, '..', `field-convert-slow-${Date.now()}.wav`);
     writeWavFloat32(path, 44100, [new Float32Array(44100).fill(0.25)]);

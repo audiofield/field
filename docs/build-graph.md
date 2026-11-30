@@ -256,6 +256,33 @@ because it sits between two float stages — quantization is a delivery
 choice, made at export. The conversion is automatic but never invisible:
 it is a node you can ask about.
 
+### `stretch` — minted for a stretched entry
+
+An `audio:` entry with a `stretch:` map, which the song package reader
+writes for each window a segment at another speed plays
+([projects/song-packages/readme.md](projects/song-packages/readme.md)
+§9.15), plays its audio's stretched
+render. The graph mints `//songs/<song>/stretch:<audio>-<p>-<q>`, with
+`-tape` added when `keeps_pitch` is false, and points the entry at it:
+one node for each audio, speed, and choice, however many entries play
+it, and one speed spelled two ways, `3/2` or `6/4`, is one node. It
+renders at the audio's own rate, so a track at another rate converts it
+at the edge like any source.
+
+Its action key holds the audio's content hash, the reduced `speed`,
+`keeps_pitch`, and `stretcher`, the stretcher's version:
+`signalsmith-stretch 1.4.0` to keep the pitch and `field-cli tape 1` to
+play it like tape. A new release of the library moves that version, so
+every stretch it made renders again. `field explain` shows all four:
+
+```console
+$ field explain //songs/creek/stretch:take-1-3-2
+```
+
+The rule runs the daemon's `stretch` op, which writes float32 at the
+audio's rate. Frame f of the render is frame f × speed of the audio, and
+the render holds the audio's frames divided by the speed, rounded.
+
 ### `supercollider`
 
 A SuperCollider program defines the sound, rendered offline via

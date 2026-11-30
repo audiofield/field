@@ -155,7 +155,7 @@ for the first install.
   0.3.0/                  the installed version, built where it unpacked
   0.2.0/                  the version 0.3.0 replaced, kept so you can switch back
   current -> 0.3.0        the version field runs
-  cache/fetchcontent/     JUCE's download, which every version shares
+  cache/fetchcontent/     JUCE's and Signalsmith's downloads, which every version shares
   release.conf            the repository, ref, and bin directory this install follows
 ~/.local/bin/field        the shim, which runs current/dist/cli.js
 ```
