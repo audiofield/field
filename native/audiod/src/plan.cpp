@@ -465,6 +465,22 @@ void validatePlan (const juce::var& plan)
                        { "sample_rate", Kind::integer, true, 1.0 } });
         validateSampleRate (plan, path);
     }
+    else if (op == "stretch")
+    {
+        // A sound at another speed, at its own rate: the speed as an exact
+        // fraction, each part a positive integer below 2³¹ as a song
+        // package stores one, and whether the pitch stays. No chain and
+        // no rate, by the same checkObject rule.
+        checkObject (plan,
+                     path,
+                     { { "version", Kind::integer, true },
+                       { "op", Kind::string, true },
+                       { "input", Kind::string, true },
+                       { "output", Kind::string, true },
+                       { "speed_numerator", Kind::integer, true, 1.0, 2147483647.0 },
+                       { "speed_denominator", Kind::integer, true, 1.0, 2147483647.0 },
+                       { "keeps_pitch", Kind::boolean, true } });
+    }
     else
     {
         fail (path + ".op", "unknown render op \"" + op.toStdString() + "\"");

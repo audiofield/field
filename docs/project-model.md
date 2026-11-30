@@ -220,14 +220,15 @@ warns about each one, naming its file. The song still builds without it:
   send from;
 - the master section's band dynamics and bus compressor, which play
   through the Fyra Mastering Audio Unit once Field hosts it;
-- a part that plays at another speed or backwards, or past its window
-  with a head or a tail;
+- a part that plays at a speed of its own or backwards, or past its
+  window with a head or a tail;
 - a group part that windows its mix;
 - an import that isn't a WAV file.
 
 A song of more than one segment, such as one whose bars the app doubled
 or cut, or whose tempo it changed, plays through the app's full time
-order (song-packages.md §9.10):
+order (song-packages.md §9.10), and so does a song of one segment at
+another speed:
 
 - **Each part** plays wherever a stretch plays its source, so a part in
   doubled bars plays twice and one in a cut range plays nowhere.
@@ -237,9 +238,15 @@ order (song-packages.md §9.10):
   the next bar line, with a warning.
 - **A part anchored to its bar** is placed by that bar through the
   song's tempo and meter.
-
-A stretch at another speed, which STRETCH writes, plays nothing yet,
-and `field check` warns of it.
+- **A stretch at another speed**, which **STRETCH** writes, plays each
+  part's audio stretched by the stretch's speed (song-packages.md
+  §9.15). It keeps the pitch unless the segment says
+  `keeps_pitch: false`, when it plays like tape. Each window it plays is
+  an `audio:` input with a `stretch:` map holding the exact `speed` as
+  `p/q` and `keeps_pitch`, its offsets and fades counting the stretched
+  render's frames, and the build renders and caches the stretch. A
+  generated part, a notes part, a MIDI take, or a part anchored to its
+  bar plays unstretched from where the stretch puts its start.
 
 Every song is moving to the package layout (song-packages.md §9). Today
 `field song convert <song>` rewrites one of Field's songs as a package,

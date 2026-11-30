@@ -77,6 +77,24 @@ const receiveGuard = (raw: unknown, ctx: z.RefinementCtx): unknown => {
   return raw;
 };
 
+// A stretch at another speed (song-packages.md §9.15): the stretched render
+// of the entry's audio that it plays in place of the audio itself. The
+// speed is an exact fraction, how much faster than recorded the audio
+// plays, so frame f of the render is frame f × speed of the audio, and its
+// pitch is kept unless `keeps_pitch` is false, when it plays like tape.
+// The reader of a song package writes one on each window it plays inside
+// a segment at another speed; the Field app never reads it, since the app
+// stretches a part's comp from the package's own time records.
+export const stretchSchema = z.strictObject({
+  speed: z
+    .string()
+    .regex(/^[1-9][0-9]*\/[1-9][0-9]*$/, 'a speed is a fraction p/q of two positive integers')
+    // As a song package stores one: each part below 2³¹.
+    .refine((v) => v.split('/').every((part) => !/^[0-9]+$/.test(part) || BigInt(part) < 2n ** 31n), 'a speed holds parts below 2³¹'),
+  keeps_pitch: z.boolean().default(true),
+});
+export type Stretch = z.infer<typeof stretchSchema>;
+
 const inputEntryFields = z
   .strictObject({
     id: slug.optional(),
@@ -89,6 +107,9 @@ const inputEntryFields = z
     record: recordEntrySchema.optional(), // a performance to record (recording.md §4)
     notes: slug.optional(), // a part: songs/<song>/notes/<name>.yaml (sequencer.md §2.3)
     receive: labelName.optional(), // a cable's label (nested-tracks.md §19)
+    // With `audio:`, the entry plays the audio's stretched render, and its
+    // offsets and fades count that render's frames.
+    stretch: stretchSchema.optional(),
     anchor: z.enum(['musical', 'absolute']).default('musical'),
     // Omitted means the track's start — the leaf case reads as bare
     // content (`- supercollider: {...}` with nothing else), and tick 0
@@ -141,6 +162,16 @@ const inputEntryFields = z
           'supercollider:, generative:, record:, notes:, or receive:',
       });
     }
+    // Only committed audio stretches: a render follows the song's tempo
+    // already, and a placed track's own entries hold its stretches.
+    if (entry.stretch !== undefined && entry.audio === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['stretch'], message: 'only an audio: entry stretches' });
+    }
+    // A package's loops are lowered to windows before they stretch, so a
+    // stretched entry is always one window of its render.
+    if (entry.stretch !== undefined && entry.loop !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['loop'], message: 'a stretched entry does not loop' });
+    }
     // A take is placed where it was sung (recording.md §3); tiling it
     // would be a placement the row cannot describe, and the entry's
     // window is the takes' to fill.
@@ -169,6 +200,7 @@ export const inputEntryOrder: KeyOrder = {
     'record',
     'notes',
     'receive',
+    'stretch',
     'anchor',
     'at',
     'duration',
@@ -184,6 +216,7 @@ export const inputEntryOrder: KeyOrder = {
   ],
   children: {
     supercollider: { keys: ['source', 'seed', 'duration', 'channels'] },
+    stretch: { keys: ['speed', 'keeps_pitch'] },
     generative: {
       keys: [
         'prompt',

@@ -7,6 +7,7 @@
 #include "dsp/plate.h"
 #include "dsp/resample.h"
 #include "dsp/reverb.h"
+#include "dsp/stretch.h"
 #include "dsp/wavfile.h"
 #include "hosting.h"
 #include "plan.h"
@@ -26,7 +27,7 @@ namespace
 // exotic one, and this is what makes that a clear error instead of a
 // quietly wrong render. Separate from the socket's PROTOCOL_VERSION: they
 // version different conversations and can move independently.
-constexpr int renderPlanVersion = 11; // 11: hosted plugin inserts (plugin-hosting.md chunk 1)
+constexpr int renderPlanVersion = 12; // 12: stretch, a sound at another speed (song-packages.md §9.15)
 
 // Required, not defaulted. The schema fills every field before it is
 // serialized (zod applies the defaults), so an absent one means the two
@@ -323,6 +324,20 @@ std::string runRender (const std::string& planPath)
             const double rate = requireNumber (plan, "sample_rate", "render plan");
             auto channels = dsp::resample (wav.channels, wav.sampleRate, rate);
             dsp::writeWavFloat32 (output, rate, channels);
+        }
+        else if (op == "stretch")
+        {
+            // stretch: a sound at another speed, which a song package's
+            // time plays a segment at (song-packages.md §9.15), kept at
+            // the input's rate and written as float32 like a resample.
+            // Its length is the input's divided by the speed, rounded.
+            auto wav = dsp::readWav (requireString (plan, "input", "render plan"));
+            const auto numerator = (long) requireNumber (plan, "speed_numerator", "render plan");
+            const auto denominator = (long) requireNumber (plan, "speed_denominator", "render plan");
+            const bool keepsPitch = (bool) plan.getProperty ("keeps_pitch", juce::var (true));
+            auto channels = keepsPitch ? dsp::stretchKeepingPitch (wav.channels, wav.sampleRate, numerator, denominator)
+                                       : dsp::stretchLikeTape (wav.channels, numerator, denominator);
+            dsp::writeWavFloat32 (output, wav.sampleRate, channels);
         }
         else
         {

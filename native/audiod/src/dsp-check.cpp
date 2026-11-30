@@ -16,6 +16,7 @@
 #include "dsp/plate.h"
 #include "dsp/resample.h"
 #include "dsp/reverb.h"
+#include "dsp/stretch.h"
 
 #include <cmath>
 #include <cstdint>
@@ -358,10 +359,158 @@ static int eqResponseMode (int argc, char** argv)
     return 0;
 }
 
+// stretch mode: what a stretch at another speed must hold
+// (song-packages.md §9.15), measured on both of its ways. Each prints an
+// "ok" line or the first failure, and the mode exits 1 on any failure.
+namespace
+{
+struct Speed
+{
+    long numerator;
+    long denominator;
+};
+
+// A sine at `hz` for `frames` frames at 48 kHz.
+Buffer sine (double hz, size_t frames)
+{
+    Buffer signal (1, std::vector<float> (frames, 0.0f));
+    for (size_t i = 0; i < frames; ++i)
+        signal[0][i] = (float) (0.5 * std::sin (2.0 * 3.14159265358979323846 * hz * (double) i / 48000.0));
+    return signal;
+}
+
+// The frequency of a signal's middle half, from its upward zero crossings.
+double frequencyOf (const std::vector<float>& samples)
+{
+    const size_t from = samples.size() / 4;
+    const size_t to = samples.size() * 3 / 4;
+    long crossings = 0;
+    size_t first = 0, last = 0;
+    for (size_t i = from + 1; i < to; ++i)
+        if (samples[i - 1] < 0.0f && samples[i] >= 0.0f)
+        {
+            if (crossings == 0)
+                first = i;
+            last = i;
+            ++crossings;
+        }
+    return crossings < 2 ? 0.0 : 48000.0 * (double) (crossings - 1) / (double) (last - first);
+}
+
+// Where a signal's energy is centred, in frames.
+double centreOf (const std::vector<float>& samples)
+{
+    double weighted = 0.0, total = 0.0;
+    for (size_t i = 0; i < samples.size(); ++i)
+    {
+        const double e = (double) samples[i] * (double) samples[i];
+        weighted += e * (double) i;
+        total += e;
+    }
+    return total > 0.0 ? weighted / total : -1.0;
+}
+
+Buffer stretched (const Buffer& signal, Speed speed, bool keepsPitch)
+{
+    return keepsPitch ? field::dsp::stretchKeepingPitch (signal, 48000.0, speed.numerator, speed.denominator)
+                      : field::dsp::stretchLikeTape (signal, speed.numerator, speed.denominator);
+}
+} // namespace
+
+static int stretchMode()
+{
+    bool ok = true;
+    auto fail = [&] (const std::string& what) {
+        std::printf ("FAIL %s\n", what.c_str());
+        ok = false;
+    };
+    const Speed speeds[] = { { 3, 2 }, { 2, 3 }, { 5, 4 }, { 4, 5 }, { 121, 120 }, { 12137, 12000 }, { 1, 3 }, { 3, 1 } };
+    const long lengths[] = { 0, 1, 7, 1000, 48001 };
+    const Buffer noise = testSignal (48001);
+
+    for (const bool keepsPitch : { true, false })
+    {
+        const char* way = keepsPitch ? "keeping pitch" : "like tape";
+        for (const auto speed : speeds)
+        {
+            const std::string at = std::to_string (speed.numerator) + "/" + std::to_string (speed.denominator);
+            // Its length is the input's divided by the speed, a half
+            // rounding up, and never none for a sound of any length.
+            for (const long frames : lengths)
+            {
+                const Buffer input = slice (noise, 0, (size_t) frames);
+                const long expected =
+                    frames == 0 ? 0 : std::max (1L, (frames * speed.denominator * 2 + speed.numerator) / (speed.numerator * 2));
+                const Buffer out = stretched (input, speed, keepsPitch);
+                if (out.size() != 2 || (long) out[0].size() != expected || (long) out[1].size() != expected)
+                    fail (std::string (way) + " at " + at + ": " + std::to_string (frames) + " frames gave "
+                          + std::to_string (out.empty() ? -1 : (long) out[0].size()) + ", not " + std::to_string (expected));
+            }
+            // One input gives one output.
+            if (! equalBuffers (stretched (noise, speed, keepsPitch), stretched (noise, speed, keepsPitch), way, 0))
+                fail (std::string (way) + " at " + at + ": two runs differ");
+            else
+                std::printf ("ok  %s at %s: lengths, and the same bits twice\n", way, at.c_str());
+        }
+
+        // A burst of tone a second in lands a second divided by the speed
+        // in: output frame 0 is input frame 0, and the rest follows it.
+        for (const auto speed : { Speed { 3, 2 }, Speed { 2, 3 } })
+        {
+            Buffer burst (1, std::vector<float> (96000, 0.0f));
+            const Buffer tone = sine (1000.0, 960);
+            for (size_t i = 0; i < 960; ++i)
+                burst[0][48000 + i] = tone[0][i];
+            const double expected = (48000.0 + 480.0) * (double) speed.denominator / (double) speed.numerator;
+            const double centre = centreOf (stretched (burst, speed, keepsPitch)[0]);
+            const std::string at = std::to_string (speed.numerator) + "/" + std::to_string (speed.denominator);
+            if (std::abs (centre - expected) > 240.0)
+                fail (std::string (way) + " at " + at + ": a burst centred at " + std::to_string (expected) + " lands at "
+                      + std::to_string (centre));
+            else
+                std::printf ("ok  %s at %s: a burst lands %.1f frames from where it should\n", way, at.c_str(),
+                             centre - expected);
+        }
+
+        // Kept, the pitch stays; like tape, it follows the speed.
+        for (const auto speed : { Speed { 3, 2 }, Speed { 2, 3 } })
+        {
+            const double hz = frequencyOf (stretched (sine (440.0, 96000), speed, keepsPitch)[0]);
+            const double expected = keepsPitch ? 440.0 : 440.0 * (double) speed.numerator / (double) speed.denominator;
+            const std::string at = std::to_string (speed.numerator) + "/" + std::to_string (speed.denominator);
+            if (std::abs (hz - expected) > 2.0)
+                fail (std::string (way) + " at " + at + ": a 440 Hz sine plays at " + std::to_string (hz) + " Hz, not "
+                      + std::to_string (expected));
+            else
+                std::printf ("ok  %s at %s: a 440 Hz sine plays at %.2f Hz\n", way, at.c_str(), hz);
+        }
+    }
+
+    // Like tape, sped up, what lies past the output's Nyquist is gone
+    // rather than folded down: a 20 kHz tone at 3/2 would alias to 12 kHz.
+    {
+        const Buffer out = field::dsp::stretchLikeTape (sine (20000.0, 48000), 3, 2);
+        double peak = 0.0;
+        for (size_t i = out[0].size() / 4; i < out[0].size() * 3 / 4; ++i)
+            peak = std::max (peak, (double) std::abs (out[0][i]));
+        if (peak > 1e-3)
+            fail ("like tape at 3/2: a 20 kHz tone leaves " + std::to_string (peak));
+        else
+            std::printf ("ok  like tape at 3/2: a 20 kHz tone leaves %.2g\n", peak);
+    }
+
+    if (! ok)
+        return 1;
+    std::printf ("stretch-check: ok\n");
+    return 0;
+}
+
 int main (int argc, char** argv)
 {
     if (argc >= 3 && std::string (argv[1]) == "eq-response")
         return eqResponseMode (argc, argv);
+    if (argc >= 2 && std::string (argv[1]) == "stretch")
+        return stretchMode();
 
     // Default floating-point environment, matching both render paths
     // (realtime.md decision 6, resolved: no flush-to-zero anywhere).

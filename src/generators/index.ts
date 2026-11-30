@@ -1,6 +1,7 @@
 import { resampleGenerator } from './resample.js';
 import { supercolliderGenerator } from './supercollider.js';
 import { stemGenerator } from './stem.js';
+import { stretchGenerator } from './stretch.js';
 import { voiceRenderGenerator } from './voice-render.js';
 import type { Generator, GeneratorSpec } from './types.js';
 
@@ -22,6 +23,7 @@ const RULES = {
   resample: resampleGenerator,
   supercollider: supercolliderGenerator,
   stem: stemGenerator,
+  stretch: stretchGenerator,
   'voice-render': voiceRenderGenerator,
 };
 

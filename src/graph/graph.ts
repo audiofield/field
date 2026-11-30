@@ -10,6 +10,8 @@ import {
   sharedAssetName,
   SHARED_ASSETS_PKG,
   SONG_OUTPUT_NAME,
+  stretchRef,
+  stretchRefName,
   tapRef,
   tapRefName,
   trackRef,
@@ -22,6 +24,7 @@ import type { Cable } from '../model/cables.js';
 import { generatorFor, type GeneratorSpec } from '../generators/index.js';
 import { monoSources } from './mono.js';
 import type { ResampleSpec } from '../generators/resample.js';
+import { stretcherFor, type StretchSpec } from '../generators/stretch.js';
 import { entryRef, generatorName, partRenders, placedWindow, planTrack } from '../generators/stem.js';
 import {
   indexStateBlobs,
@@ -209,6 +212,8 @@ export function buildGraph(project: LoadedProject): Graph {
       if (conv !== undefined) return { pkg: `${pkgBase}/convert`, name: conv };
       const tap = tapRefName(ref);
       if (tap !== undefined) return { pkg: `${pkgBase}/tap`, name: tap };
+      const stretched = stretchRefName(ref);
+      if (stretched !== undefined) return { pkg: `${pkgBase}/stretch`, name: stretched };
       // A bare ref is committed bytes (§18: the kind lives in the field
       // name, and `audio:` is the bare-slug kind) — validate has already
       // diagnosed one the ledger does not hold.
@@ -351,7 +356,11 @@ export function buildGraph(project: LoadedProject): Graph {
       return committed === undefined ? undefined : headerRate(committed.base, committed.file);
     };
     const trackByName = new Map(song.tracks.map((f) => [f.data.name, f.data]));
-    const monoRef = monoSources(project, song);
+    // What each stretched render stretches, by its node's name, so its rate
+    // and its channels are its source's.
+    const stretchSource = new Map<string, string>();
+    const monoOf = monoSources(project, song);
+    const monoRef = (ref: string): boolean => monoOf(stretchSource.get(stretchRefName(ref) ?? '') ?? ref);
     const rateMemo = new Map<string, number | undefined>();
     const sourceRate = (ref: string): number | undefined => {
       if (rateMemo.has(ref)) return rateMemo.get(ref);
@@ -362,7 +371,11 @@ export function buildGraph(project: LoadedProject): Graph {
       const placed = trackRefName(ref) ?? tapRefName(ref);
       const gen = genRefName(ref);
       const asset = assetByName.get(ref);
-      if (shared !== undefined) {
+      const stretched = stretchSource.get(stretchRefName(ref) ?? '');
+      if (stretched !== undefined) {
+        // A stretch keeps its source's rate.
+        rate = sourceRate(stretched);
+      } else if (shared !== undefined) {
         const pinned = sharedByName.get(shared);
         if (pinned !== undefined) rate = pinned.sample_rate ?? headerRate('shared', pinned.file);
       } else if (placed !== undefined) {
@@ -420,6 +433,37 @@ export function buildGraph(project: LoadedProject): Graph {
         track.name === SONG_OUTPUT_NAME
           ? { lengthSamples, loop: song.song?.data.loop }
           : {};
+      // An `audio:` entry with a `stretch:` plays its audio's stretched
+      // render (song-packages.md §9.15): a node named for the audio, the
+      // speed, and whether the pitch is kept, one however many entries
+      // play it, rendered at the audio's own rate. The action key holds the
+      // audio's content hash, the speed, the choice, and the stretcher's
+      // version, so the cache holds one render per stretch.
+      const withStretches = (track: Track): Track => {
+        if (!track.inputs.some((e) => e.stretch !== undefined)) return track;
+        const inputs = track.inputs.map((entry): InputEntry => {
+          if (entry.stretch === undefined || entry.audio === undefined) return entry;
+          const raw = entry.audio;
+          const shared = sharedAssetName(raw);
+          const keepsPitch = entry.stretch.keeps_pitch;
+          const speed = reducedSpeed(entry.stretch.speed);
+          const name = `${shared !== undefined ? `shared-${shared}` : raw}-${speed.replace('/', '-')}${keepsPitch ? '' : '-tape'}`;
+          const label: Label = { pkg: `${pkgBase}/stretch`, name };
+          const existing = nodes.get(formatLabel(label));
+          if (existing !== undefined) {
+            if (existing.kind !== 'rule' || (existing.spec as StretchSpec).source !== raw) {
+              throw new Error(`stretch node ${formatLabel(label)} is claimed by two different sources — rename one`);
+            }
+          } else {
+            stretchSource.set(name, raw);
+            const spec: StretchSpec = { name, type: 'stretch', source: raw, speed, keeps_pitch: keepsPitch, stretcher: stretcherFor(keepsPitch) };
+            addRule(label, song.dir, spec, refLabel, sourceRate(raw) ?? trackRate(track));
+          }
+          const { stretch: _stretch, ...placement } = entry;
+          return { ...placement, audio: stretchRef(name) };
+        });
+        return { ...track, inputs };
+      };
       const cablesByReceiver = new Map<string, Cable[]>();
       for (const cable of song.cables) {
         cablesByReceiver.set(cable.receiver, [
@@ -468,7 +512,7 @@ export function buildGraph(project: LoadedProject): Graph {
         // the ledger, so downstream it is an `audio:` placement like any
         // other, at the position it was sung. An entry with no chosen
         // take contributes nothing — silence (§4).
-        const planned = withTakes(track, song, local, rate, sourceRate);
+        const planned = withStretches(withTakes(track, song, local, rate, sourceRate));
         // Rates convert at the placement (multi-rate.md decision 4): a
         // source arriving at another rate gets a resample node between it
         // and this stem, named for the source and the rate it becomes —
@@ -584,6 +628,14 @@ export function buildGraph(project: LoadedProject): Graph {
     }
   }
   return { nodes, ungenerated };
+}
+
+// A speed p/q in lowest terms, so one speed spelled two ways is one render.
+function reducedSpeed(speed: string): string {
+  const [p, q] = speed.split('/').map(BigInt) as [bigint, bigint];
+  let [a, b] = [p, q];
+  while (b !== 0n) [a, b] = [b, a % b];
+  return `${p / a}/${q / a}`;
 }
 
 // A track with each `record:` entry replaced by the window its chosen

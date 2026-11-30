@@ -36,11 +36,11 @@ const execFileAsync = promisify(execFile);
 // action key claiming to be the declared chain. Separate from the
 // socket's PROTOCOL_VERSION: different conversations, independent
 // lifetimes.
-export const RENDER_PLAN_VERSION = 11; // 11: hosted plugin inserts (plugin-hosting.md chunk 1)
+export const RENDER_PLAN_VERSION = 12; // 12: stretch, a sound at another speed (song-packages.md §9.15)
 
 export class RenderUnavailableError extends Error {}
 
-// The three shapes the daemon renders, discriminated on `op` exactly as
+// The shapes the daemon renders, discriminated on `op` exactly as
 // the rules are. Each carries the schema's own objects verbatim —
 // inserts, placed clips — so `src/schema/` and `stem.ts`'s
 // `RenderedClip` stay the wire format and there is no translation layer
@@ -88,7 +88,19 @@ export interface ResamplePlan {
   sample_rate: number;
 }
 
-export type RenderPlan = StemPlan | NormalizePlan | ResamplePlan;
+// A sound at another speed (song-packages.md §9.15), at its own rate and
+// in float32 like a resample: the speed as an exact fraction, and whether
+// the pitch stays or follows the speed like tape.
+export interface StretchPlan {
+  op: 'stretch';
+  input: string;
+  output: string;
+  speed_numerator: number;
+  speed_denominator: number;
+  keeps_pitch: boolean;
+}
+
+export type RenderPlan = StemPlan | NormalizePlan | ResamplePlan | StretchPlan;
 
 // Resolved per call rather than cached: the binary can be built partway
 // through a session, and a stale "missing" answer would outlive it.

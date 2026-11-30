@@ -184,7 +184,9 @@ stay **quarantined inside `native/audiod/`**: the daemon, and
 hosting tests, whose VST3 build carries both and whose AU build carries
 JUCE. They never leak into the CLI, the workers, or the UI, so licensing
 exposure stays in that one directory and the hosting layer stays
-swappable. The one other copyleft component is FieldOut, in
+swappable. The daemon also compiles in Signalsmith Stretch and Signalsmith Linear,
+which stretch a sound at another speed and are MIT-licensed. The one
+other copyleft component is FieldOut, in
 `native/sc-fieldout/`: a SuperCollider server plugin under
 GPL-3.0-or-later, because it builds against SuperCollider's plugin
 interface, vendored beside it from SuperCollider 3.14.1. It loads into

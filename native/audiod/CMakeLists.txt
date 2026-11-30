@@ -32,6 +32,33 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
+# Signalsmith Stretch, the time-stretcher a stretch that keeps its pitch
+# runs (song-packages.md §9.15), and Signalsmith Linear, the FFTs it is
+# built on. Both are MIT-licensed and header-only, and both are pinned to a
+# release's commit, so a moved tag can't change what a cached stretch
+# holds. Linear is declared first so Stretch's own CMakeLists finds it
+# rather than fetching its own. Its Accelerate backend stays off, so the
+# FFT is the library's portable one on every platform, built with the
+# flags below like the rest of the DSP.
+set(SIGNALSMITH_USE_ACCELERATE OFF CACHE BOOL "Use Accelerate for Signalsmith Linear's FFT" FORCE)
+FetchContent_Declare(
+  signalsmith-linear
+  GIT_REPOSITORY https://github.com/Signalsmith-Audio/linear.git
+  GIT_TAG 7bb1c8f36794d6980080ce817c91f8da8fe56a66 # 0.6.6
+)
+FetchContent_Declare(
+  signalsmith-stretch
+  GIT_REPOSITORY https://github.com/Signalsmith-Audio/signalsmith-stretch.git
+  GIT_TAG a670068d9aeb64913331d5cc29337b19a457a7df # 1.4.0
+)
+FetchContent_MakeAvailable(signalsmith-linear signalsmith-stretch)
+# Their headers are someone else's code, so JUCE's warning flags, which
+# the daemon builds with, don't report on them.
+foreach(library signalsmith-linear signalsmith-stretch)
+  get_target_property(directories ${library} INTERFACE_INCLUDE_DIRECTORIES)
+  set_target_properties(${library} PROPERTIES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${directories}")
+endforeach()
+
 juce_add_console_app(field-audiod PRODUCT_NAME "field-audiod")
 
 target_sources(field-audiod PRIVATE
@@ -56,6 +83,7 @@ target_sources(field-audiod PRIVATE
   src/dsp/plate.cpp
   src/dsp/resample.cpp
   src/dsp/reverb.cpp
+  src/dsp/stretch.cpp
   src/dsp/wavfile.cpp
 )
 
@@ -93,6 +121,7 @@ if(APPLE)
 endif()
 
 target_link_libraries(field-audiod PRIVATE
+  signalsmith-stretch
   juce::juce_audio_processors
   juce::juce_audio_devices
   juce::juce_audio_formats
@@ -112,7 +141,9 @@ add_executable(field-dsp-check
   src/dsp/plate.cpp
   src/dsp/resample.cpp
   src/dsp/reverb.cpp
+  src/dsp/stretch.cpp
 )
+target_link_libraries(field-dsp-check PRIVATE signalsmith-stretch)
 target_compile_options(field-dsp-check PRIVATE
   $<$<OR:$<CXX_COMPILER_ID:AppleClang>,$<CXX_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:GNU>>:-ffp-contract=off>
 )

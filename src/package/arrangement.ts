@@ -73,6 +73,7 @@ interface PieceNode {
 interface SilenceNode {
   kind: 'silence';
   id: string;
+  part: string; // the track's part it hides under
   lo: number;
   hi: number;
 }
@@ -105,6 +106,11 @@ export interface Lowering {
   loopSeams?: Map<number, Map<string, number>>;
   loopJoins?: Map<number, Set<string>>;
   loops?: number; // looped placements expanded so far, which number each
+  // Where a part was chosen to play and plays nothing, in song frames, by
+  // the track's part that chose it: a muted part, or a loop's gap. What it
+  // hides stays hidden, which a caller resolving more than one lowering
+  // needs to know.
+  silent?: { part: string; lo: number; hi: number }[];
 }
 
 // The most repetitions one placement plays, as the app counts them; past
@@ -220,7 +226,7 @@ function expand(
     const gap = clip(clip({ lo: from + rep.length, hi: from + rep.slot }, visible), window);
     if (!empty(gap)) {
       const heard = clip({ lo: gap.lo + p.slip, hi: gap.hi + p.slip }, { lo: 0, hi: Infinity });
-      if (!empty(heard)) nodes.push({ kind: 'silence', id: p.id, ...heard });
+      if (!empty(heard)) nodes.push({ kind: 'silence', id: p.id, part, ...heard });
     }
     if (empty(seen)) continue;
     const childShift = from + p.slip - p.sourceOffset;
@@ -250,12 +256,12 @@ function expand(
   return nodes;
 }
 
-type Heard = PieceNode | 'silence' | undefined;
+type Heard = PieceNode | SilenceNode | 'silence' | undefined;
 
 function covers(node: Node, f: number): Heard {
   if (f < node.lo || f >= node.hi) return undefined;
   if (node.kind === 'piece') return node;
-  if (node.kind === 'silence') return 'silence';
+  if (node.kind === 'silence') return node;
   return resolve(node, f);
 }
 
@@ -360,7 +366,8 @@ export function playedWindows(
     const lo = points[i]!;
     const hi = points[i + 1]!;
     const heard = resolve(root, lo);
-    const piece = typeof heard === 'object' && !heard.muted ? heard : undefined;
+    const piece = typeof heard === 'object' && heard.kind === 'piece' && !heard.muted ? heard : undefined;
+    if (typeof heard === 'object' && piece === undefined) low.silent?.push({ part: heard.part, lo, hi });
     const last = runs[runs.length - 1];
     if (last !== undefined && last.hi === lo && sameTake(last.piece, piece)) last.hi = hi;
     else runs.push({ lo, hi, piece });

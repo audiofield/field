@@ -330,6 +330,9 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
         if (entry.record !== undefined) return refuse(what, "is a record: entry, which Field doesn't write yet");
         return refuse(what, `plays ${entryKind(entry)}, which Field doesn't write yet`);
       }
+      // A package holds a speed in its time records, which stretch every
+      // part a segment plays, not on a placement.
+      if (entry.stretch !== undefined) return refuse(what, "plays its audio stretched, which a package's part can't hold");
       const asset = assets.get(entry.audio);
       if (asset === undefined) return refuse(what, `plays "${entry.audio}", which isn't in the song's ledger`);
       const from = fileFrom(asset);
