@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: completed
 priority: now
 ---
 
@@ -240,6 +240,14 @@ that layout can learn `tracks/master.yaml`.
   track, level, pan, EQ, and placed file it had, and that Field reads
   back as the same song.
 
+*Updated 2026-11-30:* §9 overturned the last two criteria, which belonged
+to the first layer, where only the app's layout was a package. Every song
+is a package now. So instead of refusing a package, `field insert`,
+`field record`, `field import`, `field choose`, `field fmt`, and the edits
+`field ui` makes each write one in place. And instead of `field song
+package`, `field song create` writes a package, and the writer that wrote
+bloom's two songs reads back as the same song (§9.4, §10).
+
 ## 5 Cost
 
 The reader is the bulk of the work: the time order and the part and comp
@@ -258,11 +266,19 @@ the engine changes for the first layer except a gain stage.
    dynamics through the Fyra Mastering Audio Unit, then the channel
    effects.
 
+*Updated 2026-11-30:* §9.4 replaced steps 3 and 4, and both are built.
+Step 5, the inserts the app plays that field-cli doesn't, moved with the
+other features field-cli reads but doesn't play yet to
+[app-playback-parity](../app-playback-parity/readme.md).
+
 ## 7 Open questions
 
 - **Channel effects with no Audio Unit.** The app's filter, compressor,
   delay, and reverb aren't Audio Units. Field can wait for units, or
   build effects of its own that play the same.
+
+*Updated 2026-11-30:* this question moved to
+[app-playback-parity](../app-playback-parity/readme.md) §5, unanswered.
 
 ## 8 Layer 1, as built
 
@@ -984,3 +1000,53 @@ the package reader reports too.
 - **The one namespace.** `field import` into a package refuses a name a
   generation or a record entry holds, since their takes share
   `audio/<name>/`, as it refuses one in a song directory.
+
+## 10 Outcome
+
+Shipped on 2026-11-30. Every song is a song package. field-cli reads a
+session the Field app saves as it is, and writes a song the app opens:
+
+- **Reading:** `field check` passes, and `field build` and `field play`
+  play each track as the app plays it. That covers songs of several
+  segments (§9.10), loops (§9.11), and segments at another speed
+  (§9.15).
+- **Writing:** `field song create` and every command that edits a song
+  write a package.
+- **The old layout:** its one file per track is gone (§9.12). The
+  test helper alone writes its compact form, as packages.
+
+The evidence for each criterion:
+
+- **Version 16 sessions** with several tracks, a group, levels, pans,
+  and a master section check and build. That's ten real sessions at
+  versions 16 and 17 (§8), plus the reader's tests in
+  `src/package/read.test.ts`.
+- **Version 17's EQs:** two EQs on one track, `control: own`,
+  `mode: fyra`, and the master EQ, each played in its place in the
+  chain. A track with two EQs that both lack `control: own` fails
+  `field check`. These are the reader's EQ tests.
+- **Version 15 and older:** `tracks/main/` reads as the same song.
+- **Commands write packages.** This replaces criterion 4 (§4). The
+  command tests, `src/commands/*.test.ts`, now run on packages.
+- **A song field-cli makes opens in the app.** This replaces
+  criterion 5 (§4).
+  - `field song create` writes a package (`src/commands/create.test.ts`).
+  - The writer reads back as the same song (`src/package/write.test.ts`).
+  - Bloom's two songs, written by it, render the same bytes from their
+    packages as they did from the old layout (§9.4 step 2).
+
+Deviations from the design:
+
+- **No conversion survives.** §9 decided every song is a package, and
+  §9.12 that the old layout goes whole. So `field song package`, which
+  §2.6 designed, and `field song convert`, which §9.4 built, are both
+  gone.
+- **Field-cli's own material** rides keys and files the app reads past:
+  §9.2's table, and §9.12 to §9.17. A few things a compact song can say,
+  a package can't. §9.12 lists them.
+
+What field-cli reads but doesn't play yet moved to
+[app-playback-parity](../app-playback-parity/readme.md), with §7's open
+question. That covers the app's own channel effects, the master
+section's Audio Unit, sends that tap between inserts, a part's own
+speed, and a group part's window.
