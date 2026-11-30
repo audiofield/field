@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { init } from '../commands/init.js';
-import { scaffoldSong } from '../commands/create.js';
+import { createSong, scaffoldSong } from '../commands/create.js';
 import { check } from '../commands/check.js';
 import { fmt } from '../commands/fmt.js';
 import { buildLabels, explainLabel, queryDeps } from '../commands/build.js';
@@ -14,6 +14,8 @@ import type { StemSpec } from '../generators/stem.js';
 import { formatLabel } from '../labels.js';
 import { TempoMap } from '../time/tempo.js';
 import { trackOrder, type InputEntry, type Track } from '../schema/index.js';
+import { cableName } from '../package/cable.js';
+import { compactSong, writeCompactSong } from '../testing/compact-song.js';
 import type { LoadedFile } from './project.js';
 import { checkCables, formatCable, type TrackClock } from './cables.js';
 
@@ -24,13 +26,23 @@ import { checkCables, formatCable, type TrackClock } from './cables.js';
 // check() tests cover the same rules end to end, message spellings
 // included. At 120 bpm, 4/4, 48 kHz: a bar is 3840 ticks = 96000
 // samples.
+//
+// A song package holds a cable as a send insert on the sending track and
+// a receive in the receiving track for each lane that plays the sender.
+// It can't hold a cable missing an end, nor most of the errors here, so
+// the check tests read the song's compact track files in memory, and the
+// render tests write them as the package.
 
 let root: string;
+
+// The song's track files, by name.
+let tracks: Record<string, string[]> = {};
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-test-'));
   init({ dir: root, name: 'test-album' });
-  scaffoldSong(root, 'opener');
+  createSong(root, 'opener');
+  tracks = {};
 });
 
 afterEach(() => {
@@ -38,15 +50,34 @@ afterEach(() => {
 });
 
 const track = (name: string, lines: string[]) => {
-  writeFileSync(join(root, `songs/opener/tracks/${name}.yaml`), [`name: ${name}`, ...lines, ''].join('\n'));
+  tracks = { ...tracks, [name]: lines };
 };
+// Writes the tracks so far as the song's package.
+const save = (opts: { allowErrors?: boolean } = {}) => writeCompactSong(root, 'opener', { tracks }, opts);
+const split = (diagnostics: { message: string; severity?: 'warning' }[]) => ({
+  errors: diagnostics.filter((d) => d.severity === undefined).map((d) => d.message),
+  warnings: diagnostics.filter((d) => d.severity === 'warning').map((d) => d.message),
+});
+// The song's diagnostics, read in memory from its track files.
 const messages = async () => {
+  const { errors, warnings } = split(compactSong(root, 'opener', { tracks }).project.diagnostics);
+  return { result: { ok: errors.length === 0 }, errors, warnings };
+};
+// `field check` of the song, written as its package.
+const checked = async () => {
+  save();
   const result = await check(root);
-  return {
-    result,
-    errors: result.diagnostics.filter((d) => d.severity === undefined).map((d) => d.message),
-    warnings: result.diagnostics.filter((d) => d.severity === 'warning').map((d) => d.message),
-  };
+  return { result, ...split(result.diagnostics) };
+};
+
+// Swaps the package for a song in the old layout, for what only a track
+// file can say, and writes a track file there.
+const oldLayout = () => {
+  rmSync(join(root, 'songs/opener.field'), { recursive: true });
+  scaffoldSong(root, 'opener');
+};
+const oldTrack = (name: string, lines: string[]) => {
+  writeFileSync(join(root, `songs/opener/tracks/${name}.yaml`), [`name: ${name}`, ...lines, ''].join('\n'));
 };
 
 // --- unit fixtures -------------------------------------------------------
@@ -74,7 +105,7 @@ const trackData = (name: string, fields: Partial<Track>): Track => ({
 });
 
 const loaded = (data: Track): LoadedFile<Track> => ({
-  path: `songs/opener/tracks/${data.name}.yaml`,
+  path: `songs/opener.field/tracks/${data.name}.yaml`,
   data,
   raw: '',
   order: trackOrder,
@@ -321,7 +352,7 @@ describe('cables end to end (field check)', () => {
       '    at: 7680',
       '  - track: space',
     ]);
-    const { result, errors, warnings } = await messages();
+    const { result, errors, warnings } = await checked();
     expect(errors).toEqual([]);
     expect(warnings).toEqual([]);
     expect(result.ok).toBe(true);
@@ -331,7 +362,7 @@ describe('cables end to end (field check)', () => {
     track('keys', ['sends:', '  verb:']);
     track('space', ['inputs:', '  - receive: verb']);
     track('master', ['inputs:', '  - track: keys', '  - track: space']);
-    const { result } = await messages();
+    const { result } = await checked();
     expect(result.ok).toBe(true);
   });
 
@@ -427,7 +458,7 @@ describe('cables end to end (field check)', () => {
       '    duration: 3840',
       '    fade_out: 480',
     ]);
-    const { result, errors } = await messages();
+    const { result, errors } = await checked();
     expect(errors).toEqual([]);
     expect(result.ok).toBe(true);
   });
@@ -491,7 +522,9 @@ describe('sends and receives in the schema', () => {
   });
 
   it('fmt orders sends between inserts and inputs, values gain_db then tap', async () => {
-    track('keys', [
+    // fmt formats a track file, which only the old layout has.
+    oldLayout();
+    oldTrack('keys', [
       'inputs: []',
       'sends:',
       '  verb:',
@@ -528,6 +561,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
       '    at: 7680',
       '  - track: space',
     ]);
+    save();
     expect(queryDeps(root, 'deps(//songs/opener/track:space)')).toContain(
       '//songs/opener/track:keys',
     );
@@ -555,6 +589,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
       '    at: 7680',
       '  - track: space',
     ]);
+    save();
     const specs: Record<string, unknown> = {};
     await buildLabels(root, ['//songs/opener/track:space'], captureRunner(specs));
     // Only the unmuted verse at bar 3 arrives.
@@ -572,7 +607,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
       '    mute: true',
       '  - track: space',
     ]);
-    expect((await messages()).errors).toEqual([]);
+    expect((await checked()).errors).toEqual([]);
     expect(queryDeps(root, 'deps(//songs/opener/track:space)')).not.toContain('//songs/opener/track:keys');
   });
 
@@ -589,6 +624,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
     ]);
     track('space', ['inputs:', '  - receive: verb']);
     track('master', ['inputs:', '  - track: keys', '  - track: space']);
+    save();
     const deps = queryDeps(root, 'deps(//songs/opener/track:space)');
     expect(deps).toContain('//songs/opener/tap:keys');
     expect(deps).not.toContain('//songs/opener/track:keys');
@@ -606,11 +642,9 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
     track('keys', ['rate: 44100']);
     track('space', ['inputs:', '  - receive: verb']);
     // The send rides the sender file; declared after rate to stay canonical.
-    writeFileSync(
-      join(root, 'songs/opener/tracks/keys.yaml'),
-      ['name: keys', 'rate: 44100', 'sends:', '  verb:', ''].join('\n'),
-    );
+    track('keys', ['rate: 44100', 'sends:', '  verb:']);
     track('master', ['inputs:', '  - track: keys', '  - track: space']);
+    save();
     const deps = queryDeps(root, 'deps(//songs/opener/track:space)');
     expect(deps).toContain('//songs/opener/convert:track-keys-48000');
   });
@@ -619,6 +653,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
     track('keys', ['sends:', '  verb:', '    gain_db: -6']);
     track('space', ['inputs:', '  - receive: verb']);
     track('master', ['inputs:', '  - track: keys', '  - track: space']);
+    save();
     const ran: string[] = [];
     const runner: GeneratorRunner = async (node, _inputs, outputPath) => {
       ran.push(formatLabel(node.label));
@@ -628,6 +663,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
     expect(ran).toEqual(['//songs/opener/track:keys', '//songs/opener/track:space']);
     ran.length = 0;
     track('keys', ['sends:', '  verb:', '    gain_db: -3']);
+    save();
     await buildLabels(root, ['//songs/opener/track:space'], runner);
     // The sender's own render saw nothing change; the receive's clips did.
     expect(ran).toEqual(['//songs/opener/track:space']);
@@ -646,6 +682,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
     track('kick', ['sends:', '  verb:', '    gain_db: -6', 'inputs:', '  - audio: hit']);
     track('space', ['inputs:', '  - receive: verb']);
     track('master', ['inputs:', '  - track: kick', '    at: 3840', '  - track: space']);
+    save();
     const outcomes = await buildLabels(root, ['//songs/opener/track:space']);
     const out = outcomes.find((o) => o.label === '//songs/opener/track:space')!;
     const audio = readWav(out.outputPath!);
@@ -657,7 +694,9 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
   it('a pre tap of the output track keeps the song extent (#126 review)', async () => {
     // The extent is content, not an insert: a pre tap of `main` must
     // truncate and fold exactly as the stem does, differing only by
-    // the inserts it omits.
+    // the inserts it omits. A package's output sends nowhere, and nothing
+    // places it, so this is a song in the old layout.
+    oldLayout();
     writeFileSync(
       join(root, 'songs/opener/song.yaml'),
       [
@@ -674,15 +713,15 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
         '',
       ].join('\n'),
     );
-    track('master', [
+    oldTrack('master', [
       'sends:',
       '  verb:',
       '    tap: pre',
       'inserts:',
       '  - effect: limit',
     ]);
-    track('space', ['inputs:', '  - receive: verb']);
-    track('album', ['inputs:', '  - track: master', '  - track: space']);
+    oldTrack('space', ['inputs:', '  - receive: verb']);
+    oldTrack('album', ['inputs:', '  - track: master', '  - track: space']);
     const specs: Record<string, unknown> = {};
     await buildLabels(root, ['//songs/opener/track:space'], captureRunner(specs));
     const tap = specs['//songs/opener/tap:master'] as StemSpec;
@@ -703,6 +742,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
     ]);
     track('space', ['inputs:', '  - receive: verb']);
     track('master', ['inputs:', '  - track: keys', '  - track: space']);
+    save();
     // A tap travels nowhere but its cable; the sender's placement path
     // is the stem's answer, and repeating it here would be confidently
     // wrong about where the pre signal goes.
@@ -716,6 +756,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
     track('keys', ['sends:', '  verb:', '    gain_db: -6']);
     track('space', ['inputs:', '  - receive: verb']);
     track('master', ['inputs:', '  - track: keys', '  - track: space']);
+    save();
     const sender = await explainLabel(root, '//songs/opener/track:keys');
     const receiver = await explainLabel(root, '//songs/opener/track:space');
     expect(sender.levels?.cables).toHaveLength(1);
@@ -730,6 +771,7 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
     track('keys', ['sends:', '  verb:', '    gain_db: -6']);
     track('space', ['inputs:', '  - receive: verb']);
     track('master', ['inputs:', '  - track: keys', '    mute: true', '  - track: space']);
+    save();
     const cable = (await explainLabel(root, '//songs/opener/track:space')).levels!.cables[0]!;
     expect(formatCable(cable, 'space')).toBe(
       'receive "verb" ← track:keys, -6.0 dB (tap post), silent: every placement of track:keys that reaches here is muted',
@@ -742,8 +784,15 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
 
 describe('warnings hold no gate', () => {
   it('build proceeds under a warning and surfaces it (§19 chunk 4)', async () => {
+    // A package can't hold a send with no receive, so the warning is one
+    // it can: keys plays in master and in verse, and its send feeds space
+    // from master's lane alone.
     track('keys', ['sends:', '  verb:']);
-    track('master', ['inputs:', '  - track: keys']);
+    track('verse', ['inputs:', '  - track: keys']);
+    track('space', ['inputs:', '  - receive: verb']);
+    track('master', ['inputs:', '  - track: keys', '  - track: verse', '  - track: space']);
+    const dir = save();
+    rmSync(join(dir, 'tracks/space/receives', `${cableName('keys', 'verse', 'verb')}.yaml`));
     const warned: string[] = [];
     const outcomes = await buildLabels(
       root,
@@ -752,18 +801,25 @@ describe('warnings hold no gate', () => {
       (line) => warned.push(line),
     );
     expect(outcomes.length).toBeGreaterThan(0);
-    expect(warned.join()).toContain('warning: send "verb" has no receive');
+    expect(warned.join()).toContain('warning: sends from only some of the lanes that play its track');
   });
 
   it('an error still refuses the build, warnings riding along in the report', async () => {
-    track('keys', ['sends:', '  verb:', 'inputs:', '  - track: missing']);
+    // A package drops a lane to a track it doesn't have, so the error is
+    // one it holds: a receive placed displaced.
+    track('keys', ['sends:', '  verb:']);
+    track('space', ['inputs:', '  - receive: verb']);
+    track('master', ['inputs:', '  - track: keys', '  - track: space', '    at: 3840']);
+    save({ allowErrors: true });
     await expect(buildLabels(root, ['//songs/opener/track:keys'])).rejects.toThrow(
-      'unknown track',
+      'single unshifted pass',
     );
   });
 
   it('fmt formats a project whose only diagnostics are warnings', async () => {
-    track('keys', ['sends:', '  verb:', 'inputs: []']);
+    // fmt formats a track file, which only the old layout has.
+    oldLayout();
+    oldTrack('keys', ['sends:', '  verb:', 'inputs: []']);
     // Not canonical: inputs before sends after fmt? Write misordered keys.
     writeFileSync(
       join(root, 'songs/opener/tracks/keys.yaml'),

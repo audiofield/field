@@ -1,12 +1,11 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { check } from '../commands/check.js';
 import { explainLabel } from '../commands/build.js';
-import { scaffoldSong } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { init } from '../commands/init.js';
-import { loadProject } from './project.js';
+import { compactSong, writeCompactSong } from '../testing/compact-song.js';
 import { formatReach, reaches, rootNote, type Reach } from './levels.js';
 
 // One gain, and it lives on the edge (nested-tracks.md §1.13) — so a
@@ -14,21 +13,29 @@ import { formatReach, reaches, rootNote, type Reach } from './levels.js';
 // across the placements above it. These tests are creek's real shape:
 // `keys` at -4 dB inside `phrase`, `phrase` placed three times by both
 // `main` and `bed`.
+//
+// A package's output places every track that nothing else places, so a
+// second root such as `bed` lives only in the compact files. The reach
+// tests read those in memory, and explain reads the package.
 
 let root: string;
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-levels-'));
   init({ dir: root, name: 'test-album' });
-  scaffoldSong(root, 'creek');
+  createSong(root, 'creek');
 });
 
 afterEach(() => {
+  tracks = {};
   rmSync(root, { recursive: true, force: true });
 });
 
-const track = (name: string, yaml: string) =>
-  writeFileSync(join(root, 'songs/creek/tracks', `${name}.yaml`), yaml);
+// The song's track files, by name.
+let tracks: Record<string, string> = {};
+const track = (name: string, yaml: string) => {
+  tracks = { ...tracks, [name]: yaml };
+};
 
 const leaf = (name: string) => track(name, `name: ${name}\n`);
 
@@ -67,12 +74,13 @@ function creek(): void {
   track('bed', ['name: bed', 'inputs:', ...passes, ''].join('\n'));
 }
 
-const song = () => loadProject(root).songs.find((s) => s.name === 'creek')!;
+const loaded = () => compactSong(root, 'creek', { tracks });
+const song = () => loaded().song;
 
 describe('effective levels', () => {
-  it('sums the placement gains between a track and each root', async () => {
+  it('sums the placement gains between a track and each root', () => {
     creek();
-    expect((await check(root)).diagnostics).toEqual([]);
+    expect(loaded().project.diagnostics).toEqual([]);
     // -4 comes from `phrase`'s file, which `keys` has no way to know
     // about — that is the whole reason the question needs answering.
     expect(reaches(song(), 'keys').map((r) => [r.to, r.gainDb])).toEqual([
@@ -266,11 +274,14 @@ describe('formatting a reach', () => {
 describe('explain', () => {
   it('answers the level question for a track and not for a sound', async () => {
     creek();
+    writeCompactSong(root, 'creek', { tracks });
     const keys = await explainLabel(root, '//songs/creek/track:keys');
     expect(keys.levels?.track).toBe('keys');
+    // The package's output places bed, which nothing else places, so keys
+    // reaches the output by bed too.
     expect(keys.levels?.reaches.map((r) => formatReach(r))).toEqual([
-      'track:bed -4.0 dB, pan 0.2 (via track:phrase, 3 placements)',
       'track:master -4.0 dB, pan 0.2 (via track:phrase, 3 placements)',
+      'track:master -4.0 dB, pan 0.2 (via track:phrase → track:bed, 3 placements)',
     ]);
     // A root track still reports — an empty list is the answer, and the
     // CLI turns it into rootNote.

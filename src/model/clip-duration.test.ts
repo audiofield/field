@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { explainLabel } from '../commands/build.js';
 import { check } from '../commands/check.js';
-import { scaffoldSong } from '../commands/create.js';
+import { createSong } from '../commands/create.js';
 import { init } from '../commands/init.js';
+import { compactSong, writeCompactSong } from '../testing/compact-song.js';
 
 // A clip may omit its duration, meaning the whole source — the same thing
 // a placement's omitted duration means about the whole child
@@ -19,11 +20,7 @@ let root: string;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'field-clip-duration-'));
   init({ dir: root, name: 'test-album' });
-  scaffoldSong(root, 'creek');
-  writeFileSync(
-    join(root, 'songs/creek/tracks/blip.yaml'),
-    'name: blip\ninputs:\n  - supercollider:\n      source: blip.scd\n      seed: 1\n      duration: 2\n',
-  );
+  createSong(root, 'creek');
   mkdirSync(join(root, 'shared/instruments'), { recursive: true });
   writeFileSync(join(root, 'shared/instruments/blip.scd'), 'Out.ar(0, Silent.ar(2));\n');
 });
@@ -32,16 +29,15 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-const track = (name: string, yaml: string) =>
-  writeFileSync(join(root, 'songs/creek/tracks', `${name}.yaml`), yaml);
+const blip = ['inputs:', '  - supercollider:', '      source: blip.scd', '      seed: 1', '      duration: 2'];
+const bed = (extra: string[] = []) => ['inputs:', '  - id: hit', '    track: blip', '    at: 0', ...extra];
 
-const clip = (extra: string[] = []) =>
-  track(
-    'bed',
-    ['name: bed', 'inputs:', '  - id: hit', '    track: blip', '    at: 0', ...extra, ''].join(
-      '\n',
-    ),
-  );
+// The song with bed placing blip through the clip, written as its package.
+const clip = (extra: string[] = []) => writeCompactSong(root, 'creek', { tracks: { blip, bed: bed(extra) } });
+
+// The messages the song with this bed reads with, without writing it.
+const messagesFor = (lines: string[]) =>
+  compactSong(root, 'creek', { tracks: { blip, bed: lines } }).project.diagnostics.map((d) => d.message);
 
 const clipsOf = async (label: string) =>
   ((await explainLabel(root, label)).parameters as { clips: Record<string, number>[] }).clips;
@@ -58,42 +54,29 @@ describe('a clip with no duration', () => {
     expect(only!.start).toBe(0);
   });
 
-  it('still gets every other clip check', async () => {
+  it('still gets every other clip check', () => {
     // The trap this test exists for: the loader used to bail out of the
     // whole clip block when the duration did not resolve, and an absent
     // duration resolves to `undefined` by the same path. Collapsing the
     // two would let `duration:` be omitted and quietly take the source
     // check, the id check and the fade check with it.
-    track(
-      'bed',
-      [
-        'name: bed',
-        'inputs:',
-        '  - id: hit',
-        '    track: nonexistent',
-        '    at: 0',
-        '',
-      ].join('\n'),
-    );
-    const messages = (await check(root)).diagnostics.map((d) => d.message);
+    const messages = messagesFor(['inputs:', '  - id: hit', '    track: nonexistent', '    at: 0']);
     expect(messages.join('\n')).toContain('unknown track "nonexistent"');
   });
 
-  it('is refused when the clip also loops', async () => {
+  it('is refused when the clip also loops', () => {
     // A loop tiles a window, so it needs one (clip-looping.md §1). "As
     // long as the source" and "repeat to fill the window" are contrary
     // instructions rather than a default and an override.
-    clip(['    loop:', '      enabled: true']);
-    const messages = (await check(root)).diagnostics.map((d) => d.message);
+    const messages = messagesFor(bed(['    loop:', '      enabled: true']));
     expect(messages.join('\n')).toContain('loops but declares no duration');
   });
 
-  it('still reports a duration that fails to resolve', async () => {
+  it('still reports a duration that fails to resolve', () => {
     // Absent and unresolvable must stay distinguishable in the other
     // direction too: a musical span on an absolute clip is an error, not
     // an omission.
-    clip(['    anchor: absolute', '    duration: [4]']);
-    const messages = (await check(root)).diagnostics.map((d) => d.message);
+    const messages = messagesFor(bed(['    anchor: absolute', '    duration: [4]']));
     expect(messages.join('\n')).toContain('musical time on an absolute entry');
   });
 });
