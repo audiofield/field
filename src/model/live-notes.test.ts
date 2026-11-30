@@ -1,16 +1,15 @@
-import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { writeWavFloat32 } from '../audio/wav.js';
+import type { MidiTake } from '../audiod/protocol.js';
 import { createSong } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
+import { landMidiTake } from '../commands/land.js';
 import { compileSession } from '../graph/live.js';
-import { yamlText } from '../package/write.js';
 import { writeCompactSong, type CompactTexts } from '../testing/compact-song.js';
-import { loadProject } from './project.js';
 
 // The `seq:` claim (sequencer.md §3.6): compiled with `seq:creek/keys`
 // open, the session plays keys' notes live through the input, so it
@@ -42,34 +41,18 @@ writeFileSync(process.env.FIELD_OUTPUT, Buffer.concat([header, data]));
 `;
 
 // keys plays the hit, the part riff at bar 2, and its record entry, whose
-// one MIDI take starts at bar 2, a quarter note at 120 bpm, as `field
-// record` lands one.
+// one MIDI take starts at bar 2, a quarter note at 120 bpm, landed as
+// `field record` lands one.
 const KEYS = ['instrument: pad', 'inputs:', '  - audio: hit', '    at: [1]', '  - id: verse', '    notes: riff', '    at: [2]', '  - record:'];
-const TAKE = 'take-20261016-101500';
-const TAKE_FILE = `audio/keys/${TAKE}.notes.yaml`;
-const TAKE_NOTES = 'length: 1920\nnotes:\n  - {at: 0, length: 960, note: 60, velocity: 100}\ncontrols: []\nbends: []\n';
-const FILES = {
-  'notes/riff.yaml': 'notes:\n  - {at: [1], length: [0, 1], note: C3}\ncontrols: []\nbends: []\n',
-  'audio/keys/takes.yaml': [
-    'record: keys',
-    `chosen: ${TAKE}`,
-    'takes:',
-    `  - asset: ${TAKE}`,
-    '    started_at_samples: 96000',
-    '    started_at_ticks: 3840',
-    '    latency: 0',
-    '    sources: [Field Keys]',
-    '    recorded_at: 2026-10-16T10:15:00.000-06:00',
-  ],
-};
+const FILES = { 'notes/riff.yaml': 'notes:\n  - {at: [1], length: [0, 1], note: C3}\ncontrols: []\nbends: []\n' };
 
 let root: string;
 let runs: string;
-let ledger: string;
 
-// The song as keys alone, or with the tracks given, written as its package.
+// The song as keys alone, or with the tracks given, written as its
+// package, whose ledger keeps the import and the landed take.
 function writeSong(texts: CompactTexts = {}): void {
-  writeCompactSong(root, 'creek', { assets: ledger, files: FILES, ...texts, tracks: { keys: KEYS, ...texts.tracks } });
+  writeCompactSong(root, 'creek', { files: FILES, ...texts, tracks: { keys: KEYS, ...texts.tracks } });
 }
 const saved = { sclang: process.env['FIELD_SCLANG'], runs: process.env['STUB_RUNS'] };
 
@@ -89,17 +72,31 @@ beforeEach(async () => {
   const tone = Float32Array.from({ length: 4800 }, (_, i) => 0.3 * Math.sin((2 * Math.PI * 220 * i) / 48000));
   writeWavFloat32(hit, 48000, [tone, tone]);
   await importAsset(root, 'creek', hit, 'hit');
-  // The ledger: the import, and the MIDI take on keys' record entry,
-  // whose notes file is in the package as the import's audio is.
-  mkdirSync(join(root, 'songs/creek.field/audio/keys'), { recursive: true });
-  writeFileSync(join(root, 'songs/creek.field', TAKE_FILE), TAKE_NOTES);
-  ledger = yamlText({
-    assets: [
-      ...loadProject(root).songs[0]!.assets!.data.assets,
-      { name: TAKE, file: TAKE_FILE, sha256: createHash('sha256').update(TAKE_NOTES).digest('hex'), bytes: Buffer.byteLength(TAKE_NOTES) },
-    ],
-  });
   writeSong();
+
+  // A MIDI take on keys' record entry, chosen as it lands.
+  const id = 'take-20261016-101500';
+  const dir = join(root, '.field', 'recording', id);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'take.midi.ndjson'), [{ at: 0, midi: [144, 60, 100] }, { at: 24000, midi: [128, 60, 0] }].map((l) => `${JSON.stringify(l)}\n`).join(''));
+  const take: MidiTake = {
+    id,
+    file: `.field/recording/${id}/take.midi.ndjson`,
+    track: '//songs/creek/track:keys',
+    song: 'creek',
+    kind: 'midi',
+    sources: ['Field Keys'],
+    sample_rate: 48000,
+    timeline_rate: 48000,
+    output_latency: 0,
+    started_at_samples: 96000,
+    started_wall: '2026-10-16T10:15:00.000-06:00',
+    daemon: '0.14.0',
+    complete: true,
+    frames: 48000,
+    events: 2,
+  };
+  await landMidiTake(root, take);
 });
 
 afterEach(() => {
