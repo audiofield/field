@@ -497,6 +497,56 @@ describe('field song convert', () => {
     ]);
   });
 
+  it("writes a record entry's takes as the app's takes, one comp holding them, and a pick for the chosen take", async () => {
+    await source('take-20260907-100000', 24000, () => 0.25);
+    await source('take-20260907-100500', 24000, () => 0.5);
+    createTrack(root, 'creek', 'keys');
+    trackFile('creek', 'keys', ['inputs:', '  - record:', '    anchor: absolute', '    at: 9600']);
+    const row = (asset: string, recorded: string) => [
+      `  - asset: ${asset}`,
+      '    started_at_samples: 4800',
+      '    latency: 200',
+      '    device: Interface',
+      '    input: 1',
+      `    recorded_at: ${recorded}`,
+    ];
+    // A record entry's takes live beside its takes file.
+    mkdirSync(join(root, 'songs/creek/audio/keys'), { recursive: true });
+    let ledger = readFileSync(join(root, 'songs/creek/assets.yaml'), 'utf8');
+    for (const take of ['take-20260907-100000', 'take-20260907-100500']) {
+      renameSync(join(root, `songs/creek/audio/${take}/${take}.wav`), join(root, `songs/creek/audio/keys/${take}.wav`));
+      rmSync(join(root, `songs/creek/audio/${take}`), { recursive: true });
+      ledger = ledger.replace(`audio/${take}/${take}.wav`, `audio/keys/${take}.wav`);
+    }
+    writeFileSync(join(root, 'songs/creek/assets.yaml'), ledger);
+    writeFileSync(
+      join(root, 'songs/creek/audio/keys/takes.yaml'),
+      [
+        'record: keys',
+        'chosen: take-20260907-100500',
+        'takes:',
+        ...row('take-20260907-100000', '2026-09-07T10:00:00.000-04:00'),
+        ...row('take-20260907-100500', '2026-09-07T10:05:00.000-04:00'),
+        '',
+      ].join('\n'),
+    );
+    trackFile('creek', 'master', ['inputs:', '  - track: keys']);
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+
+    convertSong(root, 'creek');
+    const pkg = join(root, 'songs/creek.field');
+    expect(readFileSync(join(pkg, 'audio/take-20260907-100500/audio.yaml'), 'utf8')).toMatch(/^type: take\n/);
+    const comp = readFileSync(join(pkg, 'comps/keys-1.yaml'), 'utf8');
+    // Both takes, 4600 samples into the window, the chosen one picked
+    // over its 24000.
+    expect(comp).toContain('audio: take-20260907-100000');
+    expect(comp).toContain(`picks:\n  - from: 0\n    to: ${24000 * 14700 + 4600 * 14700}\n    audio: take-20260907-100500\n`);
+    // It plays the chosen take where field-cli placed it.
+    expect(tracks().get('keys')!.inputs.map((e) => [e.audio, e.at])).toEqual([['take-20260907-100500', 9600 + 4600]]);
+    expect(existsSync(join(pkg, 'audio/keys/takes.yaml'))).toBe(false);
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+  });
+
   it("writes a cable as the app's send and one receive for each lane that plays the sender, and reads it back", async () => {
     await source('riff', 48000, (i) => Math.sin(i / 20) * 0.5);
     createTrack(root, 'creek', 'keys');

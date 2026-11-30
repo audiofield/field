@@ -33,7 +33,7 @@ export function convertSong(root: string, name: string): { dir: string; version:
   const target = join(root, 'songs', `${name}${SESSION_EXTENSION}`);
   if (existsSync(target)) throw new Error(`songs/${name}${SESSION_EXTENSION} already exists`);
 
-  const { version, files } = packageFiles(project, song);
+  const { version, files, drop } = packageFiles(project, song);
   // The package is built from copies, so until it's in place the song's
   // own files are untouched and a failed or interrupted build leaves
   // nothing but a staging folder the next try replaces.
@@ -52,6 +52,7 @@ export function convertSong(root: string, name: string): { dir: string; version:
     const from = join(source, carried);
     if (existsSync(from)) cpSync(from, join(staging, carried), { recursive: true });
   }
+  for (const path of drop) rmSync(join(staging, path), { force: true });
   // The song moves aside before the package moves in, and goes only
   // once the package is in place, so at every point one of them holds
   // the audio.

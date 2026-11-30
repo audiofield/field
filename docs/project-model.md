@@ -246,7 +246,7 @@ Every song is moving to the package layout (song-packages.md §9). Today
 where it is. The command refuses, naming each one, what a package can't
 hold yet:
 
-- a `record:` entry;
+- a `record:` entry on a track with an instrument, which records MIDI;
 - a `supercollider:`, `generative:`, or `notes:` entry that loops, or
   that sits on the output, where a package places only tracks;
 - a cable to or from the output, with one end, with a level or a window
@@ -289,6 +289,12 @@ Field keeps what only it has in keys and files the app reads past:
   stretch between their changes, `time/a.yaml`, `time/a-0002.yaml`, and on,
   all at the start so they play in that order. A stretch that starts
   inside a bar names the next bar line as its `downbeat`.
+- A `record:` entry's takes are the app's takes, each in `audio/<take>/`
+  with its record, all in one comp at where each was heard from the
+  entry's window start, and a pick that plays the chosen one; the part
+  covers the entry's window. The app shows every take and plays the pick,
+  and field-cli plays the same. With no take chosen, the takes stay in
+  the package and no part places them, as the entry plays nothing.
 - A cable is a send insert at the end of the chain it taps, before
   the first insert for `pre` and after the last for `post`, with one
   receive for each lane that plays its track.
