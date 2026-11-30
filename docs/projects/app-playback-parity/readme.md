@@ -63,3 +63,32 @@ Not designed yet.
   ([plugin-hosting](../plugin-hosting/readme.md)). Decide whether this
   project waits for that, or leaves the master section to plugin
   hosting.
+
+## 6. Where to start
+
+This project begins where song-packages ended. That work landed on
+2026-11-30, and then work on parity with the Field app paused until there
+was more time for it. To resume:
+
+1. **Settle §5's two questions with the person** before designing §2,
+   because the channel effects can't be planned until the first one is
+   answered.
+2. **Read what song-packages built**, which this project builds on:
+   - [the song-packages plan](../song-packages/readme.md), especially §9
+     and its §10 outcome;
+   - [project-model.md](../../project-model.md) on song packages: what
+     field-cli reads, writes, and warns of;
+   - `src/testing/compact-song.ts`, the helper every test writes its song
+     through.
+3. **Check the two bugs found along the way**, which aren't parity work
+   but sit in the same code:
+   - [#288](https://github.com/audiofield/field/issues/288): a late take
+     plays past its record entry's window.
+   - [#289](https://github.com/audiofield/field/issues/289): a seeded
+     SuperCollider render can differ under load.
+4. **Check what the Field app has done on its side.** Song-packages left
+   it four changes, tracked in its own repository: play a generated part
+   by its render's key, apply a hidden loop's seams only where the loop
+   plays, fade out a looped sound that ends inside its slot, and skip a
+   take of `kind: midi` rather than open the song read-only. Each one the
+   app hasn't made yet is a place where the two programs still differ.
