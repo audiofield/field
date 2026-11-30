@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { parse, parseDocument } from 'yaml';
 import { bounceRenders, type Touched } from './renders.js';
@@ -298,7 +298,9 @@ describe('the package writer', () => {
     // What each bounce says it touched, which field build --watch takes
     // for its own writes: the part a bounce rewrote also carries the time
     // it had before.
-    const touched = (paths: Touched[]) => paths.map((t) => `${relative(pkg, t.path)}${t.before === undefined ? '' : ' (rewritten)'}`);
+    // Each path relative to the package, with `/` on every platform.
+    const touched = (paths: Touched[]) =>
+      paths.map((t) => `${relative(pkg, t.path).split(sep).join('/')}${t.before === undefined ? '' : ' (rewritten)'}`);
     const tmp = (key: string) => `renders/${key}.wav.tmp-${process.pid}`;
 
     const first = wav('first', 0.25);
