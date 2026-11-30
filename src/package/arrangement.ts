@@ -443,7 +443,9 @@ export function playedWindows(
         continue;
       }
     }
-    if (wa !== undefined && !endsOwnImport(a)) wa.fadeOut = fadeOf(a);
+    // A loop's edge fades out into what follows it, as the app fades a
+    // repetition into its loop's gap, even where an import's audio ends.
+    if (wa !== undefined && (!endsOwnImport(a) || loopFadeAt(a.hi, a.piece) !== undefined)) wa.fadeOut = fadeOf(a);
     if (wb !== undefined) wb.fadeIn = fadeOf(b);
   }
   // Two fades meet in a run too short for both, whose halves round up.
