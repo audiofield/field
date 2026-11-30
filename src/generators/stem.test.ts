@@ -74,7 +74,7 @@ describe('loop expansion (clip-looping.md)', () => {
   // One beat of kick (24000 samples at 120), looped over a four-beat window.
   const frames = new Map([['kick', 24000]]);
 
-  it('tiles at source length when every is omitted, seams click-guarded', () => {
+  it('tiles at source length when every is omitted, each seam dipping since nothing of the file is left to crossfade', () => {
     const spec = planTrack(
       track([clip({ at: 0, duration: 3840, loop: { enabled: true }, fade_in: 100, fade_out: 200 })]),
       map120,
@@ -86,6 +86,36 @@ describe('loop expansion (clip-looping.md)', () => {
       [24000, 24000, 480, 480],
       [48000, 24000, 480, 480],
       [72000, 24000, 480, 200], // window fade_out on the last repetition
+    ]);
+  });
+
+  it("crossfades each seam where the file runs on past its slot, as the Field app's loop does", () => {
+    // Four beats of kick behind a one-beat loop: each repetition reads on
+    // into the file for the loop's fade while the next fades in.
+    const spec = planTrack(
+      track([clip({ at: 0, duration: 2880, loop: { every: 960 } })]),
+      map120,
+      hashes,
+      new Map([['kick', 96000]]),
+    );
+    expect(spec.clips.map((c) => [c.start, c.duration, c.fade_in, c.fade_out])).toEqual([
+      [0, 24480, 0, 480],
+      [24000, 24480, 480, 480],
+      [48000, 24000, 480, 0],
+    ]);
+  });
+
+  it('joins repetitions with no fade where the loop has none', () => {
+    const spec = planTrack(
+      track([clip({ at: 0, duration: 2880, loop: { every: 960, fade: 0 } })]),
+      map120,
+      hashes,
+      new Map([['kick', 96000]]),
+    );
+    expect(spec.clips.map((c) => [c.start, c.duration, c.fade_in, c.fade_out])).toEqual([
+      [0, 24000, 0, 0],
+      [24000, 24000, 0, 0],
+      [48000, 24000, 0, 0],
     ]);
   });
 

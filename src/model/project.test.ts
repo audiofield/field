@@ -350,7 +350,9 @@ describe('check', () => {
   it('diagnoses loop fades that outgrow their slots', async () => {
     createSong(root, 'opener');
     const wavPath = join(root, '..', `field-test-slot-${Date.now()}.wav`);
-    writeWavFloat32(wavPath, 48000, [new Float32Array(48000)]);
+    // As long as one slot, so no seam has audio to crossfade into and
+    // each dips out and back in instead.
+    writeWavFloat32(wavPath, 48000, [new Float32Array(750)]);
     await importAsset(root, 'opener', wavPath, 'hit');
     rmSync(wavPath);
     writeFileSync(
@@ -363,7 +365,7 @@ describe('check', () => {
         '    at: 0',
         '    duration: 960',
         '    loop:',
-        '      every: 30', // 750-sample slots at 120; the default 480+480 seam fades overlap
+        '      every: 30', // 750-sample slots at 120; the default 480+480 seam dips overlap
         '',
       ].join('\n'),
     );

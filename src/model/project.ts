@@ -1029,16 +1029,20 @@ function validate(project: LoadedProject): void {
                 `(a ${kind}'s length is unknown before it builds)`,
             );
           } else {
-            // Tiling at source length needs the frame count; the seek-based
-            // header read costs no audio bytes (wav.ts).
+            // Tiling at source length needs the frame count, and so does a
+            // seam's crossfade, which reads on into what's left of the file;
+            // the seek-based header read costs no audio bytes (wav.ts).
             let frames: number | undefined;
             let sourceUnreadable = false;
-            if (committed !== undefined && loop.every === undefined) {
+            if (committed !== undefined) {
               const resolved = resolveAssetFile(project.root, committed.base, committed.file);
               if (resolved.path) {
                 try {
                   const header = readWavHeader(resolved.path);
-                  if (header.sampleRate !== trackSampleRate) {
+                  if (header.sampleRate !== trackSampleRate && loop.every !== undefined) {
+                    // With `every`, the slots don't need the length, and a
+                    // converted source's isn't known until it builds.
+                  } else if (header.sampleRate !== trackSampleRate) {
                     // The edge conversion (multi-rate.md decision 4)
                     // changes the source's length, so tiling at "its"
                     // length would tile at the wrong one — the converted
@@ -1055,10 +1059,12 @@ function validate(project: LoadedProject): void {
                     frames = header.frames;
                   }
                 } catch (err) {
-                  sourceUnreadable = true;
-                  push(track.path, `${what} loop source: ${(err as Error).message}`);
+                  if (loop.every === undefined) {
+                    sourceUnreadable = true;
+                    push(track.path, `${what} loop source: ${(err as Error).message}`);
+                  }
                 }
-              } else {
+              } else if (loop.every === undefined) {
                 sourceUnreadable = true; // the source itself is already diagnosed
               }
             }

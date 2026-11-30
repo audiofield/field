@@ -319,8 +319,9 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
       if (asset === undefined) return refuse(what, `plays "${entry.audio}", which isn't in the song's ledger`);
       const from = fileFrom(asset);
       if (from === undefined) return refuse(what, `plays ${asset.file}, outside audio/, where the package keeps audio`);
-      if (entry.loop !== undefined) return refuse(what, "loops, which Field doesn't write yet");
       if (entry.pan !== 0) return refuse(what, "pans inside its track, which a package can't hold");
+      const loop = entry.loop?.enabled ? entry.loop : undefined;
+      if (loop?.mode === 'overlay') return refuse(what, "loops in overlay mode, which the Field app doesn't play");
       const toSamples = (t: number) => (entry.anchor === 'absolute' ? t : tempoMap.ticksToSamples(t));
       const start = toSamples(entry.at);
       // source_offset and slip count the file's own samples, which a file
@@ -336,6 +337,26 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
             ? toTrack(Math.max(0, asset.frames - read))
             : undefined;
       if (length === undefined) return refuse(what, `plays ${asset.file}, whose length isn't in the ledger`);
+      // A loop repeats every so many samples, which the app holds in
+      // flicks: the source's length after the read when `every` is left
+      // out, as field-cli tiles one, and otherwise its span, which must
+      // land each repetition on the sample field-cli starts it at.
+      let every: number | undefined;
+      if (loop !== undefined) {
+        if (fileRate !== rate) return refuse(what, `loops a ${fileRate} Hz file on a ${rate} Hz track, which a package's loop can't hold`);
+        if (loop.every === undefined) {
+          if (asset.frames === undefined || asset.frames - read <= 0) return refuse(what, `loops ${asset.file}, whose length isn't in the ledger`);
+          every = asset.frames - read;
+        } else {
+          every = toSamples(entry.at + loop.every) - start;
+          for (let k = 1; start + k * every < start + length; k++) {
+            if (toSamples(entry.at + k * loop.every) !== start + k * every) {
+              return refuse(what, "loops on a grid a tempo change moves, which a package's loop can't hold");
+            }
+          }
+        }
+        if (!Number.isInteger(every) || every <= 0) return refuse(what, "loops on a span that isn't a whole number of samples, which a package's loop can't hold");
+      }
       for (const other of placed) {
         if (start < other.end && other.start < start + length) {
           return refuse(what, `overlaps ${other.what}, and a package plays one placement where two meet`);
@@ -358,7 +379,13 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
         yamlText({
           inputs: [
             read >= 0
-              ? { audio: asset.name, ...(read !== 0 ? { source_offset: read } : {}), duration: flicks(length) }
+              ? {
+                  audio: asset.name,
+                  ...(read !== 0 ? { source_offset: read } : {}),
+                  // A loop repeats the file from its read, and a seam reads
+                  // on into the rest of it to crossfade.
+                  duration: flicks(every !== undefined && asset.frames !== undefined ? Math.max(length, asset.frames - read) : length),
+                }
               : {
                   audio: asset.name,
                   at: flicksOf(-read, fileRate),
@@ -377,6 +404,7 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
           ...(entry.anchor === 'musical' ? { anchor: 'bar', bar: musicalPosition(meterMap, entry.at) } : {}),
           ...(start !== 0 ? { at: flicks(start) } : {}),
           duration: flicks(length),
+          ...(every !== undefined ? { loop: { every: flicks(every), ...(loop!.fade !== 0 ? { fade: flicks(loop!.fade) } : {}) } } : {}),
           ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
           ...(entry.mute ? { muted: true } : {}),
           ...(entry.fade_in !== 0 ? { fade_in: entry.fade_in } : {}),

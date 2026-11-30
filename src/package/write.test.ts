@@ -7,7 +7,7 @@ import { bounceRenders } from './renders.js';
 import { yamlText } from './write.js';
 import { daemonBinary } from '../audiod/client.js';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
-import { buildLabels } from '../commands/build.js';
+import { buildLabels, explainLabel } from '../commands/build.js';
 import { check } from '../commands/check.js';
 import { convertSong } from '../commands/convert.js';
 import { createSong, createTrack } from '../commands/create.js';
@@ -473,6 +473,30 @@ describe('field song convert', () => {
     expect(loadProject(root).songs[0]!.time).toEqual(time);
   });
 
+  it("plans a loop with every to dip where its file ends, and to crossfade where the file runs on", async () => {
+    const clips = async () =>
+      ((await explainLabel(root, '//songs/creek/track:keys')).parameters!['clips'] as { duration: number; fade_in: number; fade_out: number }[]).map(
+        (c) => [c.duration, c.fade_in, c.fade_out],
+      );
+    const loop = (name: string) => trackFile('creek', 'keys', ['inputs:', `  - audio: ${name}`, '    anchor: absolute', '    duration: 24000', '    loop:', '      every: 12000']);
+    await source('hit', 12000, () => 0.5);
+    await source('long', 30000, () => 0.5);
+    createTrack(root, 'creek', 'keys');
+    trackFile('creek', 'master', ['inputs:', '  - track: keys']);
+    // Nothing of the file is left past the first slot, so the seam dips.
+    loop('hit');
+    expect(await clips()).toEqual([
+      [12000, 0, 480],
+      [12000, 480, 0],
+    ]);
+    // Here the first repetition reads on into the file for the fade.
+    loop('long');
+    expect(await clips()).toEqual([
+      [12480, 0, 480],
+      [12000, 480, 0],
+    ]);
+  });
+
   it("writes a cable as the app's send and one receive for each lane that plays the sender, and reads it back", async () => {
     await source('riff', 48000, (i) => Math.sin(i / 20) * 0.5);
     createTrack(root, 'creek', 'keys');
@@ -578,6 +602,36 @@ describe('field song convert', () => {
   });
 
   describe.skipIf(binary === undefined)('rendered', () => {
+    it('renders a converted loop as the song did, each seam crossfading, but for the 5 ms fade where its take stops', async () => {
+      await source('riff', 30000, (i) => Math.sin(i / 7) * 0.5);
+      createTrack(root, 'creek', 'keys');
+      trackFile('creek', 'keys', [
+        'inputs:',
+        '  - audio: riff',
+        '    anchor: absolute',
+        '    at: 0',
+        '    duration: 48000',
+        '    loop:',
+        '      every: 12000',
+        '      fade: 480',
+      ]);
+      trackFile('creek', 'master', ['inputs:', '  - track: keys']);
+      expect((await check(root)).diagnostics).toEqual([]);
+      await buildLabels(root, ['//songs/creek/track:master']);
+      const before = readWav(join(root, '.field/out/songs/creek/track/master.wav'));
+      convertSong(root, 'creek');
+      const part = readFileSync(join(root, 'songs/creek.field/tracks/keys/parts/keys-1.yaml'), 'utf8');
+      expect(part).toContain(`loop: { every: ${12000 * 14700}, fade: ${480 * 14700} }`);
+      await buildLabels(root, ['//songs/creek/track:master']);
+      const after = readWav(join(root, '.field/out/songs/creek/track/master.wav'));
+      expect(after.channels[0]!.length).toBe(before.channels[0]!.length);
+      let worst = 0;
+      for (let c = 0; c < 2; c++) {
+        for (let i = 0; i < 48000 - 240; i++) worst = Math.max(worst, Math.abs(before.channels[c]![i]! - after.channels[c]![i]!));
+      }
+      expect(worst).toBeLessThan(1e-6);
+    });
+
     it("renders the converted song's output as the song did, but for the app's 5 ms fades at each take's edges", async () => {
       await legacySong(false);
       await buildLabels(root, ['//songs/creek/track:master']);
