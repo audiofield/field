@@ -694,10 +694,12 @@ describe('field song convert', () => {
     expect(existsSync(join(root, 'songs/creek/audio/keys/takes.yaml'))).toBe(true);
   });
 
-  it("writes a MIDI record entry as a part holding it, and each take as the app's take of kind midi", async () => {
+  // A keys track whose instrument plays a chosen MIDI take of one bar in
+  // ticks, recorded into `entry`, as `field record` lands one.
+  function midiSong(entry: string[] = []): { take: string; notes: string; text: string; sha256: string } {
     writeFileSync(join(root, 'shared/instruments/pad.scd'), '(\nSynthDef(\\pad, { |freq = 440, gate = 1, out = 0| Out.ar(out, SinOsc.ar(freq) ! 2) });\n)\n');
     createTrack(root, 'creek', 'keys');
-    trackFile('creek', 'keys', ['instrument: pad', 'inputs:', '  - record:']);
+    trackFile('creek', 'keys', ['instrument: pad', 'inputs:', '  - record:', ...entry.map((l) => `    ${l}`)]);
     const take = 'take-20261010-100000';
     const notes = `audio/keys/${take}.notes.yaml`;
     mkdirSync(join(root, 'songs/creek/audio/keys'), { recursive: true });
@@ -713,6 +715,11 @@ describe('field song convert', () => {
       `record: keys\nchosen: ${take}\ntakes:\n  - asset: ${take}\n    started_at_samples: 0\n    started_at_ticks: 0\n    latency: 0\n    sources: [keys]\n    recorded_at: 2026-10-10T10:00:00.000-04:00\n`,
     );
     trackFile('creek', 'master', ['inputs:', '  - track: keys']);
+    return { take, notes, text, sha256 };
+  }
+
+  it("writes a MIDI record entry as a part holding it, and each take as the app's take of kind midi", async () => {
+    const { take, text, sha256 } = midiSong();
     expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
     const before = tracks();
 
@@ -738,6 +745,36 @@ describe('field song convert', () => {
     expect(readFileSync(join(pkg, 'audio/keys/takes.yaml'), 'utf8')).toContain(`chosen: ${take}\n`);
     expect(readFileSync(join(pkg, 'tracks/keys/parts/keys.yaml'), 'utf8')).toContain('entry:\n  record: null\n');
     expect(tracks().get('keys')!.inputs).toEqual(before.get('keys')!.inputs);
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+  });
+
+  it('plays a MIDI record entry with no window of its own after a tempo change, where field-cli plays it', async () => {
+    midiSong(['at: [3]']);
+    // 120 bpm for bar 1, then 60: bar 3 starts 2 + 4 seconds in.
+    writeFileSync(
+      join(root, 'songs/creek/song.yaml'),
+      [
+        'name: creek',
+        'time:',
+        '  tempo:',
+        '    - at: 0',
+        '      bpm: 120',
+        '    - at: 3840',
+        '      bpm: 60',
+        '  meter:',
+        '    - at: 0',
+        '      numerator: 4',
+        '      denominator: 4',
+        '',
+      ].join('\n'),
+    );
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+
+    convertSong(root, 'creek');
+    const [entry, ...rest] = tracks().get('keys')!.inputs;
+    expect(rest).toEqual([]);
+    expect(entry).toMatchObject({ record: {}, anchor: 'absolute', at: 6 * 48000, mute: false });
+    expect(entry!.duration).toBeUndefined();
     expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
   });
 

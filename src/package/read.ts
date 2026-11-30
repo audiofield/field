@@ -852,6 +852,31 @@ function renderFacts(
       render = { frames: Math.round((flicks * trackRate) / FLICKS_PER_SECOND), rate: trackRate };
     }
   }
+  if (render === undefined && entry['record'] !== undefined) {
+    // A MIDI take's render starts where the take does, after the part's
+    // start: by its ticks through the tempo where the part plays, or, for
+    // a take in samples, by its start less its latency. So the part
+    // reaches that far past its start, and the render's own length on.
+    const takes = readYaml(at(`audio/${name}/takes.yaml`)) ?? {};
+    const chosen = str(takes['chosen']);
+    const row = map(list(takes['takes']).find((t) => chosen !== undefined && str(map(t)['asset']) === chosen));
+    const file = chosen !== undefined ? resolveFile(str(readYaml(at(`audio/${chosen}/audio.yaml`))?.['file']), chosen) : undefined;
+    const notes = file !== undefined ? readYaml(at(file)) : undefined;
+    if (notes !== undefined) {
+      const own = num(notes['sample_rate']);
+      const length = notesTicks(notes, clock.meter);
+      const ticks = int(row['started_at_ticks']);
+      const lead =
+        own === undefined && ticks !== undefined
+          ? clock.flicksOf(ticks)
+          : (((int(row['started_at_samples']) ?? 0) - (int(row['latency']) ?? 0)) * FLICKS_PER_SECOND) / trackRate;
+      if (length !== undefined) {
+        const flicks =
+          lead + (own !== undefined && own > 0 ? (length * FLICKS_PER_SECOND) / own : clock.flicksOf(length)) + RELEASE_TAIL_SECONDS * FLICKS_PER_SECOND;
+        render = { frames: Math.max(0, Math.round((flicks * trackRate) / FLICKS_PER_SECOND)), rate: trackRate };
+      }
+    }
+  }
   // A key names a file in renders/, and nothing outside it.
   const key = str(part['render']);
   if (render === undefined && key !== undefined && /^[A-Za-z0-9_-]+$/.test(key)) render = header(`renders/${key}.wav`);
