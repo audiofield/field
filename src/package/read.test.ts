@@ -12,6 +12,7 @@ import { timeHash } from './time.js';
 import { loadProject, type LoadedSong } from '../model/project.js';
 import type { InputEntry, Track } from '../schema/index.js';
 import { bounceRenders } from './renders.js';
+import { timeRecords, yamlText } from './write.js';
 
 // A song package as the Field app saves one: song.yaml at version 16, one
 // addition in time/, the output in tracks/master/, and each track a folder
@@ -1108,6 +1109,43 @@ describe('reading a song package', () => {
       lane('master', 'track-1');
       // Four beats slowing from 120 by 7.5 a beat: 8 ln(4/3) s.
       expect(audio('track-1')[0]).toMatchObject({ at: Math.round(8 * Math.log(4 / 3) * RATE), duration: 4000 });
+    });
+
+    // The package writer's own time records for `time`, which a part's bar
+    // then counts through.
+    const writeTime = (time: Parameters<typeof timeRecords>[0]) => {
+      rmSync(join(pkg, 'time'), { recursive: true, force: true });
+      for (const [path, record] of timeRecords(time)) write(path, yamlText(record));
+    };
+    const barPart = (bar: string) => {
+      take('take-1', 6000, () => 0.25);
+      write('tracks/track-1/track.yaml', 'name: track-1\n');
+      write('comps/c1.yaml', `inputs:\n  - audio: take-1\n    duration: ${f(6000)}\n`);
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nanchor: bar\nbar: ${bar}\nat: ${f(100)}\nduration: ${f(4000)}\n`);
+      // The part's `at` is out of step, so a marker past the end lets the
+      // song's time reach the part's bar.
+      write('markers/after.yaml', `start: { source: s1, position: ${f(12 * RATE)} }\n`);
+      lane('master', 'track-1');
+    };
+
+    it('places a part anchored to its bar through a kept tempo ramp the time records step through', () => {
+      // The ramp's steps are two records, which the kept ramp holds for.
+      writeTime({ tempo: [{ at: 0, bpm: 120 }, { at: 3840, bpm: 60 }], meter: [{ at: 0, numerator: 4, denominator: 4 }] });
+      const hash = timeHash(['a', 'a-0002'].map((id) => readFileSync(join(pkg, `time/${id}.yaml`), 'utf8')));
+      const ramp = { tempo: [{ at: 0, bpm: 120, ramp: 'linear' }, { at: 7680, bpm: 60 }], meter: [{ at: 0, numerator: 4, denominator: 4 }] };
+      write('song.yaml', `name: creek\nversion: 16\nrate: 48000\ntime: ${JSON.stringify(ramp)}\ntime_sha256: ${hash}\n`);
+      barPart('[2]');
+      // Four beats slowing from 120 by 7.5 a beat: 8 ln(4/3) s, not the
+      // 2 s the records' steady 120 gives.
+      expect(audio('track-1')[0]).toMatchObject({ at: Math.round(8 * Math.log(4 / 3) * RATE), duration: 4000 });
+    });
+
+    it('places a beat after a tempo change inside its bar at the tempo that change sets', () => {
+      // 120 for the bar's first two beats, then 60: beat 4 starts 1 s
+      // after beat 3, at 2 s, not at 1.5 s.
+      writeTime({ tempo: [{ at: 0, bpm: 120 }, { at: 1920, bpm: 60 }], meter: [{ at: 0, numerator: 4, denominator: 4 }] });
+      barPart('[1, 4]');
+      expect(audio('track-1')[0]).toMatchObject({ at: 2 * RATE, duration: 4000 });
     });
 
     describe('a MIDI take', () => {

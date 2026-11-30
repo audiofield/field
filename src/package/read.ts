@@ -417,8 +417,16 @@ function readPackageFiles(songDirAbs: string, songDir: string, version: number):
   };
   // A part's bar as a position on its source, counted on that source, as
   // the Field app counts it, so a double or a cut, which renumbers the
-  // song's bars, leaves the bar on the music it named.
+  // song's bars, leaves the bar on the music it named. field-cli's kept
+  // time holds only beside the records it wrote, which never double or
+  // cut, so there the song's bars are the source's, and the kept maps
+  // time them, a tempo ramp included, where the records only step.
   const barOnSource = (position: number[], onSource: string): number | undefined => {
+    if (kept !== undefined) {
+      const onSong = barFlicks(position);
+      const there = onSong !== undefined ? order?.sourcePositionAt(BigInt(onSong)) : undefined;
+      return there !== undefined && there.source === onSource ? Number(there.position) : undefined;
+    }
     const at = order?.sourceBarPosition(onSource, position);
     return at === undefined ? undefined : Number(at);
   };
