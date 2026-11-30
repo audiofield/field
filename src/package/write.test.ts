@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { bounceRenders } from './renders.js';
-import { yamlText } from './write.js';
+import { packageFiles, yamlText } from './write.js';
 import { daemonBinary } from '../audiod/client.js';
 import { readWav, writeWavFloat32 } from '../audio/wav.js';
 import { buildLabels, explainLabel } from '../commands/build.js';
@@ -497,40 +497,52 @@ describe('field song convert', () => {
     ]);
   });
 
-  it("writes a record entry's takes as the app's takes, one comp holding them, and a pick for the chosen take", async () => {
-    await source('take-20260907-100000', 24000, () => 0.25);
-    await source('take-20260907-100500', 24000, () => 0.5);
+  // A song whose keys track records into `entry` and holds a take of
+  // 24000 samples for each row, beside its takes file, as `field record`
+  // lands them, with `chosen` chosen.
+  async function recordedSong(entry: string[], rows: { asset: string; lines: string[] }[], chosen?: string): Promise<void> {
+    for (const [n, { asset }] of rows.entries()) await source(asset, 24000, () => 0.25 * (n + 1));
     createTrack(root, 'creek', 'keys');
-    trackFile('creek', 'keys', ['inputs:', '  - record:', '    anchor: absolute', '    at: 9600']);
-    const row = (asset: string, recorded: string) => [
-      `  - asset: ${asset}`,
-      '    started_at_samples: 4800',
-      '    latency: 200',
-      '    device: Interface',
-      '    input: 1',
-      `    recorded_at: ${recorded}`,
-    ];
-    // A record entry's takes live beside its takes file.
+    trackFile('creek', 'keys', ['inputs:', '  - record:', ...entry.map((l) => `    ${l}`)]);
     mkdirSync(join(root, 'songs/creek/audio/keys'), { recursive: true });
     let ledger = readFileSync(join(root, 'songs/creek/assets.yaml'), 'utf8');
-    for (const take of ['take-20260907-100000', 'take-20260907-100500']) {
-      renameSync(join(root, `songs/creek/audio/${take}/${take}.wav`), join(root, `songs/creek/audio/keys/${take}.wav`));
-      rmSync(join(root, `songs/creek/audio/${take}`), { recursive: true });
-      ledger = ledger.replace(`audio/${take}/${take}.wav`, `audio/keys/${take}.wav`);
+    for (const { asset } of rows) {
+      renameSync(join(root, `songs/creek/audio/${asset}/${asset}.wav`), join(root, `songs/creek/audio/keys/${asset}.wav`));
+      rmSync(join(root, `songs/creek/audio/${asset}`), { recursive: true });
+      ledger = ledger.replace(`audio/${asset}/${asset}.wav`, `audio/keys/${asset}.wav`);
     }
     writeFileSync(join(root, 'songs/creek/assets.yaml'), ledger);
     writeFileSync(
       join(root, 'songs/creek/audio/keys/takes.yaml'),
       [
         'record: keys',
-        'chosen: take-20260907-100500',
+        ...(chosen !== undefined ? [`chosen: ${chosen}`] : []),
         'takes:',
-        ...row('take-20260907-100000', '2026-09-07T10:00:00.000-04:00'),
-        ...row('take-20260907-100500', '2026-09-07T10:05:00.000-04:00'),
+        ...rows.flatMap(({ asset, lines }) => [`  - asset: ${asset}`, ...lines.map((l) => `    ${l}`)]),
         '',
       ].join('\n'),
     );
     trackFile('creek', 'master', ['inputs:', '  - track: keys']);
+  }
+
+  const takeRow = (startedAt: number, latency: number, recorded: string, extra: string[] = []) => [
+    `started_at_samples: ${startedAt}`,
+    `latency: ${latency}`,
+    'device: Interface',
+    'input: 1',
+    ...extra,
+    `recorded_at: ${recorded}`,
+  ];
+
+  it("writes a record entry's takes as the app's takes, one comp holding them, and a pick for the chosen take", async () => {
+    await recordedSong(
+      ['anchor: absolute', 'at: 9600'],
+      [
+        { asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') },
+        { asset: 'take-20260907-100500', lines: takeRow(4800, 200, '2026-09-07T10:05:00.000-04:00') },
+      ],
+      'take-20260907-100500',
+    );
     expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
 
     convertSong(root, 'creek');
@@ -545,6 +557,17 @@ describe('field song convert', () => {
     expect(tracks().get('keys')!.inputs.map((e) => [e.audio, e.at])).toEqual([['take-20260907-100500', 9600 + 4600]]);
     expect(existsSync(join(pkg, 'audio/keys/takes.yaml'))).toBe(false);
     expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+  });
+
+  it('refuses takes with none chosen, which a pick has nothing to play', async () => {
+    await recordedSong(
+      ['anchor: absolute', 'at: 9600'],
+      [{ asset: 'take-20260907-100000', lines: takeRow(4800, 200, '2026-09-07T10:00:00.000-04:00') }],
+    );
+    const project = loadProject(root);
+    expect(() => packageFiles(project, project.songs.find((s) => s.name === 'creek')!)).toThrow(/has takes but none chosen/);
+    expect(() => convertSong(root, 'creek')).toThrow(/has errors/);
+    expect(existsSync(join(root, 'songs/creek/audio/keys/takes.yaml'))).toBe(true);
   });
 
   it("writes a cable as the app's send and one receive for each lane that plays the sender, and reads it back", async () => {

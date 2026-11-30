@@ -329,9 +329,8 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
         drop.push(`audio/${node}/takes.yaml`);
         const rows = record?.takes ?? [];
         if (rows.length === 0) return;
-        // With none chosen, the entry plays nothing in field-cli, so its
-        // takes are kept as the app's takes that no part places.
         const chosen = rows.find((t) => t.asset === record!.chosen);
+        if (chosen === undefined) return refuse(what, `has takes but none chosen, and a pick plays one — field choose ${song.name}/${node} --take <name> first`);
         const toSamples = (t: number) => (entry.anchor === 'absolute' ? t : tempoMap.ticksToSamples(t));
         const start = toSamples(entry.at);
         const flicks = (samples: number) => flicksOf(samples, rate);
@@ -378,7 +377,6 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
             );
           }
         }
-        if (chosen === undefined) return;
         const length = entry.duration !== undefined ? toSamples(entry.at + entry.duration) - start : Math.max(0, chosenEnd);
         if (length <= 0) return;
         for (const other of placed) {

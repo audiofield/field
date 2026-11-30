@@ -293,8 +293,9 @@ Field keeps what only it has in keys and files the app reads past:
   with its record, all in one comp at where each was heard from the
   entry's window start, and a pick that plays the chosen one; the part
   covers the entry's window. The app shows every take and plays the pick,
-  and field-cli plays the same. With no take chosen, the takes stay in
-  the package and no part places them, as the entry plays nothing.
+  and field-cli plays the same. The command refuses a song whose record
+  entry has takes and none chosen, as `field check` does, so choose one
+  with `field choose` first.
 - A cable is a send insert at the end of the chain it taps, before
   the first insert for `pre` and after the last for `post`, with one
   receive for each lane that plays its track.
