@@ -1,0 +1,135 @@
+{
+ "version": 1,
+ "name": "Package timing and pan",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 273,
+  "title": "Keep a track's own time, a clip's pan inside its track, and a tempo ramp in keys the Field app reads past",
+  "head": "467f861ac8b5fa2661090a74595f945a8c982805",
+  "headRef": "own-keys",
+  "base": "07ecd63e9f76d3d182d50c553a7ad150b4adf442",
+  "baseRef": "midi-takes",
+  "basePr": 271
+ },
+ "overview": {
+  "summary": [
+   "A song package is the directory of small YAML records and audio files that the Field app opens. Conversion now accepts three features that field-cli can play but the app cannot represent directly: a track with its own tempo or meter, pan inside a track, and a gradual tempo change.",
+   "The writer keeps those features in keys the app ignores. The reader restores them for field-cli. A song tempo ramp also carries a hash of the written time records, so an app edit to those records takes precedence over the saved ramp."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Terms used below",
+    "html": "<ul class=\"tight\"><li><b>Local time.</b> A track’s own tempo, meter, or both, overriding the song’s clock.</li><li><b>Part.</b> A package record placing audio or a generated render on a track.</li><li><b>Render.</b> Audio produced from a generator or written notes.</li><li><b>Tempo ramp.</b> A gradual change between two tempos.</li></ul>"
+   },
+   {
+    "id": "review",
+    "title": "Review outcome",
+    "html": "<p><a href=\"https://github.com/audiofield/field/pull/273#pullrequestreview-6107060478\">The exact-head review</a> requests changes: two P1 findings and one P2 finding remain open. All concern the newly accepted local-time path. The base refuses those inputs before writing.</p>"
+   },
+   {
+    "id": "checks",
+    "title": "Verified checks",
+    "html": "<ul class=\"tight\"><li><b>Types.</b> Type checking passes.</li><li><b>Affected behavior.</b> All 177 tests in the package reader, writer, time-order, and local-time suites pass, including the native-backed writer cases.</li><li><b>Plans.</b> Project validation passes with an existing instruction-template version warning.</li><li><b>Controls.</b> Temporary projects reproduce all three findings; the exact base refuses each local-time conversion.</li></ul>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "time-guard",
+   "title": "Keep exact song time while records match",
+   "kicker": "A content hash decides when the saved tempo ramp applies.",
+   "intro": [
+    "The app describes song time as stretches at steady tempos. field-cli can also play a tempo ramp, so the package keeps the exact song clock beside the app’s time records.",
+    "<code>timeHash</code> hashes the time-record text in file-id order. Writing stores that value in <code>song.yaml</code>; reading compares it with the current records before accepting the saved clock."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/time.ts",
+     "note": "Adds the shared SHA-256 helper used by the reader and writer.",
+     "checks": [
+      {
+       "kind": "context",
+       "text": "The hash covers raw YAML text, so a text change invalidates the saved song-time override even when the parsed records have the same meaning.",
+       "line": 1284
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "package-roundtrip",
+   "title": "Write and restore the extra package keys",
+   "kicker": "Track clocks and part pan survive through app-ignored keys.",
+   "intro": [
+    "A track’s local time counts placements through that track’s own tempo and meter. Its parts therefore use a time position rather than a song-bar anchor. Pan within a track is stored on the part and restored to each audio window the reader produces.",
+    "For a song tempo ramp, the writer emits the app’s steady stretches and also stores the exact clock plus its hash. The reader uses the exact clock while the hash matches; otherwise it derives time from the edited records and emits a warning."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "note": "Accepts local time, pan, and tempo ramps during conversion and writes their extra keys.",
+     "checks": [
+      {
+       "kind": "flag",
+       "text": "The output track’s local time is written but the reader drops it. A 60 BPM master placing a child at bar 2 in a 120 BPM song moves from 4 seconds to 2 seconds after conversion, without a diagnostic. Read the master’s local time as well.",
+       "line": 196
+      },
+      {
+       "kind": "flag",
+       "text": "The render-bouncing caller omits the new songBars argument and takes its true default. An ordinary build restores anchor: bar and bar: [2] on a generated part in 7/8, conflicting with its 1.75-second position in a 4/4 song. Pass the same local-time decision from bounceRenders.",
+       "line": 596
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.ts",
+     "note": "Restores saved song time, local track time, and part pan.",
+     "checks": [
+      {
+       "kind": "flag",
+       "text": "Generated notes-window inference still uses the song clock. In a 120-to-90 BPM song, a 60 BPM track’s 40-second note gains a 30.667-second playback window after conversion even though the voice events remain 40 seconds long. Use the local track clock for render extent and length inference.",
+       "line": 540
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "contract-checks",
+   "title": "Document and exercise the conversion contract",
+   "kicker": "The test covers the supported round trip and the ramp invalidation rule.",
+   "intro": [
+    "The new conversion case combines a 7/8 track, an audio part panned within its track, and a song tempo ramp. It checks that they read back, then edits a time record and verifies that the reader follows the records and warns.",
+    "The living project-model reference removes those features from the refusal list and describes their extra keys. The song-packages plan records the same decision in section 9.13 and stays in progress."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/write.test.ts",
+     "collapsed": true,
+     "note": "Adds round-trip checks for local meter, pan, and tempo-ramp fallback.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The package writer, reader, time-order, and local-time suites pass all 177 tests; temporary-project probes expose the uncovered master, generated-part bounce, and local-tempo notes cases."
+      }
+     ]
+    },
+    {
+     "path": "docs/project-model.md",
+     "collapsed": true,
+     "note": "Describes the new keys and the behavior after the app edits time records."
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "collapsed": true,
+     "note": "Section 9.13 records the exact-time hash and local-track clock decision."
+    }
+   ]
+  }
+ ]
+}
