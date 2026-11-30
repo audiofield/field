@@ -141,10 +141,10 @@ export const pluginInsertSchema = z
     params: z.record(z.string(), z.union([z.number(), z.string().min(1)])).optional(),
     // The Field app binds some `params:` keys to the Audio Unit
     // parameter's key path, the identity Apple asks hosts to bind by,
-    // since an address can change between versions of a plugin. JUCE
-    // hosts through the v2 API, which has no key paths, so the render
-    // resolves each key by its `#<id>` or name and this map rides along
-    // untouched (plugin-hosting.md decision 14).
+    // since an address can change between versions of a plugin. A bound
+    // key is opaque text resolved only through its path, which JUCE's v2
+    // host can't reach, so check warns and the render leaves it unset
+    // (plugin-hosting.md decision 14).
     param_paths: z.record(z.string(), z.string().min(1)).optional(),
   })
   .refine((entry) => entry.au === undefined || entry.vst3 === undefined, {

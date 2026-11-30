@@ -301,23 +301,27 @@ Decided elsewhere, restated here as constraints:
     renders as one linear pass, and that is the timeline contract
     both paths share. The fixture plugin includes a tempo-reading
     behavior so CI owns this rather than hoping.
-14. **A `params:` key may carry a key-path binding, which field-cli
-    keeps but does not resolve by** (2026-11-30). The Field app
-    writes a `Name#<address>` key for each Audio Unit parameter it
-    sets, and binds keys to the parameter's key path in a
-    `param_paths:` map beside `params:`, because an address can
-    change between versions of a plugin and Apple's `AUParameters.h`
-    asks hosts to bind by key path. JUCE 8 hosts Audio Units through
-    the v2 API, whose parameters have an address and no key path, so
-    the daemon cannot find a parameter by its path. The render
-    therefore resolves every key as before, by its `#<id>` or its
-    name, and the binding stays out of the action key, since nothing
-    it says reaches the render. `check` keeps the map as written and
-    warns about a binding for a key `params:` doesn't hold. Resolving
-    by key path needs a v3 host (`AUAudioUnit` and its parameter
-    tree), and when one exists, a bound key whose path no parameter
-    has should set nothing rather than fall back to the address, and
-    the bindings join the action key.
+14. **A `params:` key bound to a key path resolves only through that
+    path, which field-cli cannot do yet, so it leaves the key unset**
+    (2026-11-30). The Field app writes a `Name#<address>` key for each
+    Audio Unit parameter it sets, and binds keys to the parameter's
+    key path in a `param_paths:` map beside `params:`, because an
+    address can change between versions of a plugin and Apple's
+    `AUParameters.h` asks hosts to bind by key path. A bound key's
+    text is opaque: the app may disambiguate it, as `Gain#0~mix`,
+    where two key paths would otherwise spell the same
+    `Name#<address>`, so its `#` part is never read as an id and its
+    name is never checked. JUCE 8 hosts Audio Units through the v2
+    API, whose parameters have an address and no key path, so the
+    daemon cannot find a parameter by its path. `check` therefore
+    warns about each bound key and validates it no further, and the
+    render leaves it out, so it sets nothing and stays out of the
+    action key. Unbound keys keep decision 3's rules. `check` keeps
+    the map as written, and also warns about a binding for a key
+    `params:` doesn't hold. Resolving by key path needs a v3 host
+    (`AUAudioUnit` and its parameter tree); when one exists, a bound
+    key whose path no parameter has still sets nothing, and the bound
+    keys and their paths join the action key.
 15. **A `Name#<id>` key sets its parameter by id, and the name is a
     label** (2026-11-30). Chunk 1 refused a key whose name no longer
     matched the id's parameter, both in `check` and at render (a

@@ -1235,10 +1235,15 @@ export function validateProject(project: LoadedProject): void {
           }
         }
 
-        for (const key of Object.keys(insert.param_paths ?? {})) {
-          if (insert.params?.[key] === undefined) {
-            push(trackFile.path, `"${insert.plugin}" binds "${key}" in param_paths:, but params: has no such key`, 'warning');
-          }
+        for (const [key, path] of Object.entries(insert.param_paths ?? {})) {
+          push(
+            trackFile.path,
+            insert.params?.[key] === undefined
+              ? `"${insert.plugin}" binds "${key}" in param_paths:, but params: has no such key`
+              : `"${insert.plugin}" param "${key}" is bound to key path ${path}, which field-cli ` +
+                  `can't resolve yet — the render leaves it unset (plugin-hosting.md decision 14)`,
+            'warning',
+          );
         }
 
         if (validateInventory === null) validateInventory = readInventory(root);
@@ -1257,6 +1262,7 @@ export function validateProject(project: LoadedProject): void {
           );
         }
         for (const key of Object.keys(insert.params ?? {})) {
+          if (insert.param_paths?.[key] !== undefined) continue;
           const hash = key.lastIndexOf('#');
           const name = hash >= 0 ? key.slice(0, hash) : key;
           const paramId = hash >= 0 ? key.slice(hash + 1) : undefined;

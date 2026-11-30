@@ -12,7 +12,8 @@ import { init } from './init.js';
 import { pinProject, pinBeforeCheck } from './plugins.js';
 import { sha256Text } from '../hash.js';
 import { loadProject, verifyAssetHashes } from '../model/project.js';
-import type { PluginInventory } from '../audio/plugins.js';
+import { toPluginSpec, type PluginInventory } from '../audio/plugins.js';
+import type { PluginInsert } from '../schema/index.js';
 import { compactSong, writeCompactSong } from '../testing/compact-song.js';
 
 let root: string;
@@ -337,8 +338,10 @@ describe('hosted-insert check rules', () => {
     expect(onDisk().diagnostics).toEqual([]);
   });
 
-  it('reads and writes param_paths: unchanged, and checks a bound key by its id (decision 14)', () => {
+  it('reads and writes param_paths: unchanged, and leaves a bound key unset with a warning (decision 14)', () => {
     writeInventory();
+    // A bound key is opaque: `0~mix` is no id the plugin has, and that
+    // is no error.
     track(
       [
         'name: lead',
@@ -347,23 +350,35 @@ describe('hosted-insert check rules', () => {
         '    vst3: 1beeb215',
         '    version: 1.0.0',
         '    params:',
-        '      Gain#3165055: 3',
+        '      Gain: 3',
+        '      Gain#0~mix: 0.4',
         '    param_paths:',
-        '      Gain#3165055: right.gain',
+        '      Gain#0~mix: right.gain',
         'inputs: []',
         '',
       ].join('\n'),
     );
     const project = onDisk();
-    expect(project.diagnostics).toEqual([]);
+    expect(project.diagnostics).toEqual([
+      expect.objectContaining({
+        severity: 'warning',
+        message:
+          '"Field Fixture" param "Gain#0~mix" is bound to key path right.gain, which field-cli ' +
+          "can't resolve yet — the render leaves it unset (plugin-hosting.md decision 14)",
+      }),
+    ]);
     const lead = project.songs[0]!.tracks.find((t) => t.data.name === 'lead')!.data;
-    expect(lead.inserts[0]).toMatchObject({
-      params: { 'Gain#3165055': 3 },
-      param_paths: { 'Gain#3165055': 'right.gain' },
+    const insert = lead.inserts[0]!;
+    expect(insert).toMatchObject({
+      params: { Gain: 3, 'Gain#0~mix': 0.4 },
+      param_paths: { 'Gain#0~mix': 'right.gain' },
     });
     const dir = join(root, 'songs/opener.field/tracks/lead/inserts');
     const file = readdirSync(dir).find((f) => readFileSync(join(dir, f), 'utf8').includes('plugin:'))!;
-    expect(readFileSync(join(dir, file), 'utf8')).toContain('param_paths:\n  Gain#3165055: right.gain\n');
+    expect(readFileSync(join(dir, file), 'utf8')).toContain('param_paths:\n  Gain#0~mix: right.gain\n');
+
+    const spec = toPluginSpec(insert as PluginInsert, 'lead', { transport: [], stateBlobs: [] });
+    expect(spec.params).toEqual([{ name: 'Gain', value: 3 }]);
   });
 
   it('warns, without failing the gate, on a Name#<id> the plugin names otherwise (decision 15)', () => {

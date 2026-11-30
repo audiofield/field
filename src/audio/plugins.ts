@@ -268,6 +268,7 @@ export function toPluginSpec(
     ...(insert.tail !== undefined ? { tail: insert.tail } : {}),
     ...(stateSha256 !== undefined ? { state_sha256: stateSha256 } : {}),
     params: Object.entries(insert.params ?? {})
+      .filter(([name]) => insert.param_paths?.[name] === undefined)
       .sort(([a], [b]) => (a < b ? -1 : 1))
       .map(([name, value]) => ({ name, value })),
     transport: { segments: hosted.transport },
