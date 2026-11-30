@@ -119,6 +119,26 @@ describe('song and track creation', () => {
     const names = loadProject(root).songs[0]!.tracks.map((t) => t.data.name).sort();
     expect(names).toEqual(['lead-vocal', 'master']);
   });
+
+  it("reports a song's file that is there but can't be read, rather than passing over it", async () => {
+    scaffoldSong(root, 'opener');
+    const unreadable = async () =>
+      (await check(root)).diagnostics.filter((d) => d.message.startsWith('unreadable:')).map((d) => d.file);
+    // A link to nowhere where the output track, a part, and song.yaml are.
+    rmSync(join(root, 'songs/opener/tracks/master.yaml'));
+    symlinkSync('nowhere.yaml', join(root, 'songs/opener/tracks/master.yaml'));
+    mkdirSync(join(root, 'songs/opener/notes'), { recursive: true });
+    symlinkSync('nowhere.yaml', join(root, 'songs/opener/notes/riff.yaml'));
+    expect(await unreadable()).toEqual(['songs/opener/tracks/master.yaml', 'songs/opener/notes/riff.yaml']);
+    expect((await check(root)).ok).toBe(false);
+    rmSync(join(root, 'songs/opener/song.yaml'));
+    symlinkSync('nowhere.yaml', join(root, 'songs/opener/song.yaml'));
+    expect(await unreadable()).toContain('songs/opener/song.yaml');
+    // A song.yaml its reader may not open, where the system enforces that.
+    rmSync(join(root, 'songs/opener/song.yaml'));
+    writeFileSync(join(root, 'songs/opener/song.yaml'), 'name: opener\n', { mode: 0o000 });
+    if (process.getuid?.() !== 0) expect(await unreadable()).toContain('songs/opener/song.yaml');
+  });
 });
 
 describe('import', () => {

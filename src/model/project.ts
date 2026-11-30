@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { parseDocument } from 'yaml';
 import type { z } from 'zod';
@@ -288,12 +288,18 @@ export interface SongSource {
 }
 
 // A song directory on disk, with `field ui`'s pending edit in place of
-// the file it edits.
+// the file it edits. A name that's there but can't be read, such as a
+// link to nowhere, is there: reading it throws, so it's reported as
+// unreadable rather than passed over as absent.
 export function diskSource(dirAbs: string): SongSource {
   return {
     text(rel) {
       const abs = join(dirAbs, rel);
-      if (!existsSync(abs)) return undefined;
+      try {
+        lstatSync(abs);
+      } catch {
+        return undefined;
+      }
       return pendingOverride?.path === resolve(abs) ? pendingOverride.text : readFileSync(abs, 'utf8');
     },
     yamlFiles: (rel) => yamlFiles(join(dirAbs, rel)).map((f) => posix.join(rel, basename(f))),
