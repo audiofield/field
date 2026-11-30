@@ -722,11 +722,15 @@ in sound, not bit for bit.
   tempo. A part anchored to its bar is never stretched either, as §9.8
   decided: where a stretch at another speed holds its start, it plays at
   speed 1 from where the stretch puts that start, as far as the stretch
-  reaches. A part's effective speed is its own times its segment's.
+  reaches, at each pass of that stretch that holds its start. A part's
+  effective speed is its own times its segment's.
   field-cli doesn't read a part's own speed yet, so the effective speed
   is the segment's, and a part with a speed of its own still warns and
   plays nothing. A song of one addition at another speed plays through
-  the full time order, like a song of several.
+  the full time order, like a song of several, and its time isn't plain:
+  a song position there is no longer its source position less the
+  addition's start, so a build's bounce leaves a generated part's place
+  on its source as the file has it, and a take can't land in it yet.
 - **The model.** The reader lowers a sped stretch's parts on its source
   alone, as though it played at speed 1 there, and moves each window onto
   the song. The window's start and end, its fades, and its offset into
@@ -787,6 +791,16 @@ in sound, not bit for bit.
   plays across the join of a sped stretch and its neighbor fades out on
   one side and in on the other over the 5 ms seam fade, divided by the
   speed on the sped side, rather than crossfading.
+- **Which part plays.** Each lowering chooses the part raised last among
+  its own windows, and a window of one lowering can still sound over the
+  song frames of another's: a part anchored to its bar inside a sped
+  stretch, which plays among the speed-1 windows, or audio a slip carries
+  across a stretch's edge. There too the part raised last plays. A window
+  gives way wherever a window of another lowering's part raised over it
+  sounds, and plays on past it from where it reads by then, with the 5 ms
+  seam fade at each edge it gains. A loop's silent gap, and an `over`
+  range, choose only within one lowering, so neither hides or claims a
+  window of another.
 
 Rejected: stretching each part's comp as one render, as the app does.
 The graph would need a node keyed on a comp's whole tree and lowering,

@@ -654,6 +654,23 @@ describe('reading a song package', () => {
       expect(audio('track-1').map((e) => [e.at, e.duration, e.stretch])).toEqual([[BAR, (2 * BAR) / 3, undefined]]);
     });
 
+    it('plays only the part raised last where a stretched part and one anchored to its bar meet', () => {
+      // One addition at 3/2: the lower part stretches the take's first bar
+      // over song frames 0 to 64000, and the part raised over it, anchored
+      // to bar 1, plays another take unstretched for its first 48000.
+      write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 180\nmeter: { numerator: 4, denominator: 4 }\nspeed: 3/2\n');
+      take('take-2', BAR, () => 0.5);
+      write('comps/c2.yaml', `inputs:\n  - audio: take-2\n    duration: ${f(BAR)}\n`);
+      write('tracks/track-1/parts/p1.yaml', `comp: c1\nduration: ${f(BAR)}\n`);
+      write('tracks/track-1/parts/p2.yaml', `comp: c2\nanchor: bar\nbar: [1, 1, 1]\nduration: ${f(BAR / 2)}\nraised: { at: 2026-11-04T14:31:00.000Z }\n`);
+      expect(audio('track-1').map((e) => [e.audio, e.at, e.duration, e.source_offset, e.stretch])).toEqual([
+        ['take-2', 0, BAR / 2, 0, undefined],
+        // The lower part plays only past the upper one, reading on into
+        // its render from there.
+        ['take-1', BAR / 2, (2 * BAR) / 3 - BAR / 2, BAR / 2, { speed: '3/2', keeps_pitch: true }],
+      ]);
+    });
+
     it('plays a part anchored to its bar at every pass of a stretch at another speed', () => {
       // Bar 1 at 3/2, then bar 1 again at 3/2: two passes of two thirds of a bar.
       write('time/a.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: start\ntempo: 180\nmeter: { numerator: 4, denominator: 4 }\nspeed: 3/2\n`);

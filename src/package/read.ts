@@ -944,23 +944,32 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       if (!whole) return { kind: 'none', file, why: COVERED_PART };
       return { kind: 'part', file, bar, at: p.at, ...(p.duration !== undefined ? { duration: p.duration } : {}), sourceOffset: p.sourceOffset, slip: p.slip };
     };
-    const placements: Yaml[] = played.map((w) => {
-      const rec = audioRecords.get(w.audio)!;
-      const offset = convertFrames(w.fileOffset, rate, rec.rate);
-      const entry = {
-        audio: w.audio,
-        anchor: 'absolute',
-        ...(w.at !== 0 ? { at: w.at } : {}),
-        duration: w.duration,
-        ...(offset > 0 ? { source_offset: offset } : offset < 0 ? { slip: -offset } : {}),
-        ...(w.gainDb !== 0 ? { gain_db: w.gainDb } : {}),
-        ...(w.fadeIn > 0 ? { fade_in: w.fadeIn } : {}),
-        ...(w.fadeOut > 0 ? { fade_out: w.fadeOut } : {}),
-        ...panned(w),
-      };
-      inputOrigins.set(entry, originOf(w));
-      return entry;
-    });
+    // Each window as it sounds in the song, in frames at the track's rate,
+    // with its offset in the frames of what it reads: its file, or its
+    // file's stretched render. `pass` says which lowering resolved it and
+    // `rank` how high its part is raised.
+    interface Heard {
+      w: Window;
+      pass: number;
+      rank: number;
+      at: number;
+      duration: number;
+      offset: number;
+      fadeIn: number;
+      fadeOut: number;
+      stretch?: { speed: string; keeps_pitch?: false };
+    }
+    const rankOf = new Map(parts.map((part, i) => [part.p.id, i]));
+    const heard: Heard[] = played.map((w) => ({
+      w,
+      pass: 0,
+      rank: rankOf.get(w.part)!,
+      at: w.at,
+      duration: w.duration,
+      offset: convertFrames(w.fileOffset, rate, audioRecords.get(w.audio)!.rate),
+      fadeIn: w.fadeIn,
+      fadeOut: w.fadeOut,
+    }));
     // A stretch at another speed plays its parts' audio stretched
     // (song-packages.md §9.15). Its parts are lowered on its source alone,
     // as if it played at speed 1 there, and each window moves onto the
@@ -974,28 +983,69 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
           const span = { shift: 0, lo: Number(piece.sourceStart), hi: Number(piece.sourceEnd) };
           const sped = { sourceStart: span.lo, songStart: Number(piece.songStart), speed: stretch.speed };
           const speed = `${stretch.speed.numerator}/${stretch.speed.denominator}`;
+          const pass = heard.reduce((most, h) => Math.max(most, h.pass), 0) + 1;
           for (const w of lower((p) => ((sourceOf.get(p.id) ?? 's1') === onSource && !onBar.has(p.id) ? [span] : []))) {
             const rec = audioRecords.get(w.audio)!;
-            const played = songWindow({ ...w, fileOffset: convertFrames(w.fileOffset, rate, rec.rate) }, sped);
-            if (played === undefined) continue;
-            const entry = {
-              audio: w.audio,
-              stretch: { speed, ...(stretch.keepsPitch ? {} : { keeps_pitch: false }) },
-              anchor: 'absolute',
-              ...(played.at !== 0 ? { at: played.at } : {}),
-              duration: played.duration,
-              ...(played.offset > 0 ? { source_offset: played.offset } : played.offset < 0 ? { slip: -played.offset } : {}),
-              ...(w.gainDb !== 0 ? { gain_db: w.gainDb } : {}),
-              ...(played.fadeIn > 0 ? { fade_in: played.fadeIn } : {}),
-              ...(played.fadeOut > 0 ? { fade_out: played.fadeOut } : {}),
-              ...panned(w),
-            };
-            inputOrigins.set(entry, originOf(w));
-            placements.push(entry);
+            const onSong = songWindow({ ...w, fileOffset: convertFrames(w.fileOffset, rate, rec.rate) }, sped);
+            if (onSong === undefined) continue;
+            heard.push({
+              w,
+              pass,
+              rank: rankOf.get(w.part)!,
+              ...onSong,
+              stretch: { speed, ...(stretch.keepsPitch ? {} : { keeps_pitch: false as const }) },
+            });
           }
         }
       }
     }
+    // Each lowering chooses the part raised last among its own windows, but
+    // a window of another one can sound over the same song frames: a part
+    // anchored to its bar inside a stretch at another speed, or audio a
+    // slip carries across a stretch's edge. There the part raised last
+    // plays, so a window gives way wherever another lowering's window of a
+    // part raised over it sounds, and plays on past it from where it reads
+    // by then, with the seam fade at each edge it gains.
+    const seam = Math.round(0.005 * rate);
+    const heardAlone = heard.flatMap((h): Heard[] => {
+      const end = h.at + h.duration;
+      const over = heard
+        .filter((o) => o.pass !== h.pass && o.rank > h.rank && o.at < end && h.at < o.at + o.duration)
+        .map((o) => [o.at, o.at + o.duration] as const)
+        .sort((a, b) => a[0] - b[0]);
+      if (over.length === 0) return [h];
+      const pieces: [number, number][] = [];
+      let from = h.at;
+      for (const [lo, hi] of over) {
+        if (lo > from) pieces.push([from, lo]);
+        from = Math.max(from, hi);
+      }
+      if (from < end) pieces.push([from, end]);
+      const fileRate = audioRecords.get(h.w.audio)!.rate;
+      return pieces.map(([lo, hi]) => {
+        const length = hi - lo;
+        const edge = Math.ceil(Math.min(seam, length / 2));
+        const fadeIn = Math.min(length, lo === h.at ? h.fadeIn : edge);
+        const fadeOut = Math.max(0, Math.min(hi === end ? h.fadeOut : edge, length - fadeIn));
+        return { ...h, at: lo, duration: length, offset: h.offset + convertFrames(lo - h.at, rate, fileRate), fadeIn, fadeOut };
+      });
+    });
+    const placements: Yaml[] = heardAlone.map((h) => {
+      const entry = {
+        audio: h.w.audio,
+        ...(h.stretch !== undefined ? { stretch: h.stretch } : {}),
+        anchor: 'absolute',
+        ...(h.at !== 0 ? { at: h.at } : {}),
+        duration: h.duration,
+        ...(h.offset > 0 ? { source_offset: h.offset } : h.offset < 0 ? { slip: -h.offset } : {}),
+        ...(h.w.gainDb !== 0 ? { gain_db: h.w.gainDb } : {}),
+        ...(h.fadeIn > 0 ? { fade_in: h.fadeIn } : {}),
+        ...(h.fadeOut > 0 ? { fade_out: h.fadeOut } : {}),
+        ...panned(h.w),
+      };
+      inputOrigins.set(entry, originOf(h.w));
+      return entry;
+    });
     for (const id of capped) {
       warn(`tracks/${trackId}`, `loops "${id}" more than 4096 times, past what the Field app plays — it plays the first 4096`);
     }
