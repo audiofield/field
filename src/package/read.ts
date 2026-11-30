@@ -377,12 +377,36 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
   // parts that hold the entry as the track file wrote it and no comp, so
   // the Field app skips them until it plays their renders. The entry
   // places itself, so a tempo change moves it as field-cli moves it.
-  const trackGenerated = (trackId: string): Yaml[] =>
+  //
+  // In a song of several segments the part sits on its source like any
+  // other, at its `at`, and plays where a stretch plays that: nowhere in a
+  // cut, and in doubled bars only the first time, since a generator
+  // placed twice would need a second name, and its takes go by its name.
+  const trackGenerated = (trackId: string, rate: number): Yaml[] =>
     yamlNames(at(`tracks/${trackId}/parts`))
       .filter((id) => winners.get(id) === `tracks/${trackId}/parts/${id}.yaml`)
-      .map((id) => readYaml(at(`tracks/${trackId}/parts/${id}.yaml`)) ?? {})
-      .filter((data) => data['comp'] === undefined && Object.keys(map(data['entry'])).length > 0)
-      .map((data) => map(data['entry']));
+      .map((id) => ({ file: `tracks/${trackId}/parts/${id}.yaml`, data: readYaml(at(`tracks/${trackId}/parts/${id}.yaml`)) ?? {} }))
+      .filter(({ data }) => data['comp'] === undefined && Object.keys(map(data['entry'])).length > 0)
+      .flatMap(({ file, data }) => {
+        const entry = map(data['entry']);
+        if (order === undefined) return [entry];
+        const places = songFlicks(str(data['source']) ?? 's1', int(data['at']) ?? 0);
+        if (places.length === 0) {
+          warn(file, "sits where the song's time cuts, so it plays nowhere");
+          return [];
+        }
+        if (places.length > 1) warn(file, 'sits in bars the song plays more than once, which this Field plays only the first time');
+        const { anchor: _anchor, at: _at, duration: _duration, ...rest } = entry;
+        const length = int(data['duration']);
+        return [
+          {
+            ...rest,
+            anchor: 'absolute',
+            at: framesOf(places[0]!, rate),
+            ...(length !== undefined ? { duration: framesOf(places[0]! + length, rate) - framesOf(places[0]!, rate) } : {}),
+          },
+        ];
+      });
 
   const sendsOf = new Map<string, SendInsert[]>();
   for (const id of tracks) {
@@ -403,7 +427,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     const inserts = channelInserts(at, `tracks/${id}`, false, warn, error, sends);
     const lanes = lanesOf(id, id);
     const audioInputs = trackAudio(id, rate);
-    const generated = trackGenerated(id);
+    const generated = trackGenerated(id, rate);
     out.push({
       path,
       data: {

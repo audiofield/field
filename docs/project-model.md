@@ -279,7 +279,6 @@ Field keeps what only it has in keys and files the app reads past:
   committed file, is its SHA-256. A build replaces the render when the
   key changes, keeps the part's `at` and `duration` in step with the
   song's tempo, and removes a render no part names.
-  key changes, and removes a render no part names.
 - The song's tempo and meter are one plain addition of `s1` for each
   stretch between their changes, `time/a.yaml`, `time/a-0002.yaml`, and on,
   all at the start so they play in that order. A stretch that starts

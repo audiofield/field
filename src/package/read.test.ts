@@ -369,6 +369,32 @@ describe('reading a song package', () => {
       expect((await messages()).filter((m) => !m.includes('warning'))).toEqual([]);
     });
 
+    it('moves a generated part with the time order, and plays one in a cut nowhere', async () => {
+      write('tracks/track-2/track.yaml', 'name: track-2\n');
+      lane('master', 'track-2', 'position: 2\n');
+      const generated = (at: number) =>
+        write(
+          'tracks/track-2/parts/track-2.yaml',
+          `at: ${f(at)}\nduration: ${f(BAR)}\nentry:\n  supercollider: { source: tone.scd, seed: 1, duration: 1 }\n  anchor: absolute\n  at: ${at}\n`,
+        );
+      const placed = () => track('track-2').inputs.map((e) => [e.at, e.duration]);
+      generated(2 * BAR);
+      write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(BAR)}, ${f(2 * BAR)}]\n`);
+      // Bar 3 plays as bar 2 once bar 2 is cut.
+      expect(placed()).toEqual([[BAR, BAR]]);
+      rmSync(join(pkg, 'time/r.yaml'));
+      write('time/b.yaml', `source: s1\nrange: [0, ${f(BAR)}]\nat: { segment: a, position: ${f(BAR)} }\ntempo: 120\nmeter: { numerator: 4, denominator: 4 }\n`);
+      // And as bar 4 once bar 1 plays twice.
+      expect(placed()).toEqual([[3 * BAR, BAR]]);
+      rmSync(join(pkg, 'time/b.yaml'));
+      generated(BAR);
+      write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(BAR)}, ${f(2 * BAR)}]\n`);
+      expect(placed()).toEqual([]);
+      expect(await messages()).toContain(
+        "songs/creek.field/tracks/track-2/parts/track-2.yaml: warning: sits where the song's time cuts, so it plays nowhere",
+      );
+    });
+
     it('closes up the bars a removal cuts', () => {
       write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(BAR)}, ${f(2 * BAR)}]\n`);
       expect(placed()).toEqual([

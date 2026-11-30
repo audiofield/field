@@ -526,6 +526,10 @@ Not yet:
   so a segment anchored to one plays at the end.
 - **A bar on a source played twice** counts through the song rather than
   on its source.
+- **A generated part in bars played twice** plays only the first time,
+  with a warning, because a generator placed twice would need a second
+  name, and its takes are found by its name. One in a cut plays nowhere,
+  and the bounce leaves its `at` on its source as it was.
 - **A tempo or meter change past everything the song places** plays
   nothing in the app, whose last addition reaches only as far as the
   furthest part or marker on its source, so it doesn't survive a round
