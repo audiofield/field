@@ -240,6 +240,15 @@ case — prints its diagnostics, keeps the last good outputs, and retries
 on the next change. Unlike a plain build, watch starts fine on a project
 that does not currently check.
 
+Each pass writes into the song package as a plain build does: a
+generated part takes the key of its render, and `renders/` takes the
+render. Watch knows those writes as its own and does not rebuild for
+them. Any later change to the same file, such as a new `seed` in the
+part's entry, rebuilds like any other edit. A file that has not changed
+since the last build read it starts no build either, however late macOS
+reports it. The first build waits until the file watcher is running, so
+an edit saved after it starts is never missed.
+
 ## Play
 
 `field play <song>` plays the song live in the engine. Clean subgraphs

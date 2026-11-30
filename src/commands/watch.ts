@@ -1,5 +1,5 @@
-import { watch as fsWatch, type FSWatcher } from 'node:fs';
-import { sep } from 'node:path';
+import { lstatSync, mkdirSync, rmSync, watch as fsWatch, writeFileSync, type FSWatcher } from 'node:fs';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 import { parsePattern } from '../labels.js';
 import { diagnosticErrors, formatDiagnostic, loadProject } from '../model/project.js';
 import { build, type BuildOutcome, type GeneratorRunner } from '../graph/build.js';
@@ -27,6 +27,10 @@ export interface WatchHooks {
   // or 'watch' (the last-resort catch) — so the report never blames the
   // build for a loader crash (#34 review footnote).
   onError?: (err: Error, phase: 'load' | 'build' | 'watch') => void;
+  // A change event that starts no build, by its path from the root: the
+  // path hasn't changed since the latest load read it, or since the
+  // bounce after that load wrote it.
+  onUnchanged?: (filename: string) => void;
 }
 
 export interface WatchOptions {
@@ -48,11 +52,45 @@ function relevant(filename: string): boolean {
   return top !== '.field' && top !== '.git';
 }
 
+// How a path stands, compared to tell whether it changed since: absent,
+// or its kind and inode, and for a file its size and its inode's change
+// time to the nanosecond. Every write, rename, or restore moves that time
+// to now, and nothing sets it back, as `cp -p` or `touch -t` set a
+// modification time back. A directory's own time moves whenever a file in
+// it does, which the file's own event reports, so it is left out.
+function standing(path: string): string {
+  try {
+    const st = lstatSync(path, { bigint: true });
+    if (st.isDirectory()) return `dir ${st.ino}`;
+    return `${st.isFile() ? 'file' : 'other'} ${st.ino} ${st.size} ${st.ctimeNs}`;
+  } catch {
+    return 'absent';
+  }
+}
+
+// When the path last changed, as its inode's change time in milliseconds.
+// A path that is gone was last changed when it went, which changed the
+// nearest directory above it that is still there.
+function changedAt(path: string): number {
+  for (let at = path; ; at = dirname(at)) {
+    try {
+      return lstatSync(at).ctimeMs;
+    } catch {
+      if (dirname(at) === at) return Infinity;
+    }
+  }
+}
+
+// How long the first build waits for FSEvents to report the watch's
+// marker before it builds anyway.
+const LIVE_DEADLINE_MS = 5000;
+
 // Watches root and rebuilds patterns until the signal aborts. The first
-// build runs immediately and establishes the hash baseline. Only one build
-// is ever in flight: a change landing mid-build marks it stale — its
-// artifacts still land in the CAS (warm for later), but its report is
-// discarded and the body re-runs against the fresh tree (§2 coalescing).
+// build runs once the watcher is live, and establishes the hash baseline.
+// Only one build is ever in flight: a change landing mid-build marks it
+// stale — its artifacts still land in the CAS (warm for later), but its
+// report is discarded and the body re-runs against the fresh tree (§2
+// coalescing).
 export async function watchBuild(
   root: string,
   patterns: string[],
@@ -70,6 +108,18 @@ export async function watchBuild(
   let stale = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let watcher: FSWatcher | undefined;
+  // What the bounce left at each path it touched, by absolute path. A
+  // song package carries its renders, so a build writes into the song,
+  // and FSEvents reports those writes as it reports an edit, often after
+  // the build is over. An event for a path that still stands as the
+  // bounce left it is the build's own, and starts nothing; anything else
+  // at that path is an edit. The bounce names a path from the project's
+  // root, which is this root resolved.
+  const own = new Map<string, string>();
+  const base = resolve(root);
+  // When the latest load began. A load reads every file as it stands
+  // then, so a path that hasn't changed since holds nothing it missed.
+  let loadedFrom: number | undefined;
   let finish!: () => void;
   const done = new Promise<void>((resolve) => {
     finish = resolve;
@@ -90,6 +140,8 @@ export async function watchBuild(
         // report-and-wait, not the end of the session (§1.2 — the watch
         // never dies on a bad tree).
         let project: ReturnType<typeof loadProject>;
+        const loadedAt = Date.now();
+        loadedFrom = loadedAt;
         try {
           project = loadProject(root);
         } catch (err) {
@@ -123,7 +175,18 @@ export async function watchBuild(
         if (stale) continue; // a mid-build change: report nothing, go again
         // A song package carries its generated renders, as a build does.
         try {
-          bounceRenders(project, outcomes);
+          for (const { path, before } of bounceRenders(project, outcomes)) {
+            if (before !== undefined && before >= loadedAt) {
+              // Edited since the load began, so the build didn't see the
+              // edit the bounce kept: build again rather than take it as
+              // ours. APFS keeps a file's times in nanoseconds, and
+              // Date.now() rounds down, so a doubt costs one more build.
+              own.delete(path);
+              stale = true;
+            } else {
+              own.set(path, standing(path));
+            }
+          }
         } catch (err) {
           hooks.onError?.(err instanceof Error ? err : new Error(String(err)), 'build');
         }
@@ -141,9 +204,66 @@ export async function watchBuild(
     }
   };
 
+  // FSEvents starts its stream on a thread of its own, after fs.watch
+  // returns. Until then a write reaches the watch late, as if it had just
+  // happened, or not at all. So the watch writes a marker into .field/ until
+  // its watcher reports it, and only then builds: every write after the
+  // marker reaches the watch, and the first build loads every write before
+  // it, so an event that arrives before the marker starts nothing.
+  const marker = `watch-${process.pid}-${Math.random().toString(36).slice(2)}`;
+  let live = false;
+  let markLive!: () => void;
+  const reported = new Promise<void>((resolve) => {
+    markLive = resolve;
+  });
+  const untilLive = async (): Promise<void> => {
+    const path = join(base, '.field', marker);
+    try {
+      mkdirSync(join(base, '.field'), { recursive: true });
+      for (const start = Date.now(); !live && !options.signal?.aborted && Date.now() - start < LIVE_DEADLINE_MS; ) {
+        writeFileSync(path, '');
+        await Promise.race([reported, new Promise((r) => setTimeout(r, 100))]);
+      }
+    } catch {
+      // A root the watch can't write builds without waiting, as before.
+    } finally {
+      live = true;
+      try {
+        rmSync(path, { force: true });
+      } catch {
+        // Left in .field/, which the build owns and the watch ignores.
+      }
+    }
+  };
+
   const onChange = (filename: string | null): void => {
     if (options.signal?.aborted) return;
+    if (!live) {
+      if (filename !== null && basename(filename) === marker) {
+        live = true;
+        markLive();
+      }
+      return;
+    }
     if (filename !== null && !relevant(filename)) return;
+    if (filename !== null) {
+      const path = join(base, filename);
+      // FSEvents reports a write late, sometimes long after the load that
+      // read it, and sometimes twice. A path that hasn't changed since the
+      // latest load began starts nothing.
+      if (loadedFrom !== undefined && changedAt(path) < loadedFrom) {
+        hooks.onUnchanged?.(filename);
+        return;
+      }
+      const left = own.get(path);
+      if (left !== undefined) {
+        if (standing(path) === left) {
+          hooks.onUnchanged?.(filename);
+          return;
+        }
+        own.delete(path);
+      }
+    }
     clearTimeout(timer);
     // The catch is a last resort (loader and build throws are already
     // routed above): a rejection escaping the timer would be unhandled
@@ -168,6 +288,8 @@ export async function watchBuild(
   // FSEvents under the hood — recursive fs.watch is solid on macOS, and
   // macOS is the charter.
   watcher = fsWatch(root, { recursive: true }, (_event, filename) => onChange(filename));
+  await untilLive();
+  if (options.signal?.aborted) return;
   await runBody();
   await done;
 }
