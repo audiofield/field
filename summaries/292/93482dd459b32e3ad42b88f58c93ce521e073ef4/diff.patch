@@ -1,0 +1,591 @@
+diff --git a/docs/audio-engine.md b/docs/audio-engine.md
+index 652872cd..fdf87cd9 100644
+--- a/docs/audio-engine.md
++++ b/docs/audio-engine.md
+@@ -585,7 +585,7 @@ speed, as a segment of a song package at another speed asks for
+ numerator and a denominator, and whether the pitch stays:
+ 
+ ```json
+-{ "version": 12, "op": "stretch", "input": "take.wav", "output": "stretched.wav",
++{ "version": 13, "op": "stretch", "input": "take.wav", "output": "stretched.wav",
+   "speed_numerator": 3, "speed_denominator": 2, "keeps_pitch": true }
+ ```
+ 
+diff --git a/docs/projects/plugin-hosting/readme.md b/docs/projects/plugin-hosting/readme.md
+index 37d2b666..8fe5c3ba 100644
+--- a/docs/projects/plugin-hosting/readme.md
++++ b/docs/projects/plugin-hosting/readme.md
+@@ -301,6 +301,47 @@ Decided elsewhere, restated here as constraints:
+     renders as one linear pass, and that is the timeline contract
+     both paths share. The fixture plugin includes a tempo-reading
+     behavior so CI owns this rather than hoping.
++14. **A `params:` key bound to a key path sets the parameter its
++    `#<id>` names, and is skipped when the plugin has no such id**
++    (2026-11-30). The Field app writes a `Name#<address>` key for each
++    Audio Unit parameter it sets, and binds every such key to the
++    parameter's key path in a `param_paths:` map beside `params:`,
++    because an address can change between versions of a plugin and
++    Apple's `AUParameters.h` asks hosts to bind by key path. Where two
++    key paths would otherwise spell the same `Name#<address>`, the app
++    disambiguates the key, as `Gain#0~mix`, so a bound key's text after
++    its last `#` need not be an id. JUCE 8 hosts Audio Units through
++    the v2 API, whose parameters have an address and no key path, so
++    the daemon cannot find a parameter by its path. It sets a bound key
++    by the id after its last `#` when the plugin has a parameter with
++    that id, and never reads the name, since the render already refuses
++    a plugin whose installed version differs from the pinned one, so
++    the address is valid for the version it renders. Otherwise it skips
++    the key, where an unbound key would refuse, and `check` warns where
++    a scan can judge it. Skipping every bound key would drop every knob
++    edit the app writes, because the app binds them all. The render
++    spec marks each bound key, so the action key sees the binding but
++    not the path. `check` keeps the map as written, and also warns
++    about a binding for a key `params:` doesn't hold. Resolving by key
++    path needs a v3 host (`AUAudioUnit` and its parameter tree); when
++    one exists, a bound key resolves by its path alone, and a path no
++    parameter has sets nothing.
++15. **A `Name#<id>` key sets its parameter by id, and the name is a
++    label** (2026-11-30). Chunk 1 refused a key whose name no longer
++    matched the id's parameter, both in `check` and at render (a
++    Codex finding: a mistyped id on a machine without a scan would
++    otherwise move a different knob). That held while only the tool
++    wrote `#<id>` keys, and only for duplicate names. The Field app
++    writes one for every parameter it sets, and an Audio Unit's
++    display names follow the system language and can change between
++    versions, so a song saved on one machine refused to render on
++    another for a name that carries nothing. The id is the identity,
++    as the pin is for `plugin:` under decision 2, so the render sets
++    the parameter with that id whatever it is named now, and `check`
++    reports the mismatch as a warning where a scan exists, as it does
++    for a renamed plugin. The typo guard that remains is an id no
++    parameter has, which is still an error in `check` and a refusal
++    at render.
+ 
+ ## 4 The YAML, concretely
+ 
+diff --git a/docs/tracks.md b/docs/tracks.md
+index 1e8c4481..fa560f31 100644
+--- a/docs/tracks.md
++++ b/docs/tracks.md
+@@ -324,7 +324,29 @@ would repeat a plugin, it refuses until each existing instance has an
+ ([projects/add-insert/readme.md](projects/add-insert/readme.md)).
+ State beyond the parameter list lives in a content-addressed blob under
+ `shared/plugins/`, referenced as `state: <short-hash>` and resolved by
+-hash — the directory is a convention, never load-bearing. One chain
++hash — the directory is a convention, never load-bearing. The Field
++app writes a `Name#<id>` key for every parameter it sets, with an Audio
++Unit's parameter address as the id, and binds each key to the
++parameter's key path in a `param_paths:` map:
++
++```yaml
++    params:
++      Gain#9: 0.4
++    param_paths:
++      Gain#9: gain        # params key → the AU parameter's key path
++```
++
++Where two key paths would spell the same `Name#<id>`, the app
++disambiguates the key, as `Gain#0~mix`. The render can't see key
++paths, because JUCE hosts Audio Units through an API that has none. So
++it sets a bound key by the id after its last `#` when the plugin has
++that id, without reading the name, and skips the key otherwise;
++`field check` warns about a skipped key where a scan can tell.
++`field check` keeps `param_paths:` as written, and warns about a
++binding for a key `params:` doesn't hold. An unbound `Name#<id>` key
++sets the parameter with that id, and its name is only a label: when
++the plugin names that id otherwise, such as in another language,
++`check` warns and the render sets it anyway. One chain
+ repeating a plugin needs an `id:` per instance, the gen-node rule at
+ the same scope. Hosted chains render offline and run live — a dirty
+ plugin track evaluates in the engine, a cached one plays as its frozen
+diff --git a/native/audiod/src/hosting.cpp b/native/audiod/src/hosting.cpp
+index 2702c99b..237a9a6e 100644
+--- a/native/audiod/src/hosting.cpp
++++ b/native/audiod/src/hosting.cpp
+@@ -339,7 +339,13 @@ namespace
+     // Apply one params array — [{name, value}…] — through the plugin's
+     // own conversion. The YAML key is the display name while unique;
+     // duplicates are spelled Name#<id> (decision 3), and a bare name
+-    // matching twice refuses rather than guessing.
++    // matching twice refuses rather than guessing. A Name#<id> key sets
++    // the parameter with that id whatever it is named now, because a
++    // plugin's display names change with its language and version
++    // (decision 15); check warns where the names disagree. An entry
++    // marked bound is a key the Field app bound to a key path, which
++    // this host can't resolve (decision 14): it sets the parameter its
++    // #<id> names, if the plugin has one, and is skipped otherwise.
+     void applyParamEntries (juce::AudioPluginInstance& instance,
+                             const juce::Array<juce::var>* paramArray,
+                             const juce::String& displayName)
+@@ -350,6 +356,7 @@ namespace
+         {
+             const auto name = entry.getProperty ("name", juce::var()).toString();
+             const auto value = entry.getProperty ("value", juce::var());
++            const bool bound = entry.getProperty ("bound", false);
+ 
+             juce::String wantName = name;
+             juce::String wantId;
+@@ -358,6 +365,8 @@ namespace
+                 wantName = name.substring (0, hash);
+                 wantId = name.substring (hash + 1);
+             }
++            if (bound && wantId.isEmpty())
++                continue;
+ 
+             juce::HostedAudioProcessorParameter* target = nullptr;
+             int matches = 0;
+@@ -382,6 +391,8 @@ namespace
+                     ++matches;
+                 }
+             }
++            if (target == nullptr && bound)
++                continue;
+             if (target == nullptr)
+                 throw std::runtime_error (displayName.toStdString() + " has no parameter \""
+                                           + name.toStdString() + "\"");
+@@ -390,16 +401,6 @@ namespace
+                                           + std::to_string (matches) + " parameters named \""
+                                           + wantName.toStdString()
+                                           + "\" — spell it Name#<id> to say which");
+-            // An id whose display name disagrees is the typo an
+-            // inventory-backed check would have caught — a machine
+-            // rendering without one must not quietly move a different
+-            // knob (Codex).
+-            if (wantId.isNotEmpty() && target->getName (512) != wantName)
+-                throw std::runtime_error ("param \"" + name.toStdString() + "\": id "
+-                                          + wantId.toStdString() + " is named \""
+-                                          + target->getName (512).toStdString() + "\", not \""
+-                                          + wantName.toStdString() + "\"");
+-
+             // Decision 3's split holds here too, scan or no scan: a
+             // string spelling is only for labeled parameters. A display
+             // string on a continuous parameter is the laundering the
+diff --git a/native/audiod/src/live.cpp b/native/audiod/src/live.cpp
+index f80173cd..8e3f1210 100644
+--- a/native/audiod/src/live.cpp
++++ b/native/audiod/src/live.cpp
+@@ -14,7 +14,7 @@ namespace field
+ {
+ namespace
+ {
+-constexpr int liveSessionVersion = 5; // session.ts SESSION_VERSION
++constexpr int liveSessionVersion = 6; // session.ts SESSION_VERSION
+ constexpr int engineBlock = 512; // internal granularity; output is block-size invariant
+ 
+ double requireNumber (const juce::var& object, const char* key, const char* what)
+diff --git a/native/audiod/src/plan.cpp b/native/audiod/src/plan.cpp
+index 680d5dbd..41a5b1c9 100644
+--- a/native/audiod/src/plan.cpp
++++ b/native/audiod/src/plan.cpp
+@@ -289,6 +289,8 @@ void validateInsert (const juce::var& insert, const std::string& path)
+             const auto value = entry.getProperty ("value", juce::var());
+             if (! (value.isDouble() || value.isInt() || value.isInt64() || value.isString()))
+                 fail (paramPath + ".value", "must be a number or a string");
++            if (const auto bound = entry.getProperty ("bound", juce::var()); ! (bound.isVoid() || bound.isBool()))
++                fail (paramPath + ".bound", "must be a boolean");
+         }
+         const auto segments =
+             insert.getProperty ("transport", juce::var()).getProperty ("segments", juce::var());
+diff --git a/native/audiod/src/render.cpp b/native/audiod/src/render.cpp
+index 6c1cc4fc..03bbb3e2 100644
+--- a/native/audiod/src/render.cpp
++++ b/native/audiod/src/render.cpp
+@@ -27,7 +27,7 @@ namespace
+ // exotic one, and this is what makes that a clear error instead of a
+ // quietly wrong render. Separate from the socket's PROTOCOL_VERSION: they
+ // version different conversations and can move independently.
+-constexpr int renderPlanVersion = 12; // 12: stretch, a sound at another speed (song-packages.md §9.15)
++constexpr int renderPlanVersion = 13; // 13: a hosted insert's bound params (plugin-hosting.md decision 14)
+ 
+ // Required, not defaulted. The schema fills every field before it is
+ // serialized (zod applies the defaults), so an absent one means the two
+diff --git a/src/audio/plugin-hosting.test.ts b/src/audio/plugin-hosting.test.ts
+index 6fc33762..38649e43 100644
+--- a/src/audio/plugin-hosting.test.ts
++++ b/src/audio/plugin-hosting.test.ts
+@@ -302,11 +302,44 @@ describe.skipIf(!binary || !haveFixture)('hosted plugin renders (plugin-hosting.
+     expect(readWavData(silent).frames).toBe(4800);
+   });
+ 
+-  it('refuses a Name#<id> whose name disagrees with the id (Codex)', async () => {
++  it('sets a Name#<id> by its id when the plugin names that id otherwise (decision 15)', async () => {
+     const gainId = fixture.params.find((p) => p.name === 'Gain')!.id;
++    const input = inputWav();
++    const renamed = readWavData(
++      await render(pluginInsert({ params: [{ name: `Verstärkung#${gainId}`, value: 6 }] }), input),
++    ).channels[0]!;
++    const named = readWavData(
++      await render(pluginInsert({ params: [{ name: 'Gain', value: 6 }] }), input),
++    ).channels[0]!;
++    const flat = readWavData(await render(pluginInsert(), input)).channels[0]!;
++    expect(renamed[55]! / flat[55]!).toBeCloseTo(Math.pow(10, 6 / 20), 3);
++    expect(renamed[55]).toBe(named[55]);
++  });
++
++  it('sets a bound key by its id whatever its name, and skips one whose id the plugin lacks (decision 14)', async () => {
++    const gainId = fixture.params.find((p) => p.name === 'Gain')!.id;
++    const input = inputWav();
++    const bound = readWavData(
++      await render(
++        pluginInsert({
++          params: [
++            { name: `Gain#${gainId}`, value: 6, bound: true },
++            { name: 'Gain#0~mix', value: 0.4, bound: true },
++            { name: 'Mix', value: 0.4, bound: true },
++          ],
++        }),
++        input,
++      ),
++    ).channels[0]!;
++    const named = readWavData(
++      await render(pluginInsert({ params: [{ name: 'Gain', value: 6 }] }), input),
++    ).channels[0]!;
++    expect(bound[55]).toBe(named[55]);
++
++    // Unbound, the same key is still a refusal.
+     await expect(
+-      render(pluginInsert({ params: [{ name: `Trim#${gainId}`, value: 1 }] })),
+-    ).rejects.toThrow(/is named "Gain", not "Trim"/);
++      render(pluginInsert({ params: [{ name: 'Gain#0~mix', value: 0.4 }] })),
++    ).rejects.toThrow(/has no parameter "Gain#0~mix"/);
+   });
+ 
+   it('labeled params take their label; unrecognized spellings refuse (Codex)', async () => {
+diff --git a/src/audio/plugins.ts b/src/audio/plugins.ts
+index 1ea66c6e..04249abf 100644
+--- a/src/audio/plugins.ts
++++ b/src/audio/plugins.ts
+@@ -221,7 +221,10 @@ export interface PluginInsertSpec {
+   latency: number;
+   tail?: number;
+   state_sha256?: string;
+-  params: { name: string; value: number | string }[];
++  // `bound` marks a key bound in `param_paths:`, which the daemon sets by
++  // its `#<id>` when the plugin has that id and skips otherwise
++  // (decision 14).
++  params: { name: string; value: number | string; bound?: true }[];
+   transport: { segments: TransportSegment[] };
+ }
+ 
+@@ -269,7 +272,7 @@ export function toPluginSpec(
+     ...(stateSha256 !== undefined ? { state_sha256: stateSha256 } : {}),
+     params: Object.entries(insert.params ?? {})
+       .sort(([a], [b]) => (a < b ? -1 : 1))
+-      .map(([name, value]) => ({ name, value })),
++      .map(([name, value]) => ({ name, value, ...(Object.hasOwn(insert.param_paths ?? {}, name) ? { bound: true as const } : {}) })),
+     transport: { segments: hosted.transport },
+   };
+ }
+diff --git a/src/audio/render-daemon.ts b/src/audio/render-daemon.ts
+index 0a6d8f67..2204594f 100644
+--- a/src/audio/render-daemon.ts
++++ b/src/audio/render-daemon.ts
+@@ -36,7 +36,9 @@ const execFileAsync = promisify(execFile);
+ // action key claiming to be the declared chain. Separate from the
+ // socket's PROTOCOL_VERSION: different conversations, independent
+ // lifetimes.
+-export const RENDER_PLAN_VERSION = 12; // 12: stretch, a sound at another speed (song-packages.md §9.15)
++// 13: a hosted insert's `bound` params (plugin-hosting.md decision 14),
++// which an older daemon would set by name where this one skips them.
++export const RENDER_PLAN_VERSION = 13;
+ 
+ export class RenderUnavailableError extends Error {}
+ 
+diff --git a/src/audiod/live-session.test.ts b/src/audiod/live-session.test.ts
+index 2cccba6f..ff9a2a4c 100644
+--- a/src/audiod/live-session.test.ts
++++ b/src/audiod/live-session.test.ts
+@@ -642,3 +642,25 @@ describe.skipIf(!binary)('live session (realtime.md chunk 2)', () => {
+     expect(last.tracks.find((t) => t.name === 'voice')!.chain.length).toBeGreaterThan(0);
+   });
+ });
++
++describe('a hosted insert in a live session', () => {
++  // A key bound in `param_paths:` reaches the engine marked `bound`, which
++  // decides whether the engine skips or refuses a key it can't find
++  // (plugin-hosting.md decision 14).
++  it('carries a bound param through the session schema', () => {
++    const insert = {
++      effect: 'plugin',
++      format: 'au',
++      identifier: 'aufx/Ffx1/Fldf',
++      name: 'Field Fixture',
++      version: '1.0.0',
++      latency: 0,
++      params: [
++        { name: 'Gain#0~mix', value: 0.4, bound: true },
++        { name: 'Gain', value: 6 },
++      ],
++      transport: { segments: [{ sample: 0, ppq: 0, bpm: 120, numerator: 4, denominator: 4 }] },
++    };
++    expect(sessionInsertSchema.parse(insert)).toEqual(insert);
++  });
++});
+diff --git a/src/audiod/session.ts b/src/audiod/session.ts
+index 2d475775..27302eae 100644
+--- a/src/audiod/session.ts
++++ b/src/audiod/session.ts
+@@ -21,7 +21,9 @@ import { z } from 'zod';
+ // would refuse the window's shape, and must refuse the session first.
+ // 5: a window's `pan_law`, which an older engine would ignore and play
+ // as a balance.
+-export const SESSION_VERSION = 5;
++// 6: a hosted insert's `bound` params (plugin-hosting.md decision 14),
++// which an older engine would set by name where this one skips them.
++export const SESSION_VERSION = 6;
+ 
+ // One placed window, mirroring the render plan's clip exactly — same
+ // fields, same units, same omit-when-centred pan rule — except that the
+@@ -174,7 +176,11 @@ export const sessionInsertSchema = z.discriminatedUnion('effect', [
+     state_path: z.string().optional(),
+     path: z.string().optional(),
+     params: z.array(
+-      z.strictObject({ name: z.string().min(1), value: z.union([z.number(), z.string()]) }),
++      z.strictObject({
++        name: z.string().min(1),
++        value: z.union([z.number(), z.string()]),
++        bound: z.literal(true).optional(),
++      }),
+     ),
+     transport: z.strictObject({
+       segments: z
+diff --git a/src/commands/plugins.test.ts b/src/commands/plugins.test.ts
+index 6a529208..47c589cd 100644
+--- a/src/commands/plugins.test.ts
++++ b/src/commands/plugins.test.ts
+@@ -12,7 +12,8 @@ import { init } from './init.js';
+ import { pinProject, pinBeforeCheck } from './plugins.js';
+ import { sha256Text } from '../hash.js';
+ import { loadProject, verifyAssetHashes } from '../model/project.js';
+-import type { PluginInventory } from '../audio/plugins.js';
++import { toPluginSpec, type PluginInventory } from '../audio/plugins.js';
++import type { PluginInsert } from '../schema/index.js';
+ import { compactSong, writeCompactSong } from '../testing/compact-song.js';
+ 
+ let root: string;
+@@ -337,6 +338,131 @@ describe('hosted-insert check rules', () => {
+     expect(onDisk().diagnostics).toEqual([]);
+   });
+ 
++  it('reads and writes param_paths: unchanged, and finds a bound key by its id or skips it (decision 14)', () => {
++    writeInventory();
++    // A bound key's name is never read, so `Mix#110628959` sets the
++    // first Trim without a warning; `0~mix` is no id the plugin has, so
++    // that key is skipped with a warning, never refused.
++    track(
++      [
++        'name: lead',
++        'inserts:',
++        '  - plugin: Field Fixture',
++        '    vst3: 1beeb215',
++        '    version: 1.0.0',
++        '    params:',
++        '      Gain: 3',
++        '      Mix#110628959: 2',
++        '      Gain#0~mix: 0.4',
++        '    param_paths:',
++        '      Mix#110628959: left.trim',
++        '      Gain#0~mix: right.gain',
++        'inputs: []',
++        '',
++      ].join('\n'),
++    );
++    const project = onDisk();
++    expect(project.diagnostics).toEqual([
++      expect.objectContaining({
++        severity: 'warning',
++        message:
++          'param "Gain#0~mix" is bound to key path right.gain, which field-cli can\'t resolve, and ' +
++          '"Field Fixture" has no parameter with its id — the render skips it (plugin-hosting.md decision 14)',
++      }),
++    ]);
++    const lead = project.songs[0]!.tracks.find((t) => t.data.name === 'lead')!.data;
++    const insert = lead.inserts[0]!;
++    expect(insert).toMatchObject({
++      params: { Gain: 3, 'Mix#110628959': 2, 'Gain#0~mix': 0.4 },
++      param_paths: { 'Mix#110628959': 'left.trim', 'Gain#0~mix': 'right.gain' },
++    });
++    const dir = join(root, 'songs/opener.field/tracks/lead/inserts');
++    const file = readdirSync(dir).find((f) => readFileSync(join(dir, f), 'utf8').includes('plugin:'))!;
++    expect(readFileSync(join(dir, file), 'utf8')).toContain(
++      'param_paths:\n  Mix#110628959: left.trim\n  Gain#0~mix: right.gain\n',
++    );
++
++    const spec = toPluginSpec(insert as PluginInsert, 'lead', { transport: [], stateBlobs: [] });
++    expect(spec.params).toEqual([
++      { name: 'Gain', value: 3 },
++      { name: 'Gain#0~mix', value: 0.4, bound: true },
++      { name: 'Mix#110628959', value: 2, bound: true },
++    ]);
++  });
++
++  it('binds only the keys param_paths: holds, never a name every object inherits (decision 14)', () => {
++    const insert = {
++      plugin: 'Field Fixture',
++      vst3: '1beeb215',
++      version: '1.0.0',
++      params: { constructor: 6 },
++      param_paths: {},
++    } as PluginInsert;
++    expect(toPluginSpec(insert, 'lead', { transport: [], stateBlobs: [] }).params).toEqual([
++      { name: 'constructor', value: 6 },
++    ]);
++
++    writeInventory();
++    track(
++      [
++        'name: lead',
++        'inserts:',
++        '  - plugin: Field Fixture',
++        '    vst3: 1beeb215',
++        '    version: 1.0.0',
++        '    params:',
++        '      constructor: 6',
++        '    param_paths:',
++        '      toString: gain',
++        'inputs: []',
++        '',
++      ].join('\n'),
++    );
++    expect(inMemory().diagnostics.map((d) => [d.severity ?? 'error', d.message])).toEqual([
++      ['warning', '"Field Fixture" binds "toString" in param_paths:, but params: has no such key'],
++      ['error', '"Field Fixture" has no parameter "constructor"'],
++    ]);
++  });
++
++  it('warns, without failing the gate, on a Name#<id> the plugin names otherwise (decision 15)', () => {
++    writeInventory();
++    track(
++      'name: lead\ninserts:\n  - plugin: Field Fixture\n    vst3: 1beeb215\n    version: 1.0.0\n    params:\n      Verstärkung#3165055: 3\ninputs: []\n',
++    );
++    expect(onDisk().diagnostics).toEqual([
++      expect.objectContaining({
++        severity: 'warning',
++        message:
++          'param "Verstärkung#3165055": id 3165055 is named "Gain", not "Verstärkung" — ' +
++          'the render sets it by id (plugin-hosting.md decision 15)',
++      }),
++    ]);
++  });
++
++  it('warns on a param_paths: key that params: does not hold (decision 14)', () => {
++    track(
++      [
++        'name: lead',
++        'inserts:',
++        '  - plugin: Field Fixture',
++        '    vst3: 1beeb215',
++        '    version: 1.0.0',
++        '    params:',
++        '      Gain: 3',
++        '    param_paths:',
++        '      Trim#110628959: trim',
++        'inputs: []',
++        '',
++      ].join('\n'),
++    );
++    expect(onDisk().diagnostics).toEqual([
++      expect.objectContaining({
++        severity: 'warning',
++        message: '"Field Fixture" binds "Trim#110628959" in param_paths:, but params: has no such key',
++      }),
++    ]);
++  });
++
+   it('warns on version drift against the inventory without failing the gate (decision 9)', () => {
+     track(
+       'name: lead\ninserts:\n  - plugin: Field Fixture\n    vst3: 1beeb215\n    version: 0.9.0\ninputs: []\n',
+diff --git a/src/model/project.ts b/src/model/project.ts
+index e23bfffd..a500f62c 100644
+--- a/src/model/project.ts
++++ b/src/model/project.ts
+@@ -1235,6 +1235,12 @@ export function validateProject(project: LoadedProject): void {
+           }
+         }
+ 
++        for (const key of Object.keys(insert.param_paths ?? {})) {
++          if (!Object.hasOwn(insert.params ?? {}, key)) {
++            push(trackFile.path, `"${insert.plugin}" binds "${key}" in param_paths:, but params: has no such key`, 'warning');
++          }
++        }
++
+         if (validateInventory === null) validateInventory = readInventory(root);
+         const installed =
+           format !== undefined && validateInventory !== undefined
+@@ -1251,13 +1257,27 @@ export function validateProject(project: LoadedProject): void {
+           );
+         }
+         for (const key of Object.keys(insert.params ?? {})) {
++          const path = Object.hasOwn(insert.param_paths ?? {}, key) ? insert.param_paths![key] : undefined;
+           const hash = key.lastIndexOf('#');
+           const name = hash >= 0 ? key.slice(0, hash) : key;
+           const paramId = hash >= 0 ? key.slice(hash + 1) : undefined;
++          // A bound key is found by its id alone, and its name is never
++          // read (decision 14).
+           const matches = installed.params.filter((p) =>
+-            paramId !== undefined ? p.id === paramId : p.name === name,
++            paramId !== undefined ? p.id === paramId : path === undefined && p.name === name,
+           );
+-          if (matches.length === 0) {
++          if (path !== undefined) {
++            if (matches.length === 0) {
++              push(
++                trackFile.path,
++                `param "${key}" is bound to key path ${path}, which field-cli can't resolve, and ` +
++                  `"${insert.plugin}" has no parameter with its id — the render skips it ` +
++                  `(plugin-hosting.md decision 14)`,
++                'warning',
++              );
++              continue;
++            }
++          } else if (matches.length === 0) {
+             push(trackFile.path, `"${insert.plugin}" has no parameter "${key}"`);
+           } else if (matches.length > 1) {
+             push(
+@@ -1269,7 +1289,9 @@ export function validateProject(project: LoadedProject): void {
+           } else if (paramId !== undefined && matches[0]!.name !== name) {
+             push(
+               trackFile.path,
+-              `param "${key}": id ${paramId} is named "${matches[0]!.name}", not "${name}"`,
++              `param "${key}": id ${paramId} is named "${matches[0]!.name}", not "${name}" — ` +
++                `the render sets it by id (plugin-hosting.md decision 15)`,
++              'warning',
+             );
+           }
+           // Decision 3's split, enforced where the scan can judge it: a
+diff --git a/src/schema/effects.ts b/src/schema/effects.ts
+index 93fa4e7f..f07ee120 100644
+--- a/src/schema/effects.ts
++++ b/src/schema/effects.ts
+@@ -108,7 +108,8 @@ export type EffectInsert = z.infer<typeof effectInsertSchema>;
+ // `version:` and a nonzero `latency:`. `state:` is a short content hash
+ // resolving into shared/plugins/ by filename; `params:` is the plugin's
+ // own parameter names in its own natural units, spelled `Name#<id>`
+-// only where a plugin exposes duplicate display names.
++// where a plugin exposes duplicate display names and wherever the Field
++// app writes one, and a `#<id>` key picks its parameter by id alone.
+ export const pluginInsertSchema = z
+   .strictObject({
+     plugin: z.string().min(1),
+@@ -138,6 +139,13 @@ export const pluginInsertSchema = z
+     // ("4:1") — check enforces the split where a scan exists, and the
+     // render verifies by display round-trip (decision 3).
+     params: z.record(z.string(), z.union([z.number(), z.string().min(1)])).optional(),
++    // The Field app binds some `params:` keys to the Audio Unit
++    // parameter's key path, the identity Apple asks hosts to bind by,
++    // since an address can change between versions of a plugin. JUCE's
++    // v2 host can't reach key paths, so a bound key sets the parameter
++    // its `#<id>` names, and is skipped when the plugin has no such id
++    // (plugin-hosting.md decision 14).
++    param_paths: z.record(z.string(), z.string().min(1)).optional(),
+   })
+   .refine((entry) => entry.au === undefined || entry.vst3 === undefined, {
+     message: 'a plugin is pinned as `au:` or `vst3:`, never both',
+@@ -178,6 +186,7 @@ export const insertOrder: KeyOrder = {
+     'tail',
+     'state',
+     'params',
++    'param_paths',
+     'bands',
+     'normalize',
+     'gain_db',
