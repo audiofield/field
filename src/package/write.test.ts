@@ -547,7 +547,7 @@ describe('field song convert', () => {
     expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
   });
 
-  it('writes a MIDI record entry as a part holding it, with each take pinned in its takes file', async () => {
+  it("writes a MIDI record entry as a part holding it, and each take as the app's take of kind midi", async () => {
     writeFileSync(join(root, 'shared/instruments/pad.scd'), '(\nSynthDef(\\pad, { |freq = 440, gate = 1, out = 0| Out.ar(out, SinOsc.ar(freq) ! 2) });\n)\n');
     createTrack(root, 'creek', 'keys');
     trackFile('creek', 'keys', ['instrument: pad', 'inputs:', '  - record:']);
@@ -571,8 +571,24 @@ describe('field song convert', () => {
 
     convertSong(root, 'creek');
     const pkg = join(root, 'songs/creek.field');
-    // The takes file holds the take's pin, the package's only ledger for it.
-    expect(readFileSync(join(pkg, 'audio/keys/takes.yaml'), 'utf8')).toContain(`file: ${notes}\n    sha256: ${sha256}\n`);
+    // The take is the app's take of kind midi, its notes file pinned in its
+    // record, and the takes file still chooses it.
+    expect(readFileSync(join(pkg, `audio/${take}/audio.yaml`), 'utf8')).toBe(
+      [
+        'type: take',
+        'kind: midi',
+        `file: ../keys/${take}.notes.yaml`,
+        'track: keys',
+        'latency: 0',
+        'sources:',
+        '  - keys',
+        'recorded_at: 2026-10-10T10:00:00.000-04:00',
+        `sha256: ${sha256}`,
+        `bytes: ${Buffer.byteLength(text)}`,
+        '',
+      ].join('\n'),
+    );
+    expect(readFileSync(join(pkg, 'audio/keys/takes.yaml'), 'utf8')).toContain(`chosen: ${take}\n`);
     expect(readFileSync(join(pkg, 'tracks/keys/parts/keys.yaml'), 'utf8')).toContain('entry:\n  record: null\n');
     expect(tracks().get('keys')!.inputs).toEqual(before.get('keys')!.inputs);
     expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);

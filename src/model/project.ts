@@ -1687,21 +1687,6 @@ export async function verifyAssetHashes(project: LoadedProject): Promise<Diagnos
 // What a song's generated entries draw on, which a package keeps where
 // a song directory does: each generative entry's and record entry's takes,
 // by gen node name, a chosen MIDI take's notes, and the parts in notes/.
-// A song package keeps no ledger file, so a MIDI take pins in its own row
-// of its takes file, and each such row joins the song's ledger here, where
-// every check and lookup of a take's file finds it.
-function stitchPinnedTakes(song: LoadedSong): void {
-  if (song.package === undefined) return;
-  for (const takesFile of song.recordTakes.values()) {
-    for (const take of takesFile.data.takes) {
-      if (!('file' in take) || take.file === undefined || take.sha256 === undefined || take.bytes === undefined) continue;
-      if (song.assets === undefined) song.assets = { path: `${song.dir}/audio`, data: { assets: [] }, raw: '', order: assetsFileOrder };
-      if (song.assets.data.assets.some((a) => a.name === take.asset)) continue;
-      song.assets.data.assets.push({ name: take.asset, file: take.file, sha256: take.sha256, bytes: take.bytes });
-    }
-  }
-}
-
 function loadGenerated(project: LoadedProject, song: LoadedSong, dir: string): void {
   // Stitch each generative entry's takes in by gen node name. Two
   // entries minting one name is a collision diagnosed in the check
@@ -1719,7 +1704,6 @@ function loadGenerated(project: LoadedProject, song: LoadedSong, dir: string): v
       }
     }
   }
-  stitchPinnedTakes(song);
   // A chosen MIDI take's notes, through the ledger row that pins them.
   // A row that names nothing, or a file outside the project, is
   // validate's to diagnose, so neither is read here.

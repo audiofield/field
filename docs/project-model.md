@@ -295,11 +295,11 @@ Field keeps what only it has in keys and files the app reads past:
   and field-cli plays the same. With no take chosen, the takes stay in
   the package and no part places them, as the entry plays nothing.
 - A `record:` entry on a track with an instrument records MIDI, which
-  the app can't play, so it's a part holding the entry, as a render's is.
-  Its `audio/<name>/takes.yaml` stays, and each row carries its notes
-  file's `file`, `sha256`, and `bytes`: a package has no `assets.yaml`, so
-  that row is the take's pin, which the loader adds to the song's ledger.
-  `field build` bounces its voice render to `renders/`.
+  the app can't play yet, so it's a part holding the entry, as a render's
+  is, and `field build` bounces its voice render to `renders/`. Each take
+  is the app's own take, `audio/<take>/audio.yaml` of `type: take` and
+  `kind: midi`, naming its notes file and pinning it as an audio take's
+  record pins its WAV, and `audio/<name>/takes.yaml` still chooses.
 - A cable is a send insert at the end of the chain it taps, before
   the first insert for `pre` and after the last for `post`, with one
   receive for each lane that plays its track.
