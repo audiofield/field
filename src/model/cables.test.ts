@@ -58,11 +58,10 @@ const split = (diagnostics: { message: string; severity?: 'warning' }[]) => ({
   errors: diagnostics.filter((d) => d.severity === undefined).map((d) => d.message),
   warnings: diagnostics.filter((d) => d.severity === 'warning').map((d) => d.message),
 });
-// The song's diagnostics, read in memory from its track files.
-const messages = async () => {
-  const { errors, warnings } = split(compactSong(root, 'opener', { tracks }).project.diagnostics);
-  return { result: { ok: errors.length === 0 }, errors, warnings };
-};
+// The song's diagnostics, read in memory from its track files. Whether
+// they pass `field check` is the command's to say, which `checked` and
+// "warnings hold no gate" ask it.
+const messages = async () => split(compactSong(root, 'opener', { tracks }).project.diagnostics);
 // `field check` of the song, written as its package.
 const checked = async () => {
   save();
@@ -366,21 +365,22 @@ describe('cables end to end (field check)', () => {
     expect(result.ok).toBe(true);
   });
 
-  it('a dangling send warns without failing check (§19 decision 3)', async () => {
+  // A package can't hold a cable missing an end, so these read in memory;
+  // that a warning passes `field check` is "warnings hold no gate"'s.
+  it('a dangling send is a warning, not an error (§19 decision 3)', async () => {
     track('keys', ['sends:', '  verb:']);
     track('master', ['inputs:', '  - track: keys']);
-    const { result, errors, warnings } = await messages();
+    const { errors, warnings } = await messages();
     expect(errors).toEqual([]);
     expect(warnings.join()).toContain('send "verb" has no receive');
-    expect(result.ok).toBe(true);
   });
 
-  it('a dangling receive warns without failing check', async () => {
+  it('a dangling receive is a warning, not an error', async () => {
     track('space', ['inputs:', '  - receive: verb']);
     track('master', ['inputs:', '  - track: space']);
-    const { result, warnings } = await messages();
+    const { errors, warnings } = await messages();
+    expect(errors).toEqual([]);
     expect(warnings.join()).toContain('receive "verb" has no send');
-    expect(result.ok).toBe(true);
   });
 
   it('two sends under one label is an error naming both files', async () => {
@@ -388,9 +388,8 @@ describe('cables end to end (field check)', () => {
     track('pad', ['sends:', '  verb:']);
     track('space', ['inputs:', '  - receive: verb']);
     track('master', ['inputs:', '  - track: keys', '  - track: pad', '  - track: space']);
-    const { result, errors } = await messages();
+    const { errors } = await messages();
     expect(errors.join()).toContain('send "verb" is also declared in');
-    expect(result.ok).toBe(false);
   });
 
   it('a receive declared twice in one file says so, not "also declared in <this file>" (#125 review)', async () => {
@@ -420,9 +419,8 @@ describe('cables end to end (field check)', () => {
     track('space', ['inputs:', '  - receive: verb']);
     track('master', ['inputs:', '  - track: keys', '  - track: space']);
     track('bed', ['inputs:', '  - track: space', '    at: 3840']);
-    const { result, errors } = await messages();
+    const { errors } = await messages();
     expect(errors.join()).toContain('hears different arrivals');
-    expect(result.ok).toBe(false);
   });
 
   it('two receives under one label is an error', async () => {
@@ -783,6 +781,27 @@ describe('cables render (nested-tracks.md §19 chunk 4)', () => {
 });
 
 describe('warnings hold no gate', () => {
+  it('field check passes a package whose only diagnostics are warnings, and fails one with an error', async () => {
+    // keys plays in master and in verse, and its send feeds space from
+    // master's lane alone: a warning a package can hold.
+    track('keys', ['sends:', '  verb:']);
+    track('verse', ['inputs:', '  - track: keys']);
+    track('space', ['inputs:', '  - receive: verb']);
+    track('master', ['inputs:', '  - track: keys', '  - track: verse', '  - track: space']);
+    const dir = save();
+    rmSync(join(dir, 'tracks/space/receives', `${cableName('keys', 'verse', 'verb')}.yaml`));
+    const warned = await check(root);
+    expect(split(warned.diagnostics)).toEqual({ errors: [], warnings: [expect.stringContaining('sends from only some of the lanes that play its track')] });
+    expect(warned.ok).toBe(true);
+    // A receive placed displaced is an error a package holds.
+    track('master', ['inputs:', '  - track: keys', '  - track: space', '    at: 3840']);
+    delete tracks['verse'];
+    save({ allowErrors: true });
+    const failed = await check(root);
+    expect(split(failed.diagnostics).errors.join()).toContain('single unshifted pass');
+    expect(failed.ok).toBe(false);
+  });
+
   it('build proceeds under a warning and surfaces it (§19 chunk 4)', async () => {
     // A package can't hold a send with no receive, so the warning is one
     // it can: keys plays in master and in verse, and its send feeds space
