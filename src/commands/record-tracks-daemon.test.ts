@@ -9,11 +9,12 @@ import { AudiodClient, daemonBinary } from '../audiod/client.js';
 import { midiTakeLineSchema, midiTakeSchema, takeSchema, type AnyTake, type AudiodEvent } from '../audiod/protocol.js';
 import { compileSession } from '../graph/live.js';
 import { check } from './check.js';
-import { scaffoldSong, createTrack } from './create.js';
+import { createSong } from './create.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
 import { recordTake } from './record.js';
 import { loadProject } from '../model/project.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 import { removeTempProject } from '../testing/temp.js';
 import { transportStatusLines } from './transport.js';
 
@@ -232,15 +233,12 @@ describe.skipIf(!binary)('several armed tracks through the daemon', () => {
     // A live session as the bed, as the punch-out tests use: a file bed's
     // reported position runs a few samples ahead of what it delivered.
     init({ dir: root, name: 'tracks' });
-    scaffoldSong(root, 'creek');
+    createSong(root, 'creek');
     const src = join(root, '..', `field-tracks-bed-${process.pid}.wav`);
     writeWavFloat32(src, 48000, [new Float32Array(48000 * 5)]);
     await importAsset(root, 'creek', src, 'bed');
     rmSync(src);
-    writeFileSync(
-      join(root, 'songs/creek/tracks/master.yaml'),
-      ['name: master', 'inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0', ''].join('\n'),
-    );
+    writeCompactSong(root, 'creek', { tracks: { bed: ['inputs:', '  - audio: bed', '    anchor: absolute', '    at: 0'] } });
     const daemon = await connect();
     await daemon.session((await compileSession(root, 'creek')).session);
     await armUntilListed(
@@ -299,20 +297,21 @@ describe.skipIf(!binary)('several armed tracks through the daemon', () => {
     process.env['FIELD_AUDIOD_NULL'] = '1';
     try {
       init({ dir: root, name: 'tracks' });
-      scaffoldSong(root, 'creek');
+      createSong(root, 'creek');
       const src = join(root, '..', `field-tracks-tone-${process.pid}.wav`);
       writeWavFloat32(src, 48000, [new Float32Array(48000 * 6).fill(0.1)]);
       await importAsset(root, 'creek', src, 'tone');
       rmSync(src);
-      createTrack(root, 'creek', 'vox');
-      createTrack(root, 'creek', 'keys');
       writeFileSync(join(root, 'shared/instruments/pad.scd'), '// a voice\n');
-      writeFileSync(join(root, 'songs/creek/tracks/vox.yaml'), 'name: vox\ninputs:\n  - record:\n');
-      writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), 'name: keys\ninstrument: pad\ninputs:\n  - record:\n');
-      writeFileSync(
-        join(root, 'songs/creek/tracks/master.yaml'),
-        ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
-      );
+      // A package's audio track records with no entry, and its MIDI track
+      // into the part that holds its record entry.
+      writeCompactSong(root, 'creek', {
+        tracks: {
+          bed: ['inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0'],
+          vox: ['inputs: []'],
+          keys: ['instrument: pad', 'inputs:', '  - record:'],
+        },
+      });
       // The source must be in the daemon's list before field record arms.
       const daemon = await connect();
       await armUntilListed(daemon, [{ track: '//songs/creek/track:keys', kind: 'midi' }], source);
@@ -352,12 +351,18 @@ describe.skipIf(!binary)('several armed tracks through the daemon', () => {
       );
       expect(lines[0]).toMatch(new RegExp(`^armed {3}vox: null input 1, keys: MIDI from .*${source}.* {2}\\(48000 Hz, latency in 0 / out 0 samples\\)$`));
       expect(lines.some((line) => / vox (silent|▮).* · keys \d+ events? /.test(line))).toBe(true);
-      expect(takes.map((t) => t.landed.file)).toEqual([
-        `audio/vox/${takes[0]!.take.id}.wav`,
-        `audio/keys/${takes[1]!.take.id}.notes.yaml`,
-      ]);
+      // The audio take is the app's take in audio/<take>/; the MIDI take's
+      // notes sit in its record entry's folder, its record naming them.
+      const [vox, midi] = takes.map((t) => t.take.id);
+      expect(takes.map((t) => t.landed.file)).toEqual([`audio/${vox}/${vox}.wav`, `audio/keys/${midi}.notes.yaml`]);
       expect(takes[1]!.landed.row.started_at_samples).toBe(takes[0]!.landed.row.started_at_samples);
-      expect(readFileSync(join(root, 'songs/creek', takes[1]!.landed.file), 'utf8')).toMatch(
+      const pkg = join(root, 'songs/creek.field');
+      expect(existsSync(join(pkg, `tracks/vox/parts/${vox}.yaml`))).toBe(true);
+      expect(readFileSync(join(pkg, `audio/${midi}/audio.yaml`), 'utf8')).toMatch(
+        new RegExp(`^type: take\\nkind: midi\\nfile: \\.\\./keys/${midi}\\.notes\\.yaml\\ntrack: keys\\n`),
+      );
+      expect(readFileSync(join(pkg, 'audio/keys/takes.yaml'), 'utf8')).toContain(`chosen: ${midi}\n`);
+      expect(readFileSync(join(pkg, takes[1]!.landed.file), 'utf8')).toMatch(
         new RegExp(`note: ${NOTE}, velocity: 77, channel: 16`),
       );
       expect((await check(root)).diagnostics).toEqual([]);

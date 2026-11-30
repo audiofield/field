@@ -160,12 +160,13 @@ export function songNameOfDir(dirName: string): string {
 // The directory that holds the song <name>, a session package's where one
 // exists, for commands that write into a song they were given by name.
 // When both directories exist, neither is the song: a command that wrote
-// into one would have read its recipe from whichever loaded first.
+// into one would have read its recipe from whichever loaded first. Once
+// old-layout songs are refused, the package is the song.
 export function songDirOf(root: string, name: string): string {
   const plain = join(root, 'songs', name);
   const session = join(root, 'songs', `${name}${SESSION_EXTENSION}`);
   if (!isDirectory(session)) return plain;
-  if (isDirectory(plain)) {
+  if (isDirectory(plain) && !oldLayoutSongs.refused) {
     throw new Error(ambiguousSong(name, [projectPath(root, plain), projectPath(root, session)]));
   }
   return session;
@@ -427,6 +428,15 @@ export function committedFileResolver(
   };
 }
 
+// A song left in field-cli's old one-file-per-track layout, songs/<name>/
+// beside or instead of its package, is a song field-cli no longer reads
+// (song-packages.md §9.16): with `refused` set, loading reports it as an
+// error naming the directory and reads nothing from it, and the package
+// is the song even where both exist. It's off by default only while the
+// tests still write songs in the old layout; a test sets it to check the
+// error, and the layer that deletes the old loader removes the switch.
+export const oldLayoutSongs = { refused: false };
+
 // A file's text as it would be, for one load: `field ui` asks whether an
 // edit leaves the project valid before it writes the edit, so the file
 // on disk never holds a state the loader refuses. Set only for the
@@ -458,6 +468,14 @@ function loadProjectFiles(root: string): LoadedProject {
   for (const dir of songDirs) {
     const source = diskSource(dir);
     const version = packageVersion(dir);
+    if (oldLayoutSongs.refused && version === undefined && !dir.endsWith(SESSION_EXTENSION)) {
+      const path = projectPath(project.root, dir);
+      project.diagnostics.push({
+        file: path,
+        message: `is a song in field-cli's old one-file-per-track layout, which field-cli no longer reads — keep the song as a package, ${path}${SESSION_EXTENSION}/, or remove the directory`,
+      });
+      continue;
+    }
     const fill = version !== undefined ? packageFill(dir, version) : compactFill(source);
     readSong(project, emptySong(project, dir), fill, source);
   }
@@ -559,15 +577,15 @@ export function allFiles(project: LoadedProject): LoadedFile<unknown>[] {
   const files: (LoadedFile<unknown> | undefined)[] = [
     project.manifest,
     project.shared,
-    // A package's files are read from the package, not written by Field,
-    // so they have no canonical form of Field's to keep.
-    ...project.songs.filter((s) => s.package === undefined).flatMap((s): (LoadedFile<unknown> | undefined)[] => [
-      s.song,
-      s.assets,
-      s.markers,
+    // A package's own files are the app's, read into these shapes with no
+    // text of their own, so only the files field-cli keeps in it have a
+    // canonical form of field-cli's: its takes and variants files and
+    // its parts in notes/ (song-packages.md §9.16).
+    ...project.songs.flatMap((s): (LoadedFile<unknown> | undefined)[] => [
+      ...(s.package === undefined ? [s.song, s.assets, s.markers] : []),
       ...s.genTakes.values(),
       ...s.recordTakes.values(),
-      ...s.tracks,
+      ...(s.package === undefined ? s.tracks : []),
       ...s.parts.values(),
     ]),
   ];

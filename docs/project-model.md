@@ -372,25 +372,43 @@ stays as it was:
 - **`field insert`** writes the insert's own file, with a `position`
   between its neighbours'.
 
-- **`field record`** arms a track of a package with no `record:`
+- **`field record`** arms an audio track of a package with no `record:`
   entry, as the app records on any track, but not the output, whose
-  parts the app doesn't play, and not a track with an `instrument`,
-  since a package can't hold a MIDI take yet. Both refuse before
-  anything is captured. It lands each audio take as the app does: its file
-  and its record, with its pin and where it started, in
-  `audio/<take>/`, then a comp that places the whole file, then a part
-  raised above every other part on the track, so the newest take plays
-  on top where it sounds. Audio heard before the song's start doesn't
-  play, so its part begins at the song's start. A MIDI take is refused
-  until a package can hold one.
+  parts the app doesn't play, which it refuses before anything is
+  captured. It lands each audio take as the app does: its file and its
+  record, with its pin and where it started, in `audio/<take>/`, then a
+  comp that places the whole file, then a part raised above every other
+  part on the track, so the newest take plays on top where it sounds.
+  The record also keeps the take's `musical_position`, `monitoring`, and
+  `console_preset`, as the package writer keeps them. Audio heard before
+  the song's start doesn't play, so its part begins at the song's start.
+- **`field record`** arms a track with an `instrument` for MIDI and
+  lands each take into its record entry, a part holding the entry. A
+  track with none records into one named for the track, which the first
+  take writes as the package writer writes a `record:` entry: a part
+  with no `comp`, placed where the entry places itself. The take's notes
+  go in the entry's folder, `audio/<entry>/<take>.notes.yaml`, with a
+  row in its `takes.yaml` that chooses it, and its record is the app's
+  take of `kind: midi` in `audio/<take>/audio.yaml`, naming the notes
+  file and pinning it with `sha256` and `bytes` where the old layout's
+  ledger pinned it (song-packages.md §9.16).
 
 - **`field generate`** writes a generation's takes in
   `audio/<name>/`, as in a song directory. A new request makes a track
   with a lane at the end of the output's, whose one part holds the
   `generative:` entry, at the song's start.
 - **`field choose`** picks a generation's take in its
-  `variants.yaml`. A record entry's take can't be chosen in a package,
-  since a package can't hold a `record:` entry yet.
+  `variants.yaml`, and a MIDI record entry's take in its `takes.yaml`.
+  For an audio track, `<song>/<track>` names the track, and the take
+  must be one recorded on it. A comp on the track that holds the take
+  and picks among its takes, as a converted record entry's does, has
+  each pick moved onto the take, keeping the comp and its other takes. A
+  take `field record` landed is a comp of its own with no pick. Either
+  way, the parts that place the take are raised above the track's other
+  parts where any is above them, such as a take recorded since, so the
+  take plays on top.
+- **`field plugins pin`**, and the first `field check` after a scan,
+  pin a hosted insert in its own file under `tracks/<track>/inserts/`.
 
 - **`field ui`** edits a package's mix in the files the Field app
   keeps it in: a lane's level, pan, and mute in its parent's
@@ -429,7 +447,18 @@ stays as it was:
   or generated, on a track at another rate than the session's. It doesn't split a
   `generative:` or `record:` entry, whose takes go by its name.
 
-`field fmt` leaves a package's files alone.
+`field fmt` and `field check` hold the files field-cli keeps in a
+package to its canonical form: its parts in `notes/`, and each
+`takes.yaml` and `variants.yaml` under `audio/`. They leave the app's
+own files alone.
+
+While the tests still write songs in the one-file-per-track layout,
+field-cli loads a song in it. A switch, `oldLayoutSongs.refused` in
+`src/model/project.ts`, makes such a song, `songs/<name>/` without the
+`.field` extension, a `field check` error that names its directory, and
+reads nothing from it, so the package is the song even beside it. The
+switch is off by default and set only by tests until the old layout's
+loader goes (song-packages.md §9.16).
 
 ## Tracks
 
@@ -625,6 +654,13 @@ A recorded take is the generative pattern with a person where the model
 was ([projects/recording/readme.md](projects/recording/readme.md) §1):
 a `record:` entry in a track file asks for a performance, and the takes
 beside the audio say which performances exist and which one plays.
+
+This section describes the one-file-per-track layout. In a song package
+an audio track records with no entry, and its takes are the app's. A
+MIDI track keeps the entry and its `takes.yaml` as described here, with
+the entry in a part that holds it and each take pinned in its own
+`audio/<take>/audio.yaml` instead of the ledger (see
+[Song packages](#song-packages)).
 
 ### The entry
 

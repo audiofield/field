@@ -1,12 +1,14 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
 import { readWav, readWavHeader, writeWavFloat32 } from '../audio/wav.js';
 import { AudiodClient, daemonBinary } from '../audiod/client.js';
 import type { AudiodEvent } from '../audiod/protocol.js';
+import { sha256FileSync } from '../hash.js';
 import { loadProject } from '../model/project.js';
-import { scaffoldSong, createTrack } from './create.js';
+import { createSong } from './create.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
 import { buildLabels } from './build.js';
@@ -14,6 +16,7 @@ import { compileSession } from '../graph/live.js';
 import { describeTake, meterLine, recordTake, resolveRecordTarget } from './record.js';
 import { transportCommand, transportStatusLines } from './transport.js';
 import { check } from './check.js';
+import { writeCompactSong } from '../testing/compact-song.js';
 import { removeTempProject } from '../testing/temp.js';
 
 // The input side (recording.md chunk 1) against the real daemon in
@@ -101,7 +104,7 @@ describe.skipIf(!binary)('recording through the daemon', () => {
     process.env['FIELD_AUDIOD_NULL'] = '1';
     root = mkdtempSync(join(tmpdir(), 'field-record-'));
     init({ dir: root, name: 'takes' });
-    scaffoldSong(root, 'creek'); // 120 bpm 4/4: one beat = 24000 samples
+    createSong(root, 'creek'); // 120 bpm 4/4: one beat = 24000 samples
   });
 
   afterEach(async () => {
@@ -121,7 +124,13 @@ describe.skipIf(!binary)('recording through the daemon', () => {
     writeWavFloat32(src, NULL_RATE, [new Float32Array(samples).fill(0.1)]);
     await importAsset(root, 'creek', src, name);
     rmSync(src);
-    return join(root, 'songs/creek/audio', name, `${name}.wav`);
+    return join(root, 'songs/creek.field/audio', name, `${name}.wav`);
+  }
+
+  // The imported tone on a track of its own from zero, as a package plays
+  // audio the output would otherwise hold.
+  function toneTrack(): string[] {
+    return ['inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0'];
   }
 
   it('advertises the feature, lists no inputs in null mode, and starts idle', async () => {
@@ -371,12 +380,10 @@ describe.skipIf(!binary)('recording through the daemon', () => {
 
   it('field record: arms, loads the song as the bed, blocks, stops on ctrl-c, and lands the take', { timeout: 30_000 }, async () => {
     await importTone('tone', NULL_RATE * 6);
-    createTrack(root, 'creek', 'lead-vocal');
-    writeFileSync(
-      join(root, 'songs/creek/tracks/master.yaml'),
-      ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'),
-    );
-    let project = loadProject(root);
+    // A package's track records with no entry to say so; the output
+    // places the bed's track and lead-vocal, both at zero.
+    writeCompactSong(root, 'creek', { tracks: { bed: toneTrack(), 'lead-vocal': ['inputs: []'] } });
+    const project = loadProject(root);
     expect(resolveRecordTarget(root, 'creek/track:lead-vocal')).toEqual({
       label: '//songs/creek/track:lead-vocal',
       track: 'lead-vocal',
@@ -384,20 +391,12 @@ describe.skipIf(!binary)('recording through the daemon', () => {
     });
     expect(() => resolveRecordTarget(root, 'creek/asset:tone')).toThrow('is a asset');
     expect(() => resolveRecordTarget(root, 'creek/track:all')).toThrow('one track');
-    // No `record:` entry, no take: refused before the daemon is touched.
-    await expect(recordTake(root, project, 'creek/track:lead-vocal', {}, {})).rejects.toThrow(
-      'lead-vocal has no `record:` entry',
+    // The output, which a package doesn't record on, is refused before
+    // the daemon is touched.
+    await expect(recordTake(root, project, 'creek/track:master', {}, {})).rejects.toThrow(
+      "the output, master, doesn't record in a song package",
     );
-    writeFileSync(
-      join(root, 'songs/creek/tracks/lead-vocal.yaml'),
-      ['name: lead-vocal', 'inputs:', '  - record:', ''].join('\n'),
-    );
-    project = loadProject(root);
-    // Takeless is a warning, not a gate (recording.md §4).
-    const before = await check(root);
-    expect(before.diagnostics.map((d) => `${d.severity ?? 'error'}: ${d.message}`)).toEqual([
-      'warning: input 1 ("record") has no takes yet — field record creek/track:lead-vocal',
-    ]);
+    expect((await check(root)).diagnostics).toEqual([]);
 
     const lines: string[] = [];
     const positions: string[] = [];
@@ -429,18 +428,18 @@ describe.skipIf(!binary)('recording through the daemon', () => {
     expect(take.song).toBe('creek');
     expect(take.started_at_samples).toBeGreaterThanOrEqual(24000);
 
-    // Landed (recording.md §3): the bytes under the record node's
-    // directory and in the ledger, the row beside them, the transaction
-    // gone, the take chosen. lead-vocal is not placed in main, so its
-    // timeline is the song's from zero and the row's start is the
+    // Landed as the app's take (song-packages.md §9.4): the bytes and the
+    // record that pins them in audio/<take>/, a comp, and a part on top of
+    // the track, and the transaction gone. The output places lead-vocal at
+    // zero, so its timeline is the song's and the row's start is the
     // daemon's.
     expect(landed).toMatchObject({
       song: 'creek',
       track: 'lead-vocal',
       node: 'lead-vocal',
       asset: take.id,
-      file: `audio/lead-vocal/${take.id}.wav`,
-      placements: 0,
+      file: `audio/${take.id}/${take.id}.wav`,
+      placements: 1,
       placedAt: take.started_at_samples,
     });
     expect(landed.row).toMatchObject({
@@ -455,25 +454,47 @@ describe.skipIf(!binary)('recording through the daemon', () => {
       recorded_at: take.started_wall,
     });
     expect(existsSync(join(root, take.file))).toBe(false); // the transaction went
-    expect(existsSync(join(root, 'songs/creek', landed.file))).toBe(true);
-    assertGapless(readWav(join(root, 'songs/creek', landed.file)).channels[0]!);
-    const takesYaml = readFileSync(join(root, 'songs/creek/audio/lead-vocal/takes.yaml'), 'utf8');
-    expect(takesYaml).toContain(`record: lead-vocal\nchosen: ${take.id}\ntakes:\n  - asset: ${take.id}\n`);
-    expect(readFileSync(join(root, 'songs/creek/assets.yaml'), 'utf8')).toContain(
-      `  - name: ${take.id}\n    file: audio/lead-vocal/${take.id}.wav\n`,
-    );
+    const pkg = join(root, 'songs/creek.field');
+    expect(existsSync(join(pkg, landed.file))).toBe(true);
+    assertGapless(readWav(join(pkg, landed.file)).channels[0]!);
+    // Its record pins the bytes and keeps how it was heard.
+    expect(parse(readFileSync(join(pkg, `audio/${take.id}/audio.yaml`), 'utf8'))).toMatchObject({
+      type: 'take',
+      file: `${take.id}.wav`,
+      track: 'lead-vocal',
+      latency: 0,
+      device: 'null',
+      input: 1,
+      musical_position: [1, 2],
+      monitoring: 'apollo-direct',
+      console_preset: 'vocal-tracking',
+      recorded_at: take.started_wall,
+      sha256: sha256FileSync(join(pkg, landed.file)),
+      frames: take.frames,
+    });
+    expect(existsSync(join(pkg, `comps/${take.id}.yaml`))).toBe(true);
+    expect(existsSync(join(pkg, `tracks/lead-vocal/parts/${take.id}.yaml`))).toBe(true);
+    // The track plays it where it was taken.
+    const vocal = loadProject(root).songs[0]!.tracks.find((t) => t.data.name === 'lead-vocal')!.data.inputs;
+    expect(vocal).toEqual([expect.objectContaining({ audio: take.id, at: take.started_at_samples, duration: take.frames })]);
     const after = await check(root);
     expect(after.diagnostics).toEqual([]);
 
     // And it builds in place: the stem is silence up to the take's
-    // start and the take from there — the sawtooth, gapless.
+    // start and the take from there — the sawtooth, gapless, sample for
+    // sample the take's own, inside the 5 ms fade the app plays at a
+    // part's edges.
     const built = (await buildLabels(root, ['creek/track:lead-vocal'])).find(
       (o) => o.label === '//songs/creek/track:lead-vocal',
     )!;
     const stem = readWav(built.outputPath!).channels[0]!;
-    expect(stem.length).toBe(take.started_at_samples! + take.frames!);
-    expect(stem.subarray(0, take.started_at_samples!).every((s) => s === 0)).toBe(true);
-    assertGapless(stem.subarray(take.started_at_samples!));
+    const start = take.started_at_samples!;
+    expect(stem.length).toBe(start + take.frames!);
+    expect(stem.subarray(0, start).every((s) => s === 0)).toBe(true);
+    const fade = 0.005 * NULL_RATE;
+    const played = stem.subarray(start + fade, start + take.frames! - fade);
+    expect(played).toEqual(readWav(join(pkg, landed.file)).channels[0]!.subarray(fade, take.frames! - fade));
+    assertGapless(played);
 
     // Ctrl-c stopped the transport and released the input.
     const client = await AudiodClient.connect(root, { spawnIfNeeded: false });
@@ -488,12 +509,7 @@ describe.skipIf(!binary)('recording through the daemon', () => {
     { timeout: 30_000 },
     async () => {
       await importTone('tone', NULL_RATE * 6);
-      createTrack(root, 'creek', 'lead-vocal');
-      writeFileSync(
-        join(root, 'songs/creek/tracks/master.yaml'),
-        ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', '  - track: lead-vocal', ''].join('\n'),
-      );
-      writeFileSync(join(root, 'songs/creek/tracks/lead-vocal.yaml'), ['name: lead-vocal', 'inputs:', '  - record:', ''].join('\n'));
+      writeCompactSong(root, 'creek', { tracks: { bed: toneTrack(), 'lead-vocal': ['inputs: []'] } });
       const project = loadProject(root);
       const lines: string[] = [];
       let interrupted = false;
@@ -535,7 +551,7 @@ describe.skipIf(!binary)('recording through the daemon', () => {
       // The take is the dry input, and its row says how it was heard.
       const { take, landed } = takes[0]!;
       expect(landed.row).toMatchObject({ monitoring: 'host', input: 1 });
-      assertGapless(readWav(join(root, 'songs/creek', landed.file)).channels[0]!);
+      assertGapless(readWav(join(root, 'songs/creek.field', landed.file)).channels[0]!);
       expect(take.complete).toBe(true);
       // Disarmed, the song is loaded again without the input.
       const after = await watcher.status();
@@ -547,21 +563,21 @@ describe.skipIf(!binary)('recording through the daemon', () => {
 
   it('field record --monitoring host refuses a track the solo or the arrangement keeps from main, before arming', { timeout: 15_000 }, async () => {
     await importTone('tone', NULL_RATE * 2);
-    createTrack(root, 'creek', 'bed');
-    createTrack(root, 'creek', 'lead-vocal');
-    writeFileSync(join(root, 'songs/creek/tracks/bed.yaml'), ['name: bed', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', ''].join('\n'));
-    writeFileSync(join(root, 'songs/creek/tracks/lead-vocal.yaml'), ['name: lead-vocal', 'inputs:', '  - record:', ''].join('\n'));
+    const tracks = { bed: toneTrack(), 'lead-vocal': ['inputs: []'] };
     const client = await AudiodClient.connect(root);
     try {
       // Placed in main, but another terminal solos the bed.
-      writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), ['name: master', 'inputs:', '  - track: bed', '  - track: lead-vocal', ''].join('\n'));
+      writeCompactSong(root, 'creek', { tracks: { ...tracks, master: ['inputs:', '  - track: bed', '  - track: lead-vocal'] } });
       await client.session((await compileSession(root, 'creek', { solo: 'bed' })).session);
       await expect(recordTake(root, loadProject(root), 'creek/track:lead-vocal', { monitoring: 'host' }, {})).rejects.toThrow(
         /^host monitoring cannot play the input through creek: .*lead-vocal/,
       );
       expect((await client.status()).record?.state).toBe('idle');
-      // Not placed in main at all.
-      writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), ['name: master', 'inputs:', '  - track: bed', ''].join('\n'));
+      // Kept from main by its lane's mute: a package plays every track it
+      // holds, so a track main doesn't hear is one whose lane is muted.
+      writeCompactSong(root, 'creek', {
+        tracks: { ...tracks, master: ['inputs:', '  - track: bed', '  - track: lead-vocal', '    mute: true'] },
+      });
       await client.session((await compileSession(root, 'creek')).session);
       await expect(recordTake(root, loadProject(root), 'creek/track:lead-vocal', { monitoring: 'host' }, {})).rejects.toThrow(
         /^host monitoring cannot play the input through creek: .*lead-vocal/,
@@ -574,13 +590,8 @@ describe.skipIf(!binary)('recording through the daemon', () => {
 
   it('a song another terminal loads during a monitored take plays on after it', { timeout: 30_000 }, async () => {
     await importTone('tone', NULL_RATE * 6);
-    scaffoldSong(root, 'tall-grass');
-    createTrack(root, 'creek', 'lead-vocal');
-    writeFileSync(
-      join(root, 'songs/creek/tracks/master.yaml'),
-      ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', '  - track: lead-vocal', ''].join('\n'),
-    );
-    writeFileSync(join(root, 'songs/creek/tracks/lead-vocal.yaml'), ['name: lead-vocal', 'inputs:', '  - record:', ''].join('\n'));
+    createSong(root, 'tall-grass');
+    writeCompactSong(root, 'creek', { tracks: { bed: toneTrack(), 'lead-vocal': ['inputs: []'] } });
     let interrupted = false;
     const recording = recordTake(root, loadProject(root), 'creek/track:lead-vocal', { input: 1, monitoring: 'host' }, {
       interrupted: () => interrupted,
@@ -597,12 +608,7 @@ describe.skipIf(!binary)('recording through the daemon', () => {
 
   it("a monitored field record refused under another terminal's take leaves that take's bed and loop alone", { timeout: 20_000 }, async () => {
     await importTone('tone', NULL_RATE * 6);
-    createTrack(root, 'creek', 'lead-vocal');
-    writeFileSync(
-      join(root, 'songs/creek/tracks/master.yaml'),
-      ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', '  - track: lead-vocal', ''].join('\n'),
-    );
-    writeFileSync(join(root, 'songs/creek/tracks/lead-vocal.yaml'), ['name: lead-vocal', 'inputs:', '  - record:', ''].join('\n'));
+    writeCompactSong(root, 'creek', { tracks: { bed: toneTrack(), 'lead-vocal': ['inputs: []'] } });
     const other = await AudiodClient.connect(root);
     try {
       // Another terminal loops a take over the song's first beat.
@@ -627,8 +633,7 @@ describe.skipIf(!binary)('recording through the daemon', () => {
 
   it('field record --monitoring host refuses a file bed before arming', { timeout: 15_000 }, async () => {
     const tone = await importTone('tone', NULL_RATE * 2);
-    createTrack(root, 'creek', 'lead-vocal');
-    writeFileSync(join(root, 'songs/creek/tracks/lead-vocal.yaml'), ['name: lead-vocal', 'inputs:', '  - record:', ''].join('\n'));
+    writeCompactSong(root, 'creek', { tracks: { 'lead-vocal': ['inputs: []'] } });
     const client = await AudiodClient.connect(root);
     await client.load(tone);
     await expect(recordTake(root, loadProject(root), 'creek/track:lead-vocal', { monitoring: 'host' }, {})).rejects.toThrow(
@@ -640,12 +645,9 @@ describe.skipIf(!binary)('recording through the daemon', () => {
 
   it('a stop from another terminal finalizes the take the blocking side is waiting on', { timeout: 20_000 }, async () => {
     await importTone('tone', NULL_RATE * 20);
-    writeFileSync(
-      join(root, 'songs/creek/tracks/master.yaml'),
-      ['name: master', 'inputs:', '  - audio: tone', '    anchor: absolute', '    at: 0', '  - record:', ''].join('\n'),
-    );
+    writeCompactSong(root, 'creek', { tracks: { bed: toneTrack(), vox: ['inputs: []'] } });
     const project = loadProject(root);
-    const recording = recordTake(root, project, 'creek/track:master', {}, {});
+    const recording = recordTake(root, project, 'creek/track:vox', {}, {});
 
     await waitFor(
       async () => {
@@ -660,14 +662,14 @@ describe.skipIf(!binary)('recording through the daemon', () => {
     );
     const lines = await transportStatusLines(root, project);
     expect(lines.find((l) => l.startsWith('recording: '))).toMatch(
-      /^recording: take-\S+ \(\d+ frames\) on null input 1 → \/\/songs\/creek\/track:master$/,
+      /^recording: take-\S+ \(\d+ frames\) on null input 1 → \/\/songs\/creek\/track:vox$/,
     );
     await transportCommand(root, 'stop');
     const { takes } = await recording; // the take event reached the blocking side
     const { take, landed } = takes[0]!;
     expect(take.complete).toBe(true);
     expect(take.frames).toBeGreaterThan(0);
-    expect(landed.node).toBe('master');
-    expect(landed.placements).toBe(1); // the output track is its own one placement, at zero
+    expect(landed.node).toBe('vox');
+    expect(landed.placements).toBe(1); // the output places vox once, at zero
   });
 });

@@ -1,11 +1,11 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { isScalar, parseDocument, type Document } from 'yaml';
+import { isMap, isScalar, isSeq, parseDocument, type Document } from 'yaml';
 import { SONG_OUTPUT_NAME } from '../labels.js';
 import type { WavHeader } from '../audio/wav.js';
 import type { Insert } from '../schema/index.js';
 import { packageVersion } from './read.js';
-import { importRecordText, insertRecordText, yamlText } from './write.js';
+import { documentText, importRecordText, insertRecordText, yamlText } from './write.js';
 
 // The edits Field makes to a song package in place (song-packages.md
 // §9.4 step 3), each writing the few files it changes and nothing else,
@@ -166,16 +166,111 @@ export function writePackageTake(
   mkdirSync(join(songDir, 'comps'), { recursive: true });
   writeFileSync(join(songDir, 'comps', `${take.id}.yaml`), yamlText(take.comp));
   const parts = join(songDir, 'tracks', track, 'parts');
-  const highest = Math.max(
-    -Infinity,
-    ...(existsSync(parts) ? readdirSync(parts) : [])
-      .filter((f) => f.endsWith('.yaml') && !f.startsWith('.'))
-      .map((f) => Date.parse(String((readMap(join(parts, f))['raised'] as Record<string, unknown> | undefined)?.['at'])))
-      .filter((ms) => Number.isFinite(ms)),
-  );
-  const raised = new Date(Math.max(now.getTime(), highest + 1)).toISOString();
+  const raised = new Date(Math.max(now.getTime(), highestRaised(parts) + 1)).toISOString();
   mkdirSync(parts, { recursive: true });
   writeFileSync(join(parts, `${take.id}.yaml`), yamlText({ ...take.part, raised: { at: raised, device: 'field' } }));
+}
+
+const yamlEntries = (dir: string): string[] =>
+  existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.yaml') && !f.startsWith('.')).sort() : [];
+
+const raisedAt = (part: Record<string, unknown>): number =>
+  Date.parse(String((part['raised'] as Record<string, unknown> | undefined)?.['at']));
+
+// The latest time a part in `parts` was raised, in milliseconds.
+function highestRaised(parts: string): number {
+  return Math.max(-Infinity, ...yamlEntries(parts).map((f) => raisedAt(readMap(join(parts, f)))).filter((ms) => Number.isFinite(ms)));
+}
+
+// `field choose` among an audio track's takes in a song package
+// (song-packages.md §9.16). The app keeps a lane's takes in a comp whose
+// picks say which take plays where, so choosing a take moves each pick of
+// a comp that holds it onto it, and the comp keeps its takes and its
+// ranges. A take that `field record` landed is a comp of its own, with no
+// pick to move. Either way, the parts that place the take are raised
+// above the track's other parts where any is above them, as the app plays
+// the part on top where parts meet. Returns the take that played on top
+// before, and the song-relative files it changed.
+export function choosePackageTake(
+  songDir: string,
+  track: string,
+  take: string,
+  now: Date = new Date(),
+): { previous?: string | undefined; files: string[] } {
+  const takes = (existsSync(join(songDir, 'audio')) ? readdirSync(join(songDir, 'audio')) : []).filter((id) => {
+    const record = readMap(join(songDir, 'audio', id, 'audio.yaml'));
+    return record['type'] === 'take' && record['kind'] !== 'midi' && record['track'] === track;
+  });
+  if (!takes.includes(take)) {
+    throw new Error(
+      takes.length === 0
+        ? `${track} has no takes yet`
+        : `no take "${take}" on ${track} — the takes are: ${takes.sort().join(', ')}`,
+    );
+  }
+  const folder = trackFolder(songDir, track);
+  const parts = join(folder, 'parts');
+  const rel = (abs: string) => abs.slice(songDir.length + 1).split('\\').join('/');
+  const compOf = (part: Record<string, unknown>) =>
+    typeof part['comp'] === 'string' ? join(songDir, 'comps', `${part['comp']}.yaml`) : undefined;
+  const holds = (comp: Record<string, unknown>) =>
+    Array.isArray(comp['inputs']) && comp['inputs'].some((i) => (i as Record<string, unknown> | null)?.['audio'] === take);
+
+  // The parts that place a comp, in the order the app stacks them: by
+  // when each was raised, then its device, then its id, the last on top.
+  const placed = yamlEntries(parts)
+    .map((file) => {
+      const part = readMap(join(parts, file));
+      const raised = (part['raised'] as Record<string, unknown> | undefined) ?? {};
+      const at = raisedAt(part);
+      const device = typeof raised['device'] === 'string' ? raised['device'] : '';
+      return { file, comp: compOf(part), key: [Number.isFinite(at) ? at : -Infinity, device, file.slice(0, -'.yaml'.length)] as const };
+    })
+    .filter((p) => p.comp !== undefined && existsSync(p.comp))
+    .sort((a, b) => {
+      for (let i = 0; i < 3; i++) if (a.key[i] !== b.key[i]) return a.key[i]! < b.key[i]! ? -1 : 1;
+      return 0;
+    });
+  const chosen = placed.filter((p) => holds(readMap(p.comp!)));
+  if (chosen.length === 0) throw new Error(`no part on ${track} plays a comp holding "${take}"`);
+
+  // The take on top before: the pick of the comp the highest part places,
+  // or that comp's first take where it picks none.
+  const top = placed[placed.length - 1];
+  const topComp = top !== undefined ? readMap(top.comp!) : {};
+  const playing = (list: unknown, key: string) =>
+    Array.isArray(list) ? (list[0] as Record<string, unknown> | null)?.[key] : undefined;
+  const before = playing(topComp['picks'], 'audio') ?? playing(topComp['picks'], 'part') ?? playing(topComp['inputs'], 'audio');
+
+  const files: string[] = [];
+  for (const { comp } of chosen) {
+    const doc = parseDocument(readFileSync(comp!, 'utf8'));
+    const picks = doc.get('picks');
+    if (!isSeq(picks) || picks.items.length === 0 || files.includes(rel(comp!))) continue;
+    for (const pick of picks.items) {
+      if (!isMap(pick)) continue;
+      pick.set('audio', take);
+      pick.delete('part');
+    }
+    writeFileSync(comp!, documentText(doc));
+    files.push(rel(comp!));
+  }
+  // A part raised above the chosen take's plays over it where they meet,
+  // whether the take is picked in a comp or is a comp of its own, so the
+  // parts that place it go on top unless every other part is already
+  // below them, keeping the order they had among themselves.
+  const lowest = placed.indexOf(chosen[0]!);
+  if (placed.slice(lowest).some((p) => !chosen.includes(p))) {
+    let stamp = Math.max(now.getTime(), highestRaised(parts) + 1);
+    for (const { file } of chosen) {
+      const path = join(parts, file);
+      const doc = parseDocument(readFileSync(path, 'utf8'));
+      doc.set('raised', doc.createNode({ at: new Date(stamp++).toISOString(), device: 'field' }));
+      writeFileSync(path, documentText(doc));
+      files.push(rel(path));
+    }
+  }
+  return { previous: typeof before === 'string' ? before : undefined, files };
 }
 
 // A lane's level, pan, and mute, set in its file as the app keeps them,

@@ -21,7 +21,11 @@ track's own time, a pan inside a track, a tempo ramp, and a MIDI take
 step 2). Tests writing their songs as packages, then retiring the old
 layout with `field song convert` (§9.12), are next. `field ui` edits a
 package's clips (§9.14), and a segment at another speed plays its parts'
-audio stretched (§9.15). Every session on the author's devices, ten
+audio stretched (§9.15). MIDI takes record and land into a package,
+`field choose` picks a package's take, plugin pins go in insert files,
+`field fmt` covers field-cli's own files there, and a song left in the
+old layout is an error behind a switch until the loader goes (§9.16).
+Every session on the author's devices, ten
 at versions 16 and 17, passes `field check` and builds, and three tracks
 match the app's frame counts exactly (§8).
 
@@ -843,3 +847,70 @@ Not yet: a part's own speed, and a head or a tail past a part's window,
 which the reader still warns of. A part anchored to its bar that runs on
 past the end of a stretch at another speed stops there rather than
 playing on into the next stretch.
+
+### 9.16 What has a package home when the old layout goes (DECIDED, 2026-11-29)
+
+Some of what field-cli does worked only in the one-file-per-track layout,
+and the layout is going (§9.12). The decision is to give each a home in
+a package: audio and MIDI takes record and land into packages,
+`field choose` picks a package's take, plugin pins go in insert files,
+`field fmt` covers field-cli's own files, and a song left in the old
+layout is an error.
+
+- **Recording and landing.** An audio track records with no entry, and
+  its take lands as the app's, as before. Its record now also keeps the
+  take's `musical_position`, `monitoring`, and `console_preset`, as the
+  writer keeps them for a converted take. A track with an `instrument`
+  records MIDI into its record entry, the part holding `entry:` that the
+  writer writes for a MIDI `record:` entry (§9.13), and a track with
+  none records into one named for the track, as an audio track records
+  into a node named for it; the first take writes that part as the
+  writer would. The take's notes and its entry's `takes.yaml` go in the
+  entry's folder, `audio/<entry>/`, where the old layout put them, and
+  its record is the app's take of `kind: midi` in
+  `audio/<take>/audio.yaml`, naming `../<entry>/<take>.notes.yaml` and
+  pinning its `sha256` and `bytes` where the old layout's ledger did.
+  The landing writes the entry, then the notes, then the record, then the
+  `takes.yaml` row, so a crash leaves files `field check` can describe,
+  and a landing that stopped before its row can run again.
+- **`field choose`.** A MIDI entry sets `chosen` in its `takes.yaml`, as
+  in the old layout. An audio track's takes are the app's, so
+  `<song>/<track>` names the track, and the take is one whose record
+  names it. Each pick of a comp that one of the track's parts places and
+  that holds the take moves onto the take, and the comp keeps its takes
+  and its ranges, which is how the writer holds a converted entry's
+  takes. A take `field record` landed is a comp of its own with no pick
+  to move. Either way, the parts that place the take are raised above
+  the track's other parts where any is above them, which is how the app
+  plays one take over another, so a take recorded over a converted comp
+  since doesn't keep playing over the take chosen in it.
+- **Plugin pins.** A package keeps each insert in a file of its own, so
+  `field plugins pin`, and the first `field check` after a scan, pin each
+  hosted insert in its file under `tracks/<track>/inserts/`.
+- **`field fmt`.** `field fmt` and `field check`'s formatting check cover
+  the files field-cli keeps in a package, its parts in `notes/` and its
+  `takes.yaml` and `variants.yaml` files, and leave the app's own files
+  as the app wrote them.
+- **A leftover old-layout song.** `songs/<name>/` without the `.field`
+  extension is a `field check` error naming its directory, and nothing
+  in it is read, so a package beside it is the song, and the check that
+  a song can't be in both layouts goes. The tests still write the old
+  layout until their migration finishes, so for now a switch,
+  `oldLayoutSongs.refused` in `src/model/project.ts`, turns the error
+  on. It is off by default, a test sets it to check the error, and the
+  layer that deletes the old loader removes the switch with it. A
+  module flag was chosen over an environment variable, which a user's
+  shell could set, and over a load option, which `field check` has no
+  way to pass.
+
+Rejected:
+
+- **Dropping MIDI recording in a package.** It would keep refusing what
+  a keys track does in every session, when a package already holds a
+  MIDI take of `kind: midi` that the writer writes and the reader reads.
+- **Dropping record entries.** An audio track needs none, but a MIDI
+  take needs one: its takes file chooses among takes, and the entry says
+  where the chosen take plays, which the writer already keeps as a part.
+- **Dropping `field choose` for a package.** Choosing among takes would
+  then need the app, though a package's comp already holds every take
+  and its pick says which one plays.
