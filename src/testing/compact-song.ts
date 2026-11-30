@@ -66,27 +66,35 @@ export function compactSong(root: string, name: string, texts: CompactTexts): { 
 // and then edit the package file. Returns the package's directory.
 export function writeCompactSong(root: string, name: string, texts: CompactTexts, opts: { allowErrors?: boolean } = {}): string {
   // The bytes the texts give, such as a WAV a ledger row pins, go into the
-  // package first, so the ledger is checked against them, and a song
-  // refused puts back what was there.
+  // package first, so the ledger is checked against them. A song refused,
+  // whether it doesn't load or the writer can't hold it, puts back what
+  // was there.
   const pkg = join(projectContext(root).root, 'songs', `${name}${SESSION_EXTENSION}`);
   const before = new Map<string, Buffer | undefined>();
-  for (const [path, content] of Object.entries(texts.files ?? {})) {
-    if (!Buffer.isBuffer(content)) continue;
-    const abs = join(pkg, path);
-    before.set(abs, existsSync(abs) ? readFileSync(abs) : undefined);
-    mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, content);
-  }
-  const { project, song, parseErrors } = load(root, name, texts);
-  const errors = opts.allowErrors ? parseErrors : diagnosticErrors(project.diagnostics);
-  if (errors.length > 0) {
+  const putBack = () => {
     for (const [abs, was] of before) {
       if (was === undefined) rmSync(abs, { force: true });
       else writeFileSync(abs, was);
     }
-    throw new Error(`${song.dir} doesn't load:\n${errors.map(formatDiagnostic).join('\n')}`);
+  };
+  let loaded: { project: LoadedProject; song: LoadedSong; files: Map<string, string> };
+  try {
+    for (const [path, content] of Object.entries(texts.files ?? {})) {
+      if (!Buffer.isBuffer(content)) continue;
+      const abs = join(pkg, path);
+      if (!before.has(abs)) before.set(abs, existsSync(abs) ? readFileSync(abs) : undefined);
+      mkdirSync(dirname(abs), { recursive: true });
+      writeFileSync(abs, content);
+    }
+    const { project, song, parseErrors } = load(root, name, texts);
+    const errors = opts.allowErrors ? parseErrors : diagnosticErrors(project.diagnostics);
+    if (errors.length > 0) throw new Error(`${song.dir} doesn't load:\n${errors.map(formatDiagnostic).join('\n')}`);
+    loaded = { project, song, files: packageFiles(project, song).files };
+  } catch (err) {
+    putBack();
+    throw err;
   }
-  const { files } = packageFiles(project, song);
+  const { project, song, files } = loaded;
 
   const dir = join(project.root, song.dir);
   for (const path of ['song.yaml', 'app.yaml', 'time', 'tracks', 'comps', 'markers']) {

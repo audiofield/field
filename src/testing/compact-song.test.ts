@@ -8,6 +8,7 @@ import { createSong } from '../commands/create.js';
 import { importAsset } from '../commands/import.js';
 import { init } from '../commands/init.js';
 import { diagnosticErrors, loadProject } from '../model/project.js';
+import { Unwritable } from '../package/write.js';
 import { compactSong, writeCompactSong } from './compact-song.js';
 
 let root: string;
@@ -82,6 +83,22 @@ describe('writeCompactSong', () => {
     expect(readFileSync(wav)).toEqual(bytes);
     expect(diagnosticErrors(loadProject(root).diagnostics)).toEqual([]);
     expect(tracks().get('a')!.inputs).toEqual([expect.objectContaining({ audio: 'hum' })]);
+  });
+
+  it("puts back the audio it was given when the writer can't hold the song", () => {
+    const riff = join(root, 'songs/creek.field/audio/riff/riff.wav');
+    const was = readFileSync(riff);
+    const louder = Buffer.from(was);
+    louder.writeUInt8((louder.readUInt8(louder.length - 1) + 1) % 256, louder.length - 1);
+    // An output with a time of its own, which a package's output can't hold.
+    expect(() =>
+      writeCompactSong(root, 'creek', {
+        tracks: { master: ['time:', '  tempo:', '    - { at: 0, bpm: 90 }', 'inputs: []'] },
+        files: { 'audio/riff/riff.wav': louder, 'audio/hum/hum.wav': was },
+      }),
+    ).toThrow(Unwritable);
+    expect(readFileSync(riff)).toEqual(was);
+    expect(existsSync(join(root, 'songs/creek.field/audio/hum/hum.wav'))).toBe(false);
   });
 
   it('refuses a song with errors', () => {
