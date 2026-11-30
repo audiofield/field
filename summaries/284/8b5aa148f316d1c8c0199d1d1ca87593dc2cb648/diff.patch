@@ -1,0 +1,1852 @@
+diff --git a/src/commands/arrangement.test.ts b/src/commands/arrangement.test.ts
+index 791a67d1..24d4e73a 100644
+--- a/src/commands/arrangement.test.ts
++++ b/src/commands/arrangement.test.ts
+@@ -1,11 +1,12 @@
+-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
++import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { arrangement, arrangementJson } from './arrangement.js';
+ import { check } from './check.js';
+-import { scaffoldSong } from './create.js';
++import { createSong, scaffoldSong } from './create.js';
+ import { init } from './init.js';
++import { writeCompactSong } from '../testing/compact-song.js';
+ 
+ // `arrangement.yaml` stored the structure and nothing read it, which is how
+ // creek's came to say `chorus` at bar 13 of a twelve-bar song. It is derived
+@@ -17,41 +18,40 @@ let root: string;
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-arrangement-'));
+   init({ dir: root, name: 'test-album' });
+-  scaffoldSong(root, 'creek');
++  createSong(root, 'creek');
+ });
+ 
+ afterEach(() => {
+   rmSync(root, { recursive: true, force: true });
+ });
+ 
+-const track = (name: string, yaml: string) =>
+-  writeFileSync(join(root, 'songs/creek/tracks', `${name}.yaml`), yaml);
+-
+-function threePasses(): void {
++const time = ['time:', '  tempo:', '    - at: 0', '      bpm: 120', '  meter:', '    - at: 0', '      numerator: 4', '      denominator: 4'];
++
++// The output's placements in threePasses.
++const passes = [
++  'inserts: []',
++  'inputs:',
++  '  - track: phrase',
++  '    at: [1]',
++  '  - track: phrase',
++  '    at: [5]',
++  '  - track: phrase',
++  '    at: [9]',
++  '  - track: vox',
++  '    at: [5]',
++  '    gain_db: 3',
++  '    pan: 0.2',
++];
++
++// `edit` changes the output's lines before they're written, as a later
++// edit to the track would.
++function threePasses(edit: (master: string) => string = (m) => m, song: string[] = ['length: [12]', 'loop: true', ...time]): void {
+   // `field song create` scaffolds no length; the header only has something
+   // to report when the song declares one.
+-  writeFileSync(join(root, 'songs/creek/song.yaml'), 'name: creek\nlength: [12]\nloop: true\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: 0\n      numerator: 4\n      denominator: 4\n');
+-  track('phrase', 'name: phrase\n');
+-  track('vox', 'name: vox\n');
+-  track(
+-    'master',
+-    [
+-      'name: master',
+-      'inserts: []',
+-      'inputs:',
+-      '  - track: phrase',
+-      '    at: [1]',
+-      '  - track: phrase',
+-      '    at: [5]',
+-      '  - track: phrase',
+-      '    at: [9]',
+-      '  - track: vox',
+-      '    at: [5]',
+-      '    gain_db: 3',
+-      '    pan: 0.2',
+-      '',
+-    ].join('\n'),
+-  );
++  writeCompactSong(root, 'creek', {
++    song,
++    tracks: { phrase: 'inputs: []\n', vox: 'inputs: []\n', master: edit(`${passes.join('\n')}\n`) },
++  });
+ }
+ 
+ describe('field arrangement', () => {
+@@ -71,14 +71,7 @@ describe('field arrangement', () => {
+   });
+ 
+   it('says which placements are muted, since they are placed but silent', () => {
+-    threePasses();
+-    writeFileSync(
+-      join(root, 'songs/creek/tracks/master.yaml'),
+-      readFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'utf8').replace(
+-        '    gain_db: 3\n',
+-        '    gain_db: 3\n    mute: true\n',
+-      ),
+-    );
++    threePasses((m) => m.replace('    gain_db: 3\n', '    gain_db: 3\n    mute: true\n'));
+     expect(arrangement(root, 'creek')).toContain('  5.1.1 0:08.0  vox  (muted, +3 dB, pan 0.2)');
+   });
+ 
+@@ -97,13 +90,7 @@ describe('field arrangement', () => {
+     threePasses();
+     const before = arrangement(root, 'creek');
+     expect(before).toContain('9.1.1');
+-    writeFileSync(
+-      join(root, 'songs/creek/tracks/master.yaml'),
+-      readFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'utf8').replace(
+-        '    at: [9]',
+-        '    at: [11]',
+-      ),
+-    );
++    threePasses((m) => m.replace('    at: [9]', '    at: [11]'));
+     const after = arrangement(root, 'creek');
+     expect(after).not.toContain('9.1.1');
+     expect(after).toContain('11.1.1');
+@@ -114,20 +101,13 @@ describe('field arrangement', () => {
+     // absolute. Formatting samples through the meter map is not a rounding
+     // error: 48000 samples is one second, and it came out as bar 13 of an
+     // eight-bar song — the same class of lie this command exists to stop.
+-    writeFileSync(join(root, 'songs/creek/song.yaml'), 'name: creek\nlength: [8]\nloop: true\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: 0\n      numerator: 4\n      denominator: 4\n');
+-    track('child', 'name: child\n');
+-    track(
+-      'master',
+-      [
+-        'name: master',
+-        'inserts: []',
+-        'inputs:',
+-        '  - track: child',
+-        '    anchor: absolute',
+-        '    at: 48000',
+-        '',
+-      ].join('\n'),
+-    );
++    writeCompactSong(root, 'creek', {
++      song: ['length: [8]', 'loop: true', ...time],
++      tracks: {
++        child: 'inputs: []\n',
++        master: ['inserts: []', 'inputs:', '  - track: child', '    anchor: absolute', '    at: 48000'],
++      },
++    });
+     const out = arrangement(root, 'creek');
+     // One second at the scaffolded 120 bpm in 4/4 is half a bar: beat 3.
+     expect(out).toContain('1.3.1 0:01.0  child  (absolute)');
+@@ -139,10 +119,13 @@ describe('field arrangement', () => {
+     // bar 5 — a structure nothing consuming it can tell is wrong, which is
+     // the failure the whole command exists to end. `build` and `fmt` both
+     // stop on diagnostics; this used to be the outlier.
++    //
++    // A package keeps the song's time in samples, so the unresolved `[5]`
++    // goes in a track's own time, which its track.yaml holds as written.
+     threePasses();
+     writeFileSync(
+-      join(root, 'songs/creek/song.yaml'),
+-      'name: creek\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: [5]\n      numerator: 4\n      denominator: 4\n',
++      join(root, 'songs/creek.field/tracks/vox/track.yaml'),
++      'name: vox\ntime:\n  tempo:\n    - at: 0\n      bpm: 120\n  meter:\n    - at: [5]\n      numerator: 4\n      denominator: 4\n',
+     );
+     expect(() => arrangement(root, 'creek')).toThrow('project has errors (field check)');
+   });
+@@ -151,11 +134,12 @@ describe('field arrangement', () => {
+     // A song that changes meter has no single bar length. Dividing by the
+     // first meter's bar printed 10 for creek's twelve on a project that
+     // checked ok — the one number not computed from the map being wrong.
+-    threePasses();
+-    writeFileSync(
+-      join(root, 'songs/creek/song.yaml'),
+-      [
+-        'name: creek',
++    //
++    // A package plays a time record only where something on the song
++    // reaches it, as the app does, so a marker at bar 11 holds the 3/4.
++    // Two bars of 4/4 and eight of 3/4 at 120 come before it.
++    writeCompactSong(root, 'creek', {
++      song: [
+         'length: [12]',
+         'loop: true',
+         'time:',
+@@ -169,9 +153,10 @@ describe('field arrangement', () => {
+         '    - at: 7680', // bar 3 in 4/4 at 960 ticks a quarter
+         '      numerator: 3',
+         '      denominator: 4',
+-        '',
+-      ].join('\n'),
+-    );
++      ],
++      tracks: { phrase: 'inputs: []\n', vox: 'inputs: []\n', master: `${passes.join('\n')}\n` },
++      markers: `markers:\n  - at: ${4 * 48000 + 8 * 72000}\n`,
++    });
+     expect((await check(root)).diagnostics).toEqual([]);
+     expect(arrangement(root, 'creek')).toContain('creek (12 bars)');
+   });
+@@ -181,8 +166,11 @@ describe('field arrangement', () => {
+   });
+ 
+   it('refuses a song that has no output track, naming the rule', () => {
+-    rmSync(join(root, 'songs/creek/tracks/master.yaml'));
+-    expect(() => arrangement(root, 'creek')).toThrow('has no track named "master"');
++    // A package always reads an output, from tracks/master/ or without
++    // it, so only a song directory can lack one.
++    scaffoldSong(root, 'brook');
++    rmSync(join(root, 'songs/brook/tracks/master.yaml'));
++    expect(() => arrangement(root, 'brook')).toThrow('has no track named "master"');
+     expect(() => arrangement(root, 'ghost')).toThrow('no such song');
+   });
+ });
+diff --git a/src/commands/choose.test.ts b/src/commands/choose.test.ts
+index 63f6a58b..2c45ee57 100644
+--- a/src/commands/choose.test.ts
++++ b/src/commands/choose.test.ts
+@@ -4,7 +4,7 @@ import { join } from 'node:path';
+ import { Document } from 'yaml';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { check } from './check.js';
+-import { scaffoldSong } from './create.js';
++import { createSong, scaffoldSong } from './create.js';
+ import { init } from './init.js';
+ import { chooseVariant, generateVariants } from './generate.js';
+ import { explainLabel } from './build.js';
+@@ -19,6 +19,7 @@ import {
+   type GenerativeTakes,
+ } from '../schema/index.js';
+ import { canonicalizeDocument, stringifyDocument } from '../yaml/emit.js';
++import { compactSong, writeCompactSong } from '../testing/compact-song.js';
+ 
+ // Generative requests as project citizens (project-layout.md §1.4, §4):
+ // a leaf track carries the request, the takes beside the audio pin the
+@@ -32,7 +33,9 @@ let root: string;
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-choose-'));
+   init({ dir: root, name: 'test-album' });
+-  scaffoldSong(root, 'opener');
++  createSong(root, 'opener');
++  tracks = {};
++  directory = false;
+   writeGenerateLeaf('keys', ['fake wav one', 'fake wav two'], { chosen: 1 });
+ });
+ 
+@@ -40,23 +43,33 @@ afterEach(() => {
+   rmSync(root, { recursive: true, force: true });
+ });
+ 
++// The song's tracks so far, which writeTracks writes again as the
++// package with whatever the test adds.
++let tracks: Record<string, string>;
++// Whether opener is a song directory, for the few tests of what only
++// that layout has (directoryOpener).
++let directory: boolean;
++const songDir = () => join(root, directory ? 'songs/opener' : 'songs/opener.field');
++function writeTracks(more: Record<string, string> = {}, opts: { allowErrors?: boolean } = {}): void {
++  Object.assign(tracks, more);
++  writeCompactSong(root, 'opener', { tracks }, opts);
++}
++
+ // A generative leaf with takes on disk, written through the same
+-// schema+canonicalize path the command uses: the request in
+-// tracks/<name>.yaml, variants in audio/<name>/. `chosen` is settable
+-// because some guards below are about the unchosen state, which no
+-// command produces — `field generate` chooses its first take — so
+-// reaching it means a hand edit.
++// schema+canonicalize path the command uses: the request in the track's
++// part, variants in audio/<name>/. `chosen` is settable because some
++// guards below are about the unchosen state, which no command produces —
++// `field generate` chooses its first take — so reaching it means a hand
++// edit.
+ function writeGenerateLeaf(
+   name: string,
+   variantContents: string[],
+   opts: { chosen?: number } = {},
+ ): void {
+-  const songDir = join(root, 'songs/opener');
+-  mkdirSync(join(songDir, 'audio', name), { recursive: true });
+-  mkdirSync(join(songDir, 'tracks'), { recursive: true });
++  mkdirSync(join(songDir(), 'audio', name), { recursive: true });
+   const variants = variantContents.map((content, i) => {
+     const file = `audio/${name}/${i + 1}.wav`;
+-    writeFileSync(join(songDir, file), content);
++    writeFileSync(join(songDir(), file), content);
+     return {
+       file,
+       model: 'acestep-v15-turbo',
+@@ -65,21 +78,33 @@ function writeGenerateLeaf(
+       generated_at: '2026-08-05T21:00:00.000Z',
+     };
+   });
+-  writeFileSync(
+-    join(songDir, 'tracks', `${name}.yaml`),
+-    `name: ${name}\ninputs:\n  - generative:\n      prompt: warm keys over still water\n` +
+-      `      bpm: 96\n      duration_seconds: 10\n      bars: 4\n`,
+-  );
+   const takes = new Document(
+     generativeTakesSchema.parse({ gen: name, ...(opts.chosen !== undefined ? { chosen: opts.chosen } : {}), variants }),
+   );
+   canonicalizeDocument(takes, generativeTakesOrder);
+-  writeFileSync(join(songDir, 'audio', name, TAKES_FILENAME), stringifyDocument(takes));
++  writeFileSync(join(songDir(), 'audio', name, TAKES_FILENAME), stringifyDocument(takes));
++  const request =
++    'inputs:\n  - generative:\n      prompt: warm keys over still water\n      bpm: 96\n      duration_seconds: 10\n      bars: 4\n';
++  if (directory) {
++    mkdirSync(join(songDir(), 'tracks'), { recursive: true });
++    writeFileSync(join(songDir(), 'tracks', `${name}.yaml`), `name: ${name}\n${request}`);
++    return;
++  }
++  // Takes with none chosen are an error the package still holds.
++  writeTracks({ [name]: request }, { allowErrors: opts.chosen === undefined });
++}
++
++// Opener as a song directory holding the same leaf.
++function directoryOpener(): void {
++  rmSync(join(root, 'songs/opener.field'), { recursive: true });
++  directory = true;
++  scaffoldSong(root, 'opener');
++  writeGenerateLeaf('keys', ['fake wav one', 'fake wav two'], { chosen: 1 });
+ }
+ 
+ // The fixture's takes file, which most of these tests edit — the request
+ // and the takes are separate files (bloom-in-tree.md §7).
+-const takesPath = () => join(root, 'songs/opener/audio/keys', TAKES_FILENAME);
++const takesPath = () => join(songDir(), 'audio/keys', TAKES_FILENAME);
+ 
+ function loadedTakes(name = 'keys'): GenerativeTakes {
+   const takes = loadProject(root).songs[0]!.genTakes.get(name);
+@@ -88,7 +113,7 @@ function loadedTakes(name = 'keys'): GenerativeTakes {
+ }
+ 
+ const placementYaml = (source: string) =>
+-  `name: piano\ninputs:\n  - id: intro\n    track: ${source}\n    at: 0\n    duration: 960\n`;
++  `inputs:\n  - id: intro\n    track: ${source}\n    at: 0\n    duration: 960\n`;
+ 
+ describe('generative requests in the project model', () => {
+   it('loads, validates, and formats canonically', async () => {
+@@ -102,7 +127,9 @@ describe('generative requests in the project model', () => {
+     // The takes file is a schema-validated project file, so it is fmt's
+     // to cover — it was invisible to allFiles until the gen-takes fix,
+     // valid YAML in the wrong canonical order sailing through as
+-    // "already canonical".
++    // "already canonical". `field fmt` leaves a package's files alone, so
++    // this is a song directory's.
++    directoryOpener();
+     const raw = readFileSync(takesPath(), 'utf8');
+     // Same data with `gen:` moved to the end — valid, non-canonical.
+     writeFileSync(takesPath(), raw.replace('gen: keys\n', '') + 'gen: keys\n');
+@@ -111,13 +138,16 @@ describe('generative requests in the project model', () => {
+     expect(result.unformatted).toContain('songs/opener/audio/keys/variants.yaml');
+   });
+ 
+-  it('diagnoses name/filename mismatch, dangling files, and bad chosen', async () => {
+-    const leafPath = join(root, 'songs/opener/tracks/keys.yaml');
+-    const leaf = readFileSync(leafPath, 'utf8');
+-    writeFileSync(leafPath, leaf.replace('name: keys', 'name: pads'));
++  it('diagnoses a name/filename mismatch', async () => {
++    // A package names each track by its folder, so only a song directory
++    // has a filename to mismatch.
++    directoryOpener();
++    const leafPath = join(songDir(), 'tracks/keys.yaml');
++    writeFileSync(leafPath, readFileSync(leafPath, 'utf8').replace('name: keys', 'name: pads'));
+     expect((await check(root)).diagnostics.some((d) => d.message.includes('must match filename'))).toBe(true);
+-    writeFileSync(leafPath, leaf);
++  });
+ 
++  it('diagnoses dangling files and bad chosen', async () => {
+     const raw = readFileSync(takesPath(), 'utf8');
+     writeFileSync(takesPath(), raw.replace('audio/keys/2.wav', 'audio/keys/missing.wav'));
+     expect((await check(root)).diagnostics.some((d) => d.message.includes('file not found'))).toBe(true);
+@@ -142,7 +172,7 @@ describe('generative requests in the project model', () => {
+   it('rejects variant paths outside audio/<name>/', async () => {
+     // choose's repoint and the graph's resolution both assume containment
+     // (#18 review, re-based on audio/<name>/ by project-layout.md §1.4).
+-    const escapee = join(root, 'songs/opener/escapee.wav');
++    const escapee = join(songDir(), 'escapee.wav');
+     writeFileSync(escapee, 'fake wav one');
+     const raw = readFileSync(takesPath(), 'utf8');
+     writeFileSync(takesPath(), raw.replace('audio/keys/1.wav', 'escapee.wav'));
+@@ -154,7 +184,7 @@ describe('generative requests in the project model', () => {
+   });
+ 
+   it('check catches variant content drift', async () => {
+-    writeFileSync(join(root, 'songs/opener/audio/keys/1.wav'), 'tampered');
++    writeFileSync(join(songDir(), 'audio/keys/1.wav'), 'tampered');
+     const result = await check(root);
+     expect(
+       result.diagnostics.some((d) => d.message.includes('does not match its recorded sha256')),
+@@ -180,7 +210,7 @@ describe('generative requests in the project model', () => {
+   it('variants are auditionable by number under the gen package', async () => {
+     const playables = await resolvePlayables(root, ['//songs/opener/gen:keys-2']);
+     expect(playables).toHaveLength(1);
+-    expect(playables[0]!.path).toBe(join(root, 'songs/opener/audio/keys/2.wav'));
++    expect(playables[0]!.path).toBe(join(songDir(), 'audio/keys/2.wav'));
+   });
+ 
+   it('takes with nothing picked are diagnosed — choose is named', () => {
+@@ -197,32 +227,26 @@ describe('generative requests in the project model', () => {
+     // placement may reference its track. `check` answers "is this
+     // project coherent", not "is this machine ready" — so it stays quiet
+     // here and `build` is what refuses.
+-    writeFileSync(
+-      join(root, 'songs/opener/tracks/topline.yaml'),
+-      'name: topline\ninputs:\n  - generative:\n      text: the water knows the way\n',
+-    );
+-    writeFileSync(join(root, 'songs/opener/tracks/piano.yaml'), placementYaml('topline'));
++    writeTracks({ topline: 'inputs:\n  - generative:\n      text: the water knows the way\n', piano: placementYaml('topline') });
+     const result = await check(root);
+     expect(result.diagnostics).toEqual([]);
+     // Not by accident of the name being unknown: a genuinely unknown
+-    // placement is still an error, which is what tells the two apart.
+-    writeFileSync(join(root, 'songs/opener/tracks/piano.yaml'), placementYaml('ghost'));
+-    expect(
+-      (await check(root)).diagnostics.some((d) => d.message.includes('unknown track "ghost"')),
+-    ).toBe(true);
++    // placement is still an error, which is what tells the two apart. A
++    // package can't place a track that isn't there, so the song is read
++    // in memory.
++    const { project } = compactSong(root, 'opener', { tracks: { ...tracks, piano: placementYaml('ghost') } });
++    expect(project.diagnostics.some((d) => d.message.includes('unknown track "ghost"'))).toBe(true);
+   });
+ 
+   it('a generative entry may not mint an asset\'s name: one directory per claimant', async () => {
+-    writeFileSync(join(root, 'songs/opener/audio/keys.wav'), 'recorded keys');
+-    writeFileSync(
+-      join(root, 'songs/opener/assets.yaml'),
+-      `assets:\n  - name: keys\n    file: audio/keys.wav\n    sha256: ${sha256Text('recorded keys')}\n    bytes: ${'recorded keys'.length}\n`,
+-    );
+-    expect(
+-      loadProject(root).diagnostics.some((d) =>
+-        d.message.includes('both claim audio/keys/'),
+-      ),
+-    ).toBe(true);
++    // A package names an asset by its folder, which the takes already
++    // hold, so the clash is read in memory.
++    writeFileSync(join(songDir(), 'audio/keys.wav'), 'recorded keys');
++    const { project } = compactSong(root, 'opener', {
++      tracks,
++      assets: `assets:\n  - name: keys\n    file: audio/keys.wav\n    sha256: ${sha256Text('recorded keys')}\n    bytes: ${'recorded keys'.length}\n`,
++    });
++    expect(project.diagnostics.some((d) => d.message.includes('both claim audio/keys/'))).toBe(true);
+   });
+ 
+   it('import pre-flights the namespace: a gen node name refuses', async () => {
+@@ -230,6 +254,10 @@ describe('generative requests in the project model', () => {
+     // the guard the copy succeeds and check goes red afterwards. The
+     // audition labels live in the gen: package and reserve nothing here —
+     // an asset named keys-2 claims audio/keys-2/, not audio/keys/.
++    //
++    // A song directory's: importing into a package doesn't pre-flight a
++    // generation's name yet.
++    directoryOpener();
+     const src = join(root, 'water.wav');
+     writeFileSync(src, 'not really a wav');
+     await expect(importAsset(root, 'opener', src, 'keys')).rejects.toThrow('one namespace');
+@@ -241,10 +269,8 @@ describe('generative requests in the project model', () => {
+   it('generate pre-flights the audition labels its variants would mint', async () => {
+     // A generator named other-2 exists, so generating "other" with two
+     // variants would mint gen:other-2 as an audition label over it.
+-    writeFileSync(
+-      join(root, 'songs/opener/tracks/other-2.yaml'),
+-      'name: other-2\ninputs:\n  - supercollider:\n      source: keys.scd\n      seed: 1\n      duration: 1\n',
+-    );
++    writeFileSync(join(root, 'shared/instruments/keys.scd'), '{ SinOsc.ar(220) }');
++    writeTracks({ 'other-2': 'inputs:\n  - supercollider:\n      source: keys.scd\n      seed: 1\n      duration: 1\n' });
+     await expect(
+       generateVariants(root, 'other', {
+         song: 'opener',
+@@ -271,7 +297,7 @@ describe('field choose', () => {
+     const project = loadProject(root);
+     expect(project.diagnostics).toEqual([]);
+     // No ledger entry: the takes file itself pins its variants.
+-    expect(project.songs[0]!.assets).toBeUndefined();
++    expect(project.songs[0]!.assets?.data.assets ?? []).toEqual([]);
+     expect(loadedTakes('hum').chosen).toBe(1);
+     // The rewritten file must still be canonically formatted.
+     expect((await check(root)).unformatted).toEqual([]);
+@@ -281,9 +307,9 @@ describe('field choose', () => {
+     await chooseVariant(root, 'keys', { song: 'opener', variant: 2 });
+ 
+     const playables = await resolvePlayables(root, ['//songs/opener/gen:keys']);
+-    expect(playables[0]!.path).toBe(join(root, 'songs/opener/audio/keys/2.wav'));
++    expect(playables[0]!.path).toBe(join(songDir(), 'audio/keys/2.wav'));
+ 
+-    writeFileSync(join(root, 'songs/opener/tracks/piano.yaml'), placementYaml('keys'));
++    writeTracks({ piano: placementYaml('keys') });
+     expect(loadProject(root).diagnostics).toEqual([]);
+   });
+ 
+@@ -294,7 +320,7 @@ describe('field choose', () => {
+     expect(loadedTakes().chosen).toBe(2);
+ 
+     const playables = await resolvePlayables(root, ['//songs/opener/gen:keys']);
+-    expect(playables[0]!.path).toBe(join(root, 'songs/opener/audio/keys/2.wav'));
++    expect(playables[0]!.path).toBe(join(songDir(), 'audio/keys/2.wav'));
+   });
+ 
+   it('rejects non-slug names before building any path', async () => {
+@@ -310,17 +336,15 @@ describe('field choose', () => {
+     await expect(chooseVariant(root, 'keys', { song: 'opener', variant: 3 })).rejects.toThrow(
+       'variant 3 does not exist',
+     );
+-    writeFileSync(join(root, 'songs/opener/audio/keys/1.wav'), 'tampered');
++    writeFileSync(join(songDir(), 'audio/keys/1.wav'), 'tampered');
+     await expect(chooseVariant(root, 'keys', { song: 'opener', variant: 1 })).rejects.toThrow(
+       'refusing to choose',
+     );
+   });
+ 
+   it('refuses choosing on a supercollider generator', async () => {
+-    writeFileSync(
+-      join(root, 'songs/opener/tracks/verse.yaml'),
+-      'name: verse\ninputs:\n  - supercollider:\n      source: keys.scd\n      seed: 1\n      duration: 1\n',
+-    );
++    writeFileSync(join(root, 'shared/instruments/keys.scd'), '{ SinOsc.ar(220) }');
++    writeTracks({ verse: 'inputs:\n  - supercollider:\n      source: keys.scd\n      seed: 1\n      duration: 1\n' });
+     await expect(chooseVariant(root, 'verse', { song: 'opener', variant: 1 })).rejects.toThrow(
+       'built by a rule, and has no takes to choose',
+     );
+diff --git a/src/commands/clone.test.ts b/src/commands/clone.test.ts
+index 91d44126..0e86bbca 100644
+--- a/src/commands/clone.test.ts
++++ b/src/commands/clone.test.ts
+@@ -15,11 +15,12 @@ import { pathToFileURL } from 'node:url';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { buildLabels } from './build.js';
+ import { clone, describeWarm, gitConfigForRemote } from './clone.js';
+-import { scaffoldSong } from './create.js';
++import { createSong } from './create.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+ import { git, gitLfsAvailable, tryGit } from '../git.js';
+ import { fileStore } from '../remote/credentials.js';
++import { writeCompactSong } from '../testing/compact-song.js';
+ import { fakeRemote, type FakeRemote } from '../testing/fake-remote.js';
+ import type { GeneratorRunner } from '../graph/build.js';
+ 
+@@ -78,23 +79,17 @@ beforeEach(async () => {
+   work = join(tmp, 'work');
+   mkdirSync(work);
+   init({ dir: source, name: 'chemicals' });
+-  scaffoldSong(source, 'creek');
++  createSong(source, 'creek');
+   const wav = join(tmp, 'pad.wav');
+   writeWav(wav);
+   await importAsset(source, 'creek', wav, 'pad');
+-  writeFileSync(
+-    join(source, 'songs/creek/tracks/pad-eq.yaml'),
+-    'name: pad-eq\ninserts:\n  - effect: eq\n    bands:\n      - type: lowpass\n        frequency: 700\ninputs:\n  - audio: pad\n',
+-  );
+-  writeFileSync(join(source, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: pad-eq\n');
++  writeCompactSong(source, 'creek', {
++    tracks: { 'pad-eq': 'inserts:\n  - effect: eq\n    bands:\n      - type: lowpass\n        frequency: 700\ninputs:\n  - audio: pad\n' },
++  });
+   // A recipe-only song beside it (bloom-in-tree.md §7): its takes are
+   // not committed, so nothing above the request can be keyed.
+-  scaffoldSong(source, 'tall-grass');
+-  writeFileSync(
+-    join(source, 'songs/tall-grass/tracks/topline.yaml'),
+-    'name: topline\ninputs:\n  - generative:\n      text: the water knows the way\n',
+-  );
+-  writeFileSync(join(source, 'songs/tall-grass/tracks/master.yaml'), 'name: master\ninputs:\n  - track: topline\n');
++  createSong(source, 'tall-grass');
++  writeCompactSong(source, 'tall-grass', { tracks: { topline: 'inputs:\n  - generative:\n      text: the water knows the way\n' } });
+ 
+   // The author built creek, committed, and pushed — including LFS
+   // objects when LFS is here to push them.
+@@ -195,9 +190,9 @@ describe('field clone', { timeout: GIT_HEAVY_MS }, () => {
+     // the hooks a later push needs are in place.
+     expect(git(['config', '--get', 'filter.lfs.smudge'], { cwd: dir })).toBe('git-lfs smudge -- %f');
+     expect(git(['config', '--get', 'filter.lfs.required'], { cwd: dir })).toBe('true');
+-    const audio = join(dir, 'songs/creek/audio/pad/pad.wav');
++    const audio = join(dir, 'songs/creek.field/audio/pad/pad.wav');
+     if (gitLfsAvailable()) {
+-      expect(statSync(audio).size).toBe(statSync(join(source, 'songs/creek/audio/pad/pad.wav')).size);
++      expect(statSync(audio).size).toBe(statSync(join(source, 'songs/creek.field/audio/pad/pad.wav')).size);
+       expect(git(['lfs', 'ls-files'], { cwd: dir })).toContain('pad.wav');
+       expect(existsSync(join(dir, '.git', 'hooks', 'pre-push'))).toBe(true);
+     } else {
+diff --git a/src/commands/create.test.ts b/src/commands/create.test.ts
+index 2e889bfe..72ba0d72 100644
+--- a/src/commands/create.test.ts
++++ b/src/commands/create.test.ts
+@@ -3,10 +3,10 @@ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { check } from './check.js';
+-import { convertSong } from './convert.js';
+-import { createSong, createTrack, scaffoldSong } from './create.js';
++import { createSong, createTrack } from './create.js';
+ import { init } from './init.js';
+ import { loadProject } from '../model/project.js';
++import { writeCompactSong } from '../testing/compact-song.js';
+ 
+ let root: string;
+ 
+@@ -33,15 +33,17 @@ describe('field song create', () => {
+     expect((await check(root)).diagnostics).toEqual([]);
+   });
+ 
+-  it('writes the files a conversion of an empty song writes', () => {
++  it('writes the files the package writer writes for an empty song', () => {
+     createSong(root, 'creek');
+-    scaffoldSong(root, 'brook');
+-    convertSong(root, 'brook');
++    writeCompactSong(root, 'brook', {});
++    // The YAML is the writer's; audio/.gitkeep is the song's own, which
++    // keeps the empty audio directory in Git.
++    expect(existsSync(join(root, 'songs/creek.field/audio/.gitkeep'))).toBe(true);
+     const files = (name: string) => {
+       const dir = join(root, 'songs', `${name}.field`);
+       return Object.fromEntries(
+         (readdirSync(dir, { recursive: true }) as string[])
+-          .filter((f) => !statSync(join(dir, f)).isDirectory())
++          .filter((f) => f.endsWith('.yaml') && !statSync(join(dir, f)).isDirectory())
+           .sort()
+           .map((f) => [f, readFileSync(join(dir, f), 'utf8').replace(/^(id|created_at): .*$/gm, '$1: ~').replace(name, 'song')]),
+       );
+diff --git a/src/commands/export.test.ts b/src/commands/export.test.ts
+index 34ca0c6e..dd102887 100644
+--- a/src/commands/export.test.ts
++++ b/src/commands/export.test.ts
+@@ -1,5 +1,4 @@
+ import {
+-  mkdirSync,
+   mkdtempSync,
+   readdirSync,
+   readFileSync,
+@@ -11,7 +10,7 @@ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import type { GeneratorRunner } from '../graph/build.js';
+-import { scaffoldSong } from './create.js';
++import { createSong } from './create.js';
+ import {
+   exportBaseName,
+   exportLabels,
+@@ -22,6 +21,7 @@ import {
+ import { importAsset } from './import.js';
+ import { readWavHeader, writeWavFloat32 } from '../audio/wav.js';
+ import { init } from './init.js';
++import { writeCompactSong } from '../testing/compact-song.js';
+ 
+ // Export is a copy with a readable name and a version number, so the
+ // tests are about the name, which files land, and — most of all — that
+@@ -51,10 +51,7 @@ function writeWav(path: string): void {
+   writeFileSync(path, Buffer.concat([header, data]));
+ }
+ 
+-const writeTrack = (name: string, yaml: string) => {
+-  mkdirSync(join(root, 'songs/creek/tracks'), { recursive: true });
+-  writeFileSync(join(root, `songs/creek/tracks/${name}.yaml`), yaml);
+-};
++const writeTrack = (name: string, yaml: string) => writeCompactSong(root, 'creek', { tracks: { [name]: yaml } });
+ 
+ const eqYaml = (name: string, frequency = 700) =>
+   [
+@@ -84,7 +81,7 @@ beforeEach(async () => {
+   // Never the real Desktop: every test passes an explicit --to.
+   dest = mkdtempSync(join(tmpdir(), 'field-export-dest-'));
+   init({ dir: root, name: 'test-album' });
+-  scaffoldSong(root, 'creek');
++  createSong(root, 'creek');
+   const src = join(root, '..', `field-export-src-${Math.random()}.wav`);
+   writeWav(src);
+   await importAsset(root, 'creek', src, 'pad');
+@@ -224,7 +221,7 @@ describe('exportLabels', () => {
+   it('exports committed sources too, straight from the song', async () => {
+     const [asset] = await exportLabels(root, ['//songs/creek/asset:pad'], { to: dest, runner });
+     expect(asset!.to).toBe(join(dest, 'creek-asset-pad-v1.wav'));
+-    expect(asset!.from).toBe(join(root, 'songs/creek/audio/pad/pad.wav'));
++    expect(asset!.from).toBe(join(root, 'songs/creek.field/audio/pad/pad.wav'));
+   });
+ 
+   it('a changed mix becomes the next version, and the old one survives', async () => {
+@@ -351,7 +348,7 @@ describe('exportLabels', () => {
+     // committed file when it consumes it as an input. Exporting it as
+     // `current` would put different audio on the Desktop under a name
+     // that says it matches the project.
+-    writeFileSync(join(root, 'songs/creek/audio/pad/pad.wav'), 'different audio entirely');
++    writeFileSync(join(root, 'songs/creek.field/audio/pad/pad.wav'), 'different audio entirely');
+ 
+     await expect(
+       exportLabels(root, ['//songs/creek/asset:pad'], { to: dest, runner }),
+@@ -370,7 +367,7 @@ describe('exportLabels', () => {
+     writeWav(src);
+     await importAsset(root, 'creek', src, 'aaa-first');
+     rmSync(src);
+-    writeFileSync(join(root, 'songs/creek/audio/pad/pad.wav'), 'drifted after import');
++    writeFileSync(join(root, 'songs/creek.field/audio/pad/pad.wav'), 'drifted after import');
+ 
+     await expect(
+       exportLabels(root, ['//songs/creek/asset:aaa-first', '//songs/creek/asset:pad'], {
+@@ -423,7 +420,7 @@ describe('delivery formatting (multi-rate.md decision 1)', () => {
+     const reference = join(dest, 'reference.wav');
+     await renderInsertChain({
+       op: 'normalize',
+-      input: join(root, 'songs/creek/audio/pad/pad.wav'),
++      input: join(root, 'songs/creek.field/audio/pad/pad.wav'),
+       output: reference,
+       sample_rate: 44100,
+       bit_depth: 16,
+diff --git a/src/commands/generate.test.ts b/src/commands/generate.test.ts
+index ae21e4a5..1abb760e 100644
+--- a/src/commands/generate.test.ts
++++ b/src/commands/generate.test.ts
+@@ -4,6 +4,7 @@ import {
+   mkdirSync,
+   readdirSync,
+   readFileSync,
++  renameSync,
+   rmSync,
+   writeFileSync,
+ } from 'node:fs';
+@@ -12,8 +13,7 @@ import { dirname, join } from 'node:path';
+ import { fileURLToPath } from 'node:url';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { check } from './check.js';
+-import { convertSong } from './convert.js';
+-import { scaffoldSong } from './create.js';
++import { createSong, scaffoldSong } from './create.js';
+ import { chooseVariant, generateVariants } from './generate.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+@@ -21,6 +21,7 @@ import { sha256File, sha256Text } from '../hash.js';
+ import { generatorName } from '../generators/stem.js';
+ import { loadProject } from '../model/project.js';
+ import { type GenerativeEntry, type GenerativeTakes } from '../schema/index.js';
++import { writeCompactSong } from '../testing/compact-song.js';
+ 
+ // The CLI seam: one `field generate` over two generators, and the first
+ // code in field that *writes* a content hash into a committed file rather
+@@ -57,7 +58,7 @@ const itSpawnsAWorker = it.skipIf(process.platform === 'win32');
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-generate-'));
+   init({ dir: root, name: 'test-album' });
+-  scaffoldSong(root, 'creek');
++  createSong(root, 'creek');
+   process.env['FIELD_VOICED_PYTHON'] = stubWorker;
+   process.env['FIELD_ACED_PYTHON'] = stubWorker;
+ });
+@@ -78,7 +79,7 @@ async function importReference(name = 'ref-voice', song = 'creek'): Promise<stri
+   writeFileSync(source, REF_BYTES);
+   const result = await importAsset(root, song, source, name);
+   rmSync(source);
+-  return join(root, 'songs', song, result.file);
++  return join(root, 'songs', `${song}.field`, result.file);
+ }
+ 
+ // The request as the project reads it: the generative entry minting this
+@@ -189,11 +190,10 @@ describe('field generate: resolving the voice a line is generated in', () => {
+     // A reference recording must be a committed asset, because that is
+     // where the provenance comes from (§1.3). A generator's node
+     // resolving here would be the #58 finding's other half.
+-    mkdirSync(join(root, 'songs/creek/tracks'), { recursive: true });
+-    writeFileSync(
+-      join(root, 'songs/creek/tracks/spoken.yaml'),
+-      'name: spoken\ninputs:\n  - supercollider:\n      source: tone.scd\n      seed: 1\n      duration: 1\n',
+-    );
++    writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
++    writeCompactSong(root, 'creek', {
++      tracks: { spoken: 'inputs:\n  - supercollider:\n      source: tone.scd\n      seed: 1\n      duration: 1\n' },
++    });
+     await expect(generateVariants(root, 'line', { ...voice, voiceRef: 'spoken' })).rejects.toThrow(
+       'is not a committed asset',
+     );
+@@ -207,7 +207,7 @@ describe('field generate: resolving the voice a line is generated in', () => {
+     // second, a resolver that ignored the scope and took the first match
+     // would still land on creek and this would pass while proving
+     // nothing.
+-    scaffoldSong(root, 'bank');
++    createSong(root, 'bank');
+     await importReference('ref-voice', 'bank');
+     await expect(
+       generateVariants(root, 'line', { ...voice, voiceRef: 'ref-voice' }),
+@@ -220,6 +220,11 @@ describe('field generate: resolving the voice a line is generated in', () => {
+     // whichever row sorted first and wrote that arbitrary choice down as
+     // provenance (#61 review). Different bytes per row, so "the first
+     // one" is a genuinely different recording, not a tie.
++    //
++    // A package's ledger is its audio folders, one name each, so it can't
++    // hold two rows of one name: creek is a song directory here.
++    rmSync(join(root, 'songs/creek.field'), { recursive: true });
++    scaffoldSong(root, 'creek');
+     const other = 'a different voice entirely\n';
+     writeFileSync(join(root, 'songs/creek/audio/a.wav'), REF_BYTES);
+     writeFileSync(join(root, 'songs/creek/audio/b.wav'), other);
+@@ -388,7 +393,7 @@ describe('field generate: resolving the voice a line is generated in', () => {
+     const written = entryOf('line');
+     expect(written.voice_ref).toBeUndefined();
+     expect(written.voice_ref_sha256).toBeUndefined();
+-    expect(readFileSync(join(root, 'songs/creek/tracks/line.yaml'), 'utf8')).not.toContain(
++    expect(readFileSync(join(root, 'songs/creek.field/tracks/line/parts/line.yaml'), 'utf8')).not.toContain(
+       'voice_ref',
+     );
+     const job = stubRequests().find((r) => r['op'] === 'generate')!;
+@@ -403,8 +408,8 @@ describe('field generate: what lands on disk', () => {
+   itSpawnsAWorker('lands variants in seed order, hashed as written, and check-green', async () => {
+     const result = await generateVariants(root, 'line', voice);
+     expect(result.files).toEqual([
+-      join('songs', 'creek', 'audio', 'line', '1.wav'),
+-      join('songs', 'creek', 'audio', 'line', '2.wav'),
++      join('songs', 'creek.field', 'audio', 'line', '1.wav'),
++      join('songs', 'creek.field', 'audio', 'line', '2.wav'),
+     ]);
+     expect(result.seeds).toEqual([7, 8]);
+ 
+@@ -424,7 +429,7 @@ describe('field generate: what lands on disk', () => {
+     for (const [i, variant] of takes.variants.entries()) {
+       expect(variant.seed).toBe(7 + i);
+       expect(variant.generated_at).toBe(takes.variants[0]!.generated_at);
+-      expect(variant.sha256).toBe(await sha256File(join(root, 'songs/creek', variant.file)));
++      expect(variant.sha256).toBe(await sha256File(join(root, 'songs/creek.field', variant.file)));
+       expect(variant.sha256).toBe(sha256Text(`stub audio seed=${7 + i}\n`));
+     }
+     const checked = await check(root);
+@@ -436,11 +441,12 @@ describe('field generate: what lands on disk', () => {
+     // The create path's file is a track like any other — the shape every
+     // request lives in (nested-tracks.md §18, decision 12) — and it must
+     // be exactly the file a person would write: no defaulted placement
+-    // noise, canonical order, check-green.
++    // noise, canonical order, check-green. In a package the request is
++    // the track's one part.
+     const result = await generateVariants(root, 'line', voice);
+-    expect(result.recipePath).toBe(join('songs', 'creek', 'tracks', 'line.yaml'));
+-    const raw = readFileSync(join(root, 'songs/creek/tracks/line.yaml'), 'utf8');
+-    expect(raw).toContain('name: line');
++    expect(result.recipePath).toBe('songs/creek.field/tracks/line/parts/line.yaml');
++    expect(readFileSync(join(root, 'songs/creek.field/tracks/line/track.yaml'), 'utf8')).toContain('name: line');
++    const raw = readFileSync(join(root, 'songs/creek.field/tracks/line/parts/line.yaml'), 'utf8');
+     expect(raw).toContain('generative:');
+     expect(raw).toContain('text: the water knows the way');
+     expect(raw).not.toContain('anchor:'); // defaults stay unwritten
+@@ -493,7 +499,7 @@ describe('field generate: what lands on disk', () => {
+     const job = stubRequests().find((r) => r['op'] === 'generate')!;
+     expect('exaggeration' in job).toBe(false);
+     expect('conviction' in job).toBe(false);
+-    const raw = readFileSync(join(root, 'songs/creek/tracks/line.yaml'), 'utf8');
++    const raw = readFileSync(join(root, 'songs/creek.field/tracks/line/parts/line.yaml'), 'utf8');
+     expect(raw).not.toContain('exaggeration');
+     expect(raw).not.toContain('conviction');
+   });
+@@ -515,7 +521,6 @@ describe('field generate: what lands on disk', () => {
+ // becomes the file — which is also why nothing here passes --text.
+ describe('field generate and field choose in a song package', () => {
+   itSpawnsAWorker('scaffolds a new request as a package track whose part holds the entry, and chooses in place', async () => {
+-    convertSong(root, 'creek');
+     const pkg = join(root, 'songs/creek.field');
+     const result = await generateVariants(root, 'line', { song: 'creek', text: 'the water knows the way', seed: 7, variants: 2 });
+     expect(result.files).toEqual([join('songs', 'creek.field', 'audio', 'line', '1.wav'), join('songs', 'creek.field', 'audio', 'line', '2.wav')]);
+@@ -536,19 +541,22 @@ describe('field generate: filling a leaf that shipped without takes', () => {
+     'name: topline\ninputs:\n  - generative:\n      text: the water knows the way\n';
+   const run = { song: 'creek', seed: 7, variants: 2 };
+ 
+-  function writeLeaf(yaml: string): void {
+-    mkdirSync(join(root, 'songs/creek/tracks'), { recursive: true });
+-    writeFileSync(join(root, 'songs/creek/tracks/topline.yaml'), yaml);
++  // In a package the leaf's request is its part, which the writer names
++  // for its generator, so a comment goes on that file.
++  const leafPath = () => join(root, 'songs/creek.field/tracks/topline/parts/topline.yaml');
++  function writeLeaf(yaml: string, comment?: string): void {
++    writeCompactSong(root, 'creek', { tracks: { topline: yaml } });
++    if (comment !== undefined) writeFileSync(leafPath(), `${comment}\n${readFileSync(leafPath(), 'utf8')}`);
+   }
+ 
+   itSpawnsAWorker('takes the request from the entry and fills it in place, comments intact', async () => {
+-    writeLeaf(`# generate your own — nobody's creek is anybody else's\n${TAKELESS}`);
++    writeLeaf(TAKELESS, "# generate your own — nobody's creek is anybody else's");
+     const result = await generateVariants(root, 'topline', run);
+     expect(result.files).toHaveLength(2);
+ 
+     // The comment surviving is the point: a shipped request explains
+     // itself, and the fill path never touches the file at all.
+-    const raw = readFileSync(join(root, 'songs/creek/tracks/topline.yaml'), 'utf8');
++    const raw = readFileSync(leafPath(), 'utf8');
+     expect(raw).toContain("# generate your own — nobody's creek is anybody else's");
+ 
+     expect(entryOf('topline').text).toBe('the water knows the way');
+@@ -565,7 +573,7 @@ describe('field generate: filling a leaf that shipped without takes', () => {
+     ).rejects.toThrow('the entry already says what to generate, so --text');
+     // Nothing was spent: the refusal is pre-flight, and the same run
+     // without the flag still works.
+-    expect(existsSync(join(root, 'songs/creek/audio/topline'))).toBe(false);
++    expect(existsSync(join(root, 'songs/creek.field/audio/topline'))).toBe(false);
+     await generateVariants(root, 'topline', run);
+     expect(takesOf('topline').variants).toHaveLength(2);
+   });
+@@ -592,7 +600,7 @@ describe('field generate: filling a leaf that shipped without takes', () => {
+     await expect(generateVariants(root, 'topline', { ...run, text: 'a line' })).rejects.toThrow(
+       '"topline" is already a track in creek',
+     );
+-    expect(existsSync(join(root, 'songs/creek/audio/topline'))).toBe(false);
++    expect(existsSync(join(root, 'songs/creek.field/audio/topline'))).toBe(false);
+   });
+ 
+   itSpawnsAWorker('leaves the leaf byte-identical, writing the takes beside the audio', async () => {
+@@ -600,21 +608,20 @@ describe('field generate: filling a leaf that shipped without takes', () => {
+     // committed, and generating into it made using the tool as documented
+     // produce a diff. Bytes, not just content — a re-emit that happened to
+     // round-trip would still rewrite comments and key order.
+-    writeLeaf(`# generate your own\n${TAKELESS}`);
+-    const leafPath = join(root, 'songs/creek/tracks/topline.yaml');
+-    const before = readFileSync(leafPath);
++    writeLeaf(TAKELESS, '# generate your own');
++    const before = readFileSync(leafPath());
+     await generateVariants(root, 'topline', run);
+-    expect(readFileSync(leafPath).equals(before)).toBe(true);
++    expect(readFileSync(leafPath()).equals(before)).toBe(true);
+ 
+     // …and the takes went to their own file, beside the WAVs they pin.
+-    expect(existsSync(join(root, 'songs/creek/audio/topline/variants.yaml'))).toBe(true);
++    expect(existsSync(join(root, 'songs/creek.field/audio/topline/variants.yaml'))).toBe(true);
+     expect(takesOf('topline').chosen).toBe(1);
+     expect(takesOf('topline').variants).toHaveLength(2);
+ 
+     // Choosing is the same promise: it moves a line in the takes file and
+     // the track file still does not change.
+     await chooseVariant(root, 'topline', { song: 'creek', variant: 2 });
+-    expect(readFileSync(leafPath).equals(before)).toBe(true);
++    expect(readFileSync(leafPath()).equals(before)).toBe(true);
+     expect(takesOf('topline').chosen).toBe(2);
+     expect((await check(root)).diagnostics).toEqual([]);
+   });
+@@ -637,29 +644,30 @@ describe('field generate: entry mechanics (nested-tracks.md §18 step 3)', () =>
+   // name; the run writes gen-keyed takes and must leave every authored
+   // file byte-identical.
+   function writeGenLeaf(): void {
+-    mkdirSync(join(root, 'songs/creek/tracks'), { recursive: true });
+-    writeFileSync(
+-      join(root, 'songs/creek/tracks/rain-pad.yaml'),
+-      'name: rain-pad\ninputs:\n  - generative:\n      prompt: soft rain over a warm pad\n' +
+-        '      bpm: 96\n      duration_seconds: 10\n',
+-    );
++    writeCompactSong(root, 'creek', {
++      tracks: {
++        'rain-pad':
++          'inputs:\n  - generative:\n      prompt: soft rain over a warm pad\n      bpm: 96\n      duration_seconds: 10\n',
++      },
++    });
+   }
+ 
+   itSpawnsAWorker('fills by gen node name and leaves the track file untouched', async () => {
+     writeGenLeaf();
+-    const trackPath = join(root, 'songs/creek/tracks/rain-pad.yaml');
++    const trackPath = join(root, 'songs/creek.field/tracks/rain-pad/parts/rain-pad.yaml');
+     const before = readFileSync(trackPath, 'utf8');
+     const result = await generateVariants(root, 'rain-pad', {
+       song: 'creek',
+       seed: 7,
+       variants: 2,
+     });
+-    expect(result.recipePath).toBe('songs/creek/tracks/rain-pad.yaml');
++    // A fill names the file of the track the entry is on.
++    expect(result.recipePath).toBe('songs/creek.field/tracks/rain-pad/track.yaml');
+     // The design constraint, asserted at the byte level: generating
+     // changes nothing about the track file.
+     expect(readFileSync(trackPath, 'utf8')).toBe(before);
+     const takes = readFileSync(
+-      join(root, 'songs/creek/audio/rain-pad/variants.yaml'),
++      join(root, 'songs/creek.field/audio/rain-pad/variants.yaml'),
+       'utf8',
+     );
+     expect(takes).toContain('gen: rain-pad');
+@@ -693,11 +701,8 @@ describe('field generate: entry mechanics (nested-tracks.md §18 step 3)', () =>
+     writeFileSync(src, 'asset bytes');
+     await importAsset(root, 'creek', src, 'other');
+     rmSync(src);
+-    const assetsPath = join(root, 'songs/creek/assets.yaml');
+-    writeFileSync(
+-      assetsPath,
+-      readFileSync(assetsPath, 'utf8').replaceAll('other', 'rain-pad'),
+-    );
++    // A package's asset is named by its folder.
++    renameSync(join(root, 'songs/creek.field/audio/other'), join(root, 'songs/creek.field/audio/rain-pad'));
+     await expect(
+       generateVariants(root, 'rain-pad', { song: 'creek', seed: 7, variants: 1 }),
+     ).rejects.toThrow('is also an asset in creek');
+@@ -706,11 +711,10 @@ describe('field generate: entry mechanics (nested-tracks.md §18 step 3)', () =>
+   });
+ 
+   it('a supercollider node is built, not generated', async () => {
+-    mkdirSync(join(root, 'songs/creek/tracks'), { recursive: true });
+-    writeFileSync(
+-      join(root, 'songs/creek/tracks/kit.yaml'),
+-      'name: kit\ninputs:\n  - supercollider:\n      source: kit.scd\n      seed: 1\n      duration: 2\n',
+-    );
++    writeFileSync(join(root, 'shared/instruments/kit.scd'), '{ WhiteNoise.ar }');
++    writeCompactSong(root, 'creek', {
++      tracks: { kit: 'inputs:\n  - supercollider:\n      source: kit.scd\n      seed: 1\n      duration: 2\n' },
++    });
+     await expect(
+       generateVariants(root, 'kit', { song: 'creek', seed: 7, variants: 1 }),
+     ).rejects.toThrow('built by a rule, not generated');
+@@ -722,7 +726,7 @@ describe('field generate: entry mechanics (nested-tracks.md §18 step 3)', () =>
+     const result = await chooseVariant(root, 'rain-pad', { song: 'creek', variant: 2 });
+     expect(result.previous).toBe(1);
+     const takes = readFileSync(
+-      join(root, 'songs/creek/audio/rain-pad/variants.yaml'),
++      join(root, 'songs/creek.field/audio/rain-pad/variants.yaml'),
+       'utf8',
+     );
+     expect(takes).toContain('gen: rain-pad');
+@@ -736,7 +740,7 @@ describe('field generate: entry mechanics (nested-tracks.md §18 step 3)', () =>
+     // never sees the choice.
+     writeGenLeaf();
+     await generateVariants(root, 'rain-pad', { song: 'creek', seed: 7, variants: 2 });
+-    const takesPath = join(root, 'songs/creek/audio/rain-pad/variants.yaml');
++    const takesPath = join(root, 'songs/creek.field/audio/rain-pad/variants.yaml');
+     const raw = readFileSync(takesPath, 'utf8');
+     writeFileSync(takesPath, raw.replace('gen: rain-pad', 'gen: other-name'));
+     await expect(
+diff --git a/src/commands/insert.test.ts b/src/commands/insert.test.ts
+index e94a082f..69ab8059 100644
+--- a/src/commands/insert.test.ts
++++ b/src/commands/insert.test.ts
+@@ -3,9 +3,11 @@ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import type { PluginInfo } from '../audio/plugins.js';
+-import { scaffoldSong } from './create.js';
++import { createSong, scaffoldSong } from './create.js';
+ import { init } from './init.js';
+ import { addInsert, chooserItems, positionLabels } from './insert.js';
++import { packageChain } from '../package/edit.js';
++import { writeCompactSong } from '../testing/compact-song.js';
+ 
+ const entry = (
+   name: string,
+@@ -32,30 +34,46 @@ describe('field insert add', () => {
+     writeFileSync(join(root, '.field/plugins.json'), JSON.stringify({ plugins, failed: [] }));
+   };
+ 
++  // opener's track lead, with the lines after its name.
++  const writeLead = (lines: string[] = []): void => {
++    writeCompactSong(root, 'opener', { tracks: { lead: ['name: lead', ...lines] } });
++  };
++  const pkg = (): string => join(root, 'songs/opener.field');
++  // The lead's chain, in order, each insert's file as it stands.
++  const chain = (): string[] =>
++    packageChain(pkg(), 'lead').map((r) => readFileSync(join(pkg(), 'tracks/lead/inserts', `${r.id}.yaml`), 'utf8'));
++
++  // opener as a song directory, for what only a track file does: backfill
++  // the ids of a chain's incumbents, which a package's chain refuses.
+   const lead = (): string => join(root, 'songs/opener/tracks/lead.yaml');
++  const directoryOpener = (): void => {
++    rmSync(pkg(), { recursive: true });
++    scaffoldSong(root, 'opener');
++  };
+ 
+   beforeEach(() => {
+     root = mkdtempSync(join(tmpdir(), 'field-insert-add-'));
+     init({ dir: root, name: 'test-album' });
+-    scaffoldSong(root, 'opener');
+-    writeFileSync(lead(), 'name: lead\n');
++    createSong(root, 'opener');
++    writeLead();
+   });
+ 
+   afterEach(() => {
+     rmSync(root, { recursive: true, force: true });
+   });
+ 
+-  it('writes a pinned insert and keeps hand-written comments', async () => {
+-    writeFileSync(lead(), '# keep me\nname: lead # and me\n');
++  it("writes a pinned insert in a file of its own, and leaves the track's file as it was", async () => {
++    const track = join(pkg(), 'tracks/lead/track.yaml');
++    writeFileSync(track, '# keep me\nname: lead # and me\n');
+     writeInventory([entry('Verbatron', 'au', 'aufx/vrbt/test', { latency: 64 })]);
+     const outcome = await addInsert(root, 'lead', { plugin: 'Verbatron' });
+     expect(outcome.position).toBe(1);
+     expect(outcome.chainLength).toBe(1);
+     expect(outcome.handle).toBe('Verbatron');
+     expect(outcome.address).toBe('lead'); // bare while unique (§2's grammar)
+-    const text = readFileSync(lead(), 'utf8');
+-    expect(text).toContain('# keep me');
+-    expect(text).toContain('# and me');
++    expect(readFileSync(track, 'utf8')).toBe('# keep me\nname: lead # and me\n');
++    expect(outcome.file!.startsWith('songs/opener.field/tracks/lead/inserts/')).toBe(true);
++    const text = readFileSync(join(root, outcome.file!), 'utf8');
+     expect(text).toContain('plugin: Verbatron');
+     expect(text).toContain('au: aufx/vrbt/test');
+     expect(text).toContain('version: 2.1.0');
+@@ -65,14 +83,11 @@ describe('field insert add', () => {
+   it('omits latency when the scan reports zero', async () => {
+     writeInventory([entry('Verbatron', 'au', 'aufx/vrbt/test')]);
+     await addInsert(root, 'lead', { plugin: 'Verbatron' });
+-    expect(readFileSync(lead(), 'utf8')).not.toContain('latency');
++    expect(chain()).toEqual([expect.not.stringContaining('latency')]);
+   });
+ 
+   it('appends at the end by default and honors --at', async () => {
+-    writeFileSync(
+-      lead(),
+-      ['name: lead', 'inserts:', '  - effect: eq', '    bands:', '      - type: highshelf', '        frequency: 8000', '        gain_db: 2', ''].join('\n'),
+-    );
++    writeLead(['inserts:', '  - effect: eq', '    bands:', '      - type: highshelf', '        frequency: 8000', '        gain_db: 2']);
+     writeInventory([entry('Verbatron', 'au', 'aufx/vrbt/test'), entry('Alpha', 'au', 'aufx/alfa/test')]);
+     const appended = await addInsert(root, 'lead', { plugin: 'Verbatron' });
+     expect(appended.position).toBe(2); // non-TTY, no flag: the end, silently
+@@ -81,6 +96,7 @@ describe('field insert add', () => {
+     await expect(addInsert(root, 'lead', { plugin: 'Verbatron', at: '9', id: 'x' })).rejects.toThrow(
+       /not a position in a chain of 3/,
+     );
++    expect(chain().map((t) => /^(?:plugin|effect): (.+)$/m.exec(t)![1])).toEqual(['Alpha', 'eq', 'Verbatron']);
+   });
+ 
+   it('refuses without an inventory, naming the scan', async () => {
+@@ -118,10 +134,7 @@ describe('field insert add', () => {
+   });
+ 
+   it('sorts chooser rows recents-first and disables versionless rows', async () => {
+-    writeFileSync(
+-      lead(),
+-      ['name: lead', 'inserts:', '  - plugin: Zeta', '    au: aufx/zeta/test', '    version: 2.1.0', ''].join('\n'),
+-    );
++    writeLead(['inserts:', '  - plugin: Zeta', '    au: aufx/zeta/test', '    version: 2.1.0']);
+     writeInventory([
+       entry('Alpha', 'au', 'aufx/alfa/test'),
+       entry('NoVersion', 'au', 'aufx/nver/test', { version: '' }),
+@@ -141,7 +154,7 @@ describe('field insert add', () => {
+     // Zeta is pinned in the project already, so it sorts above Alpha.
+     expect(seen[0]!.startsWith('Zeta')).toBe(true);
+     // A cancelled chooser writes nothing.
+-    expect(readFileSync(lead(), 'utf8')).not.toContain('Alpha');
++    expect(chain()).toEqual([expect.stringContaining('plugin: Zeta')]);
+   });
+ 
+   it('adds the identifier to rows that collide on name, format, and version', () => {
+@@ -154,17 +167,7 @@ describe('field insert add', () => {
+   });
+ 
+   it('offers positions by name with the end as default, and places the pick', async () => {
+-    writeFileSync(
+-      lead(),
+-      [
+-        'name: lead',
+-        'inserts:',
+-        '  - plugin: Zeta',
+-        '    au: aufx/zeta/test',
+-        '    version: 2.1.0',
+-        '',
+-      ].join('\n'),
+-    );
++    writeLead(['inserts:', '  - plugin: Zeta', '    au: aufx/zeta/test', '    version: 2.1.0']);
+     writeInventory([entry('Alpha', 'au', 'aufx/alfa/test'), entry('Zeta', 'au', 'aufx/zeta/test')]);
+     const outcome = await addInsert(root, 'lead', {
+       plugin: 'Alpha',
+@@ -177,11 +180,11 @@ describe('field insert add', () => {
+       },
+     });
+     expect(outcome.position).toBe(1);
+-    const text = readFileSync(lead(), 'utf8');
+-    expect(text.indexOf('Alpha')).toBeLessThan(text.indexOf('Zeta'));
++    expect(chain()).toEqual([expect.stringContaining('plugin: Alpha'), expect.stringContaining('plugin: Zeta')]);
+   });
+ 
+   it('prompts ids for the whole identity group and discloses the backfill', async () => {
++    directoryOpener();
+     writeFileSync(
+       lead(),
+       ['name: lead', 'inserts:', '  - plugin: Verbatron', '    au: aufx/vrbt/test', '    version: 2.1.0', ''].join('\n'),
+@@ -212,6 +215,7 @@ describe('field insert add', () => {
+     // pinBeforeCheck pins the incumbent — matching only the identity
+     // let a hand-authored `- plugin: X` slip past, and the command
+     // wrote exactly the file §2 promises it will not.
++    directoryOpener();
+     writeFileSync(lead(), ['name: lead', 'inserts:', '  - plugin: Verbatron', ''].join('\n'));
+     writeInventory([entry('Verbatron', 'au', 'aufx/vrbt/test')]);
+     const answers = ['crush', 'slap'];
+@@ -227,10 +231,7 @@ describe('field insert add', () => {
+   });
+ 
+   it('refuses the duplicate case without a TTY, and takes --id when incumbents are id-ed', async () => {
+-    writeFileSync(
+-      lead(),
+-      ['name: lead', 'inserts:', '  - plugin: Verbatron', '    id: crush', '    au: aufx/vrbt/test', '    version: 2.1.0', ''].join('\n'),
+-    );
++    writeLead(['inserts:', '  - plugin: Verbatron', '    id: crush', '    au: aufx/vrbt/test', '    version: 2.1.0']);
+     writeInventory([entry('Verbatron', 'au', 'aufx/vrbt/test')]);
+     await expect(addInsert(root, 'lead', { plugin: 'Verbatron' })).rejects.toThrow(
+       /every instance needs an id/,
+@@ -243,6 +244,8 @@ describe('field insert add', () => {
+   });
+ 
+   it('resolves bare track names project-wide and demands a qualifier on collision', async () => {
++    // closer is a song directory: a package's insert reports its track's
++    // bare name as the address, even where the name collides.
+     scaffoldSong(root, 'closer');
+     writeFileSync(join(root, 'songs/closer/tracks/lead.yaml'), 'name: lead\n');
+     writeInventory([entry('Verbatron', 'au', 'aufx/vrbt/test')]);
+diff --git a/src/commands/play-daemon.test.ts b/src/commands/play-daemon.test.ts
+index 303ca041..8a1704d1 100644
+--- a/src/commands/play-daemon.test.ts
++++ b/src/commands/play-daemon.test.ts
+@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { writeWavFloat32 } from '../audio/wav.js';
+ import { AudiodClient, daemonBinary } from '../audiod/client.js';
+ import { loadProject, type LoadedProject } from '../model/project.js';
+-import { scaffoldSong } from './create.js';
++import { createSong } from './create.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+ import { playThroughDaemon, resolvePlayables } from './play.js';
+@@ -38,7 +38,7 @@ describe.skipIf(!binary)('field play through the daemon', () => {
+     process.env['FIELD_AUDIOD_NULL'] = '1';
+     root = mkdtempSync(join(tmpdir(), 'field-playd-'));
+     init({ dir: root, name: 'test-album' });
+-    scaffoldSong(root, 'creek'); // 120 bpm 4/4: one beat = 24000 samples
++    createSong(root, 'creek'); // 120 bpm 4/4: one beat = 24000 samples
+     await importTone('blip', 12000); // 0.25 s
+     project = loadProject(root);
+   });
+@@ -283,7 +283,7 @@ describe.skipIf(!binary)('field play through the daemon', () => {
+ 
+     const lines = await transportStatusLines(root, project);
+     expect(lines[0]).toMatch(/^playing {2}\d+\.\d+\.\d+ \(/);
+-    expect(lines[1]).toContain(['songs', 'creek', 'audio', 'long', 'long.wav'].join(sep));
++    expect(lines[1]).toContain(['songs', 'creek.field', 'audio', 'long', 'long.wav'].join(sep));
+ 
+     // Bar 3 at 120 bpm = 8 beats = 192000 samples.
+     expect(await transportLocate(root, project, '3.1.1')).toBe('3.1.1 (0:04.0)');
+diff --git a/src/commands/plugins.test.ts b/src/commands/plugins.test.ts
+index 2c567bd5..111d2d1d 100644
+--- a/src/commands/plugins.test.ts
++++ b/src/commands/plugins.test.ts
+@@ -7,12 +7,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
+ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+-import { scaffoldSong } from './create.js';
++import { createSong, scaffoldSong } from './create.js';
+ import { init } from './init.js';
+ import { pinProject, pinBeforeCheck } from './plugins.js';
+ import { sha256Text } from '../hash.js';
+ import { loadProject, verifyAssetHashes } from '../model/project.js';
+ import type { PluginInventory } from '../audio/plugins.js';
++import { compactSong, writeCompactSong } from '../testing/compact-song.js';
+ 
+ let root: string;
+ 
+@@ -40,19 +41,35 @@ const inventory: PluginInventory = {
+ beforeEach(() => {
+   root = mkdtempSync(join(tmpdir(), 'field-plugins-test-'));
+   init({ dir: root, name: 'test-album' });
+-  scaffoldSong(root, 'opener');
++  createSong(root, 'opener');
++  tracks = {};
+ });
+ 
+ afterEach(() => {
+   rmSync(root, { recursive: true, force: true });
+ });
+ 
++// pinProject writes a pin into a track file's inserts, which a package
++// keeps in files of their own, so its tests run on a song directory.
+ function writeTrack(yaml: string, name = 'lead'): string {
+   const path = join(root, 'songs/opener/tracks', `${name}.yaml`);
+   writeFileSync(path, yaml);
+   return path;
+ }
+ 
++// The package's tracks so far. `inMemory` reads them as the package
++// would hold them, for a song with errors a package can't be written
++// with; `onDisk` writes the package and loads the project.
++let tracks: Record<string, string>;
++function track(yaml: string, name = 'lead'): void {
++  tracks[name] = yaml;
++}
++const inMemory = () => compactSong(root, 'opener', { tracks }).project;
++function onDisk() {
++  writeCompactSong(root, 'opener', { tracks });
++  return loadProject(root);
++}
++
+ function writeInventory(): void {
+   mkdirSync(join(root, '.field'), { recursive: true });
+   writeFileSync(join(root, '.field', 'plugins.json'), JSON.stringify(inventory));
+@@ -67,6 +84,11 @@ function stateBlob(content: string, slugDir = 'field-fixture'): string {
+ }
+ 
+ describe('pinProject (decision 2)', () => {
++  beforeEach(() => {
++    rmSync(join(root, 'songs/opener.field'), { recursive: true });
++    scaffoldSong(root, 'opener');
++  });
++
+   it('writes identity, version and latency back, keeping comments, and is idempotent', () => {
+     const path = writeTrack(
+       [
+@@ -143,16 +165,6 @@ describe('pinProject (decision 2)', () => {
+     expect(readFileSync(path, 'utf8')).toContain('vst3: 1beeb215');
+   });
+ 
+-  it('keeps the built-in arms their own diagnostics through the dispatch (minjudd)', () => {
+-    writeTrack('name: lead\ninserts:\n  - effect: freeverb\n    decayy: 2.0\ninputs: []\n');
+-    const typo = loadProject(root).diagnostics.map((d) => d.message);
+-    expect(typo.some((m) => m.includes('decayy'))).toBe(true);
+-
+-    writeTrack('name: lead\ninserts:\n  - effect: revrb\n    mix: 0.3\ninputs: []\n');
+-    const wrongEffect = loadProject(root).diagnostics.map((d) => d.message);
+-    expect(wrongEffect.some((m) => m.includes('freeverb'))).toBe(true);
+-  });
+-
+   it('updates a drifted version only under --update (decision 9)', () => {
+     const path = writeTrack(
+       'name: lead\ninserts:\n  - plugin: Field Fixture\n    vst3: 1beeb215\n    version: 0.9.0\ninputs: []\n',
+@@ -194,14 +206,24 @@ describe('pinProject (decision 2)', () => {
+ });
+ 
+ describe('hosted-insert check rules', () => {
++  it('keeps the built-in arms their own diagnostics through the dispatch (minjudd)', () => {
++    track('name: lead\ninserts:\n  - effect: freeverb\n    decayy: 2.0\ninputs: []\n');
++    const typo = inMemory().diagnostics.map((d) => d.message);
++    expect(typo.some((m) => m.includes('decayy'))).toBe(true);
++
++    track('name: lead\ninserts:\n  - effect: revrb\n    mix: 0.3\ninputs: []\n');
++    const wrongEffect = inMemory().diagnostics.map((d) => d.message);
++    expect(wrongEffect.some((m) => m.includes('freeverb'))).toBe(true);
++  });
++
+   it('flags an unpinned insert as an error naming the scan', () => {
+-    writeTrack('name: lead\ninserts:\n  - plugin: Field Fixture\ninputs: []\n');
+-    const project = loadProject(root);
++    track('name: lead\ninserts:\n  - plugin: Field Fixture\ninputs: []\n');
++    const project = inMemory();
+     expect(project.diagnostics.some((d) => d.message.includes('is not pinned'))).toBe(true);
+   });
+ 
+   it('requires ids when one chain repeats a plugin (decision 6), scoped per track', () => {
+-    writeTrack(
++    track(
+       [
+         'name: lead',
+         'inserts:',
+@@ -216,11 +238,8 @@ describe('hosted-insert check rules', () => {
+       ].join('\n'),
+     );
+     // The same plugin on another track needs nothing.
+-    writeTrack(
+-      'name: pad\ninserts:\n  - plugin: Field Fixture\n    vst3: 1beeb215\n    version: 1.0.0\ninputs: []\n',
+-      'pad',
+-    );
+-    const project = loadProject(root);
++    track('name: pad\ninserts:\n  - plugin: Field Fixture\n    vst3: 1beeb215\n    version: 1.0.0\ninputs: []\n', 'pad');
++    const project = inMemory();
+     const messages = project.diagnostics.map((d) => d.message);
+     expect(messages.some((m) => m.includes('appears 2 times in one chain'))).toBe(true);
+     expect(messages.filter((m) => m.includes('appears'))).toHaveLength(1);
+@@ -228,7 +247,7 @@ describe('hosted-insert check rules', () => {
+ 
+   it('resolves state refs: missing errors, ambiguity errors, misplaced warns (decision 4)', async () => {
+     const sha = stateBlob('{"offset":0.1}');
+-    writeTrack(
++    track(
+       [
+         'name: lead',
+         'inserts:',
+@@ -240,7 +259,7 @@ describe('hosted-insert check rules', () => {
+         '',
+       ].join('\n'),
+     );
+-    expect(loadProject(root).diagnostics).toEqual([]);
++    expect(onDisk().diagnostics).toEqual([]);
+ 
+     // Misplaced: correct content, unconventional directory — a warning.
+     rmSync(join(root, 'shared', 'plugins'), { recursive: true });
+@@ -251,7 +270,7 @@ describe('hosted-insert check rules', () => {
+ 
+     // Missing entirely: an error.
+     rmSync(join(root, 'shared', 'plugins'), { recursive: true });
+-    const missing = loadProject(root);
++    const missing = inMemory();
+     expect(missing.diagnostics.some((d) => d.message.includes('no state blob matching'))).toBe(
+       true,
+     );
+@@ -266,7 +285,7 @@ describe('hosted-insert check rules', () => {
+   });
+ 
+   it('validates params against the inventory when installed, defers when not (decision 3)', () => {
+-    writeTrack(
++    track(
+       [
+         'name: lead',
+         'inserts:',
+@@ -281,7 +300,7 @@ describe('hosted-insert check rules', () => {
+       ].join('\n'),
+     );
+     // No inventory: repository facts only — the typo is deferred.
+-    expect(loadProject(root).diagnostics).toEqual([]);
++    expect(onDisk().diagnostics).toEqual([]);
+ 
+     writeInventory();
+     const messages = loadProject(root).diagnostics.map((d) => d.message);
+@@ -293,7 +312,7 @@ describe('hosted-insert check rules', () => {
+ 
+   it('strings are for labels the plugin offers, numbers for the rest (decision 3, minjudd)', () => {
+     writeInventory();
+-    writeTrack(
++    track(
+       [
+         'name: lead',
+         'inserts:',
+@@ -307,24 +326,24 @@ describe('hosted-insert check rules', () => {
+         '',
+       ].join('\n'),
+     );
+-    const messages = loadProject(root).diagnostics.map((d) => d.message);
++    const messages = inMemory().diagnostics.map((d) => d.message);
+     expect(
+       messages.some((m) => m.includes('param "Gain" takes a number')),
+     ).toBe(true);
+     expect(messages.some((m) => m.includes('"9:1" is not one of 2:1, 4:1, 8:1'))).toBe(true);
+ 
+-    writeTrack(
++    track(
+       'name: lead\ninserts:\n  - plugin: Field Fixture\n    vst3: 1beeb215\n    version: 1.0.0\n    params:\n      Ratio: 4:1\ninputs: []\n',
+     );
+-    expect(loadProject(root).diagnostics).toEqual([]);
++    expect(onDisk().diagnostics).toEqual([]);
+   });
+ 
+   it('warns on version drift against the inventory without failing the gate (decision 9)', () => {
+-    writeTrack(
++    track(
+       'name: lead\ninserts:\n  - plugin: Field Fixture\n    vst3: 1beeb215\n    version: 0.9.0\ninputs: []\n',
+     );
+     writeInventory();
+-    const drift = loadProject(root).diagnostics.find((d) =>
++    const drift = onDisk().diagnostics.find((d) =>
+       d.message.includes('pinned at 0.9.0; installed is 1.0.0'),
+     );
+     expect(drift?.severity).toBe('warning');
+diff --git a/src/commands/pull.test.ts b/src/commands/pull.test.ts
+index cc1ab4f1..6ef78e07 100644
+--- a/src/commands/pull.test.ts
++++ b/src/commands/pull.test.ts
+@@ -5,13 +5,14 @@ import { pathToFileURL } from 'node:url';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { buildLabels } from './build.js';
+ import { LFS_FILTER_CONFIG } from './clone.js';
+-import { scaffoldSong } from './create.js';
++import { createSong } from './create.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+ import { pull } from './pull.js';
+ import { push } from './push.js';
+ import { git } from '../git.js';
+ import { fileStore } from '../remote/credentials.js';
++import { writeCompactSong } from '../testing/compact-song.js';
+ import { fakeRemote, type FakeRemote } from '../testing/fake-remote.js';
+ import type { GeneratorRunner } from '../graph/build.js';
+ 
+@@ -65,15 +66,13 @@ beforeEach(async () => {
+   tmp = mkdtempSync(join(tmpdir(), 'field-pull-'));
+   source = join(tmp, 'source');
+   init({ dir: source, name: 'chemicals' });
+-  scaffoldSong(source, 'creek');
++  createSong(source, 'creek');
+   const wav = join(tmp, 'pad.wav');
+   writeWav(wav);
+   await importAsset(source, 'creek', wav, 'pad');
+-  writeFileSync(
+-    join(source, 'songs/creek/tracks/pad-eq.yaml'),
+-    'name: pad-eq\ninserts:\n  - effect: eq\n    bands:\n      - type: lowpass\n        frequency: 700\ninputs:\n  - audio: pad\n',
+-  );
+-  writeFileSync(join(source, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: pad-eq\n');
++  writeCompactSong(source, 'creek', {
++    tracks: { 'pad-eq': 'inserts:\n  - effect: eq\n    bands:\n      - type: lowpass\n        frequency: 700\ninputs:\n  - audio: pad\n' },
++  });
+   await buildLabels(source, ['//songs/creek/track:master'], copyingRunner);
+   git(['add', '-A'], { cwd: source });
+   git(['-c', 'user.name=field-test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '-m', 'chemicals'], {
+diff --git a/src/commands/push.test.ts b/src/commands/push.test.ts
+index 611c15b4..7e420b43 100644
+--- a/src/commands/push.test.ts
++++ b/src/commands/push.test.ts
+@@ -4,12 +4,13 @@ import { join } from 'node:path';
+ import { pathToFileURL } from 'node:url';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { buildLabels } from './build.js';
+-import { scaffoldSong } from './create.js';
++import { createSong } from './create.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+ import { describeOffer, push, remoteGitConfig, runningCliHelper } from './push.js';
+ import { git } from '../git.js';
+ import { fileStore } from '../remote/credentials.js';
++import { writeCompactSong } from '../testing/compact-song.js';
+ import { fakeRemote, type FakeRemote } from '../testing/fake-remote.js';
+ import type { GeneratorRunner } from '../graph/build.js';
+ 
+@@ -67,22 +68,16 @@ beforeEach(async () => {
+   tmp = mkdtempSync(join(tmpdir(), 'field-push-'));
+   source = join(tmp, 'source');
+   init({ dir: source, name: 'chemicals' });
+-  scaffoldSong(source, 'creek');
++  createSong(source, 'creek');
+   const wav = join(tmp, 'pad.wav');
+   writeWav(wav);
+   await importAsset(source, 'creek', wav, 'pad');
+-  writeFileSync(
+-    join(source, 'songs/creek/tracks/pad-eq.yaml'),
+-    'name: pad-eq\ninserts:\n  - effect: eq\n    bands:\n      - type: lowpass\n        frequency: 700\ninputs:\n  - audio: pad\n',
+-  );
+-  writeFileSync(join(source, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: pad-eq\n');
++  writeCompactSong(source, 'creek', {
++    tracks: { 'pad-eq': 'inserts:\n  - effect: eq\n    bands:\n      - type: lowpass\n        frequency: 700\ninputs:\n  - audio: pad\n' },
++  });
+   // A recipe-only song beside it: nothing above its request can be keyed.
+-  scaffoldSong(source, 'tall-grass');
+-  writeFileSync(
+-    join(source, 'songs/tall-grass/tracks/topline.yaml'),
+-    'name: topline\ninputs:\n  - generative:\n      text: the water knows the way\n',
+-  );
+-  writeFileSync(join(source, 'songs/tall-grass/tracks/master.yaml'), 'name: master\ninputs:\n  - track: topline\n');
++  createSong(source, 'tall-grass');
++  writeCompactSong(source, 'tall-grass', { tracks: { topline: 'inputs:\n  - generative:\n      text: the water knows the way\n' } });
+   await buildLabels(source, ['//songs/creek/track:master'], copyingRunner);
+   commit('chemicals');
+   branch = git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: source });
+@@ -163,7 +158,7 @@ describe('field push', { timeout: GIT_HEAVY_MS }, () => {
+   });
+ 
+   it('offers nothing for a working tree with uncommitted changes, and says so', async () => {
+-    writeFileSync(join(source, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: pad-eq\n# edited\n');
++    writeFileSync(join(source, 'songs/creek.field/tracks/master/track.yaml'), 'name: master\n# edited\n');
+     const { opts, out } = options();
+     const result = await push(opts);
+     expect(result.note).toContain('uncommitted changes');
+diff --git a/src/commands/ui-timeline.test.ts b/src/commands/ui-timeline.test.ts
+index a1406b8a..48d6ff9d 100644
+--- a/src/commands/ui-timeline.test.ts
++++ b/src/commands/ui-timeline.test.ts
+@@ -4,10 +4,11 @@ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import { writeWavFloat32 } from '../audio/wav.js';
+ import { loadProject } from '../model/project.js';
+-import { scaffoldSong, createTrack } from './create.js';
++import { createSong, createTrack, scaffoldSong } from './create.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+ import { projectTimeline } from './ui-timeline.js';
++import { writeCompactSong, type CompactTexts } from '../testing/compact-song.js';
+ 
+ // A lane's `entry` is what every socket op writes through, into the
+ // document's `inputs:` list. Receives draw no lane, so the lane list is
+@@ -17,28 +18,45 @@ import { projectTimeline } from './ui-timeline.js';
+ describe('timeline lanes', () => {
+   let root: string;
+ 
+-  beforeEach(async () => {
+-    root = mkdtempSync(join(tmpdir(), 'field-ui-timeline-'));
+-    init({ dir: root, name: 'album' });
+-    scaffoldSong(root, 'creek');
++  const importAudio = async () => {
+     for (const name of ['riff', 'pad']) {
+       const src = join(root, `${name}.wav`);
+       writeWavFloat32(src, 48000, [new Float32Array(4800)]);
+       await importAsset(root, 'creek', src, name);
+     }
++  };
++
++  beforeEach(async () => {
++    root = mkdtempSync(join(tmpdir(), 'field-ui-timeline-'));
++    init({ dir: root, name: 'album' });
++    createSong(root, 'creek');
++    await importAudio();
+   });
+ 
++  // creek as a song directory, for what only a track file has: a receive
++  // in its inputs:, and a record entry with no takes yet. A package keeps
++  // a receive in a file of its own, outside the lanes' order, and holds a
++  // record entry only by its takes.
++  const directoryCreek = async () => {
++    rmSync(join(root, 'songs/creek.field'), { recursive: true });
++    scaffoldSong(root, 'creek');
++    await importAudio();
++  };
++
+   afterEach(() => {
+     rmSync(root, { recursive: true, force: true });
+   });
+ 
++  const song = (tracks: NonNullable<CompactTexts['tracks']>) => writeCompactSong(root, 'creek', { tracks });
++
+   function lanesOf(song = 'creek') {
+     const project = loadProject(root);
+     const loaded = project.songs.find((s) => s.name === song)!;
+     return projectTimeline(root, loaded, 48000, 96000, 8).lanes;
+   }
+ 
+-  it('names a placement by its index in inputs:, past a receive ahead of it', () => {
++  it('names a placement by its index in inputs:, past a receive ahead of it', async () => {
++    await directoryCreek();
+     writeFileSync(
+       join(root, 'songs/creek/tracks/master.yaml'),
+       ['name: master', 'inputs:', '  - receive: verb', '  - audio: riff', '  - audio: pad', ''].join('\n'),
+@@ -49,7 +67,8 @@ describe('timeline lanes', () => {
+     ]);
+   });
+ 
+-  it("does the same for a placed track's children", () => {
++  it("does the same for a placed track's children", async () => {
++    await directoryCreek();
+     createTrack(root, 'creek', 'keys');
+     writeFileSync(
+       join(root, 'songs/creek/tracks/keys.yaml'),
+@@ -60,7 +79,8 @@ describe('timeline lanes', () => {
+     expect(keys?.children?.map((l) => [l.name, l.entry])).toEqual([['pad', 1]]);
+   });
+ 
+-  it('names a record entry by its generator name, not by its position', () => {
++  it('names a record entry by its generator name, not by its position', async () => {
++    await directoryCreek();
+     createTrack(root, 'creek', 'vocal');
+     writeFileSync(
+       join(root, 'songs/creek/tracks/vocal.yaml'),
+@@ -78,56 +98,44 @@ describe('timeline lanes', () => {
+   });
+ 
+   it("carries each placed track's own rate, which its EQ designs at", () => {
+-    createTrack(root, 'creek', 'hi');
+-    writeFileSync(join(root, 'songs/creek/tracks/hi.yaml'), ['name: hi', 'rate: 96000', 'inputs: []', ''].join('\n'));
+-    createTrack(root, 'creek', 'plain');
+-    writeFileSync(join(root, 'songs/creek/tracks/plain.yaml'), ['name: plain', 'inputs: []', ''].join('\n'));
+-    writeFileSync(
+-      join(root, 'songs/creek/tracks/master.yaml'),
+-      ['name: master', 'inputs:', '  - track: hi', '  - track: plain', '  - audio: riff', ''].join('\n'),
+-    );
+-    expect(lanesOf().map((l) => [l.name, l.trackRate])).toEqual([
++    // An audio lane has no rate of its own. A package places audio only
++    // on a track, so the audio lane is plain's child.
++    song({
++      hi: ['rate: 96000', 'inputs: []'],
++      plain: ['inputs:', '  - audio: riff'],
++      master: ['inputs:', '  - track: hi', '  - track: plain'],
++    });
++    const lanes = lanesOf();
++    expect(lanes.map((l) => [l.name, l.trackRate])).toEqual([
+       ['hi', 96000],
+       ['plain', 48000],
+-      ['riff', null],
+     ]);
++    expect(lanes[1]!.children?.map((l) => [l.name, l.trackRate])).toEqual([['riff', null]]);
+   });
+ 
+   it('names supercollider entries by their generator name too', () => {
+-    createTrack(root, 'creek', 'synth');
+-    const sc = (id: string) => [`  - id: ${id}`, '    supercollider:', '      source: pad', '      seed: 1', '      duration: 1'];
+-    writeFileSync(
+-      join(root, 'songs/creek/tracks/synth.yaml'),
+-      ['name: synth', 'inputs:', ...sc('low'), ...sc('high'), ''].join('\n'),
+-    );
+-    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), ['name: master', 'inputs:', '  - track: synth', ''].join('\n'));
++    writeFileSync(join(root, 'shared/instruments/pad.scd'), '{ SinOsc.ar(220) }');
++    const sc = (id: string, at: string) => [`  - id: ${id}`, `    at: ${at}`, '    supercollider:', '      source: pad.scd', '      seed: 1', '      duration: 1'];
++    song({ synth: ['inputs:', ...sc('high', '[1]'), ...sc('low', '[2]')] });
+     const [synth] = lanesOf();
+-    expect(synth?.children?.map((l) => l.name)).toEqual(['synth-low', 'synth-high']);
++    expect(synth?.children?.map((l) => l.name)).toEqual(['synth-high', 'synth-low']);
+   });
+ 
+   it('draws an open window as long as its source plays, not to the song end', () => {
+     // riff is 4800 frames; the song here is 96000 samples long. An open
+     // window plays the source from its read offset to its end.
+-    writeFileSync(
+-      join(root, 'songs/creek/tracks/master.yaml'),
+-      ['name: master', 'inputs:', '  - audio: riff', '  - audio: pad', '    source_offset: 1200', ''].join('\n'),
+-    );
+-    expect(lanesOf().map((l) => [l.name, l.duration])).toEqual([
+-      ['riff', 4800],
+-      ['pad', 3600],
+-    ]);
++    song({ a: ['inputs:', '  - audio: riff'], b: ['inputs:', '  - audio: pad', '    source_offset: 1200'] });
++    expect(lanesOf().map((l) => l.children?.map((c) => [c.name, c.duration]))).toEqual([[['riff', 4800]], [['pad', 3600]]]);
+   });
+ 
+   it("draws a placed track's children where they sound, past its slip and source offset", () => {
+     // keys plays its render from source_offset - slip = 4800 - 1200 =
+     // 3600 at the window start (sample 0), so its child at local 0
+     // sounds at -3600 on the song's timeline.
+-    createTrack(root, 'creek', 'keys');
+-    writeFileSync(join(root, 'songs/creek/tracks/keys.yaml'), ['name: keys', 'inputs:', '  - audio: pad', ''].join('\n'));
+-    writeFileSync(
+-      join(root, 'songs/creek/tracks/master.yaml'),
+-      ['name: master', 'inputs:', '  - track: keys', '    source_offset: 4800', '    slip: 1200', ''].join('\n'),
+-    );
++    song({
++      keys: ['inputs:', '  - audio: pad'],
++      master: ['inputs:', '  - track: keys', '    source_offset: 4800', '    slip: 1200'],
++    });
+     const [keys] = lanesOf();
+     expect(keys?.start).toBe(0);
+     expect(keys?.children?.map((l) => l.start)).toEqual([-3600]);
+diff --git a/src/commands/ui.test.ts b/src/commands/ui.test.ts
+index 96b0a14b..392f0155 100644
+--- a/src/commands/ui.test.ts
++++ b/src/commands/ui.test.ts
+@@ -9,7 +9,7 @@ import { writeWavFloat32 } from '../audio/wav.js';
+ import { placedWindow } from '../generators/stem.js';
+ import { loadProject } from '../model/project.js';
+ import { check } from './check.js';
+-import { scaffoldSong } from './create.js';
++import { createSong } from './create.js';
+ import { init } from './init.js';
+ import { TempoMap } from '../time/tempo.js';
+ import { timeHash } from '../package/time.js';
+@@ -46,7 +46,7 @@ describe('starting field ui', () => {
+     const port = typeof address === 'object' && address !== null ? address.port : 0;
+     try {
+       init({ dir: root, name: 'album' });
+-      scaffoldSong(root, 'creek');
++      createSong(root, 'creek');
+       await expect(runUi(root, 'creek', { port, open: false })).rejects.toThrow(
+         `port ${port} is already in use`,
+       );
+diff --git a/src/commands/watch.test.ts b/src/commands/watch.test.ts
+index e262abbb..d9d690f1 100644
+--- a/src/commands/watch.test.ts
++++ b/src/commands/watch.test.ts
+@@ -5,11 +5,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+ import type { BuildOutcome, GeneratorRunner } from '../graph/build.js';
+ import { sha256Text } from '../hash.js';
+ import { TAKES_FILENAME } from '../schema/index.js';
+-import { convertSong } from './convert.js';
+-import { scaffoldSong } from './create.js';
++import { createSong } from './create.js';
+ import { importAsset } from './import.js';
+ import { init } from './init.js';
+ import { watchBuild, type WatchOptions } from './watch.js';
++import { writeCompactSong, type CompactTexts } from '../testing/compact-song.js';
+ 
+ // The watch loop against a real project and real FS events (FSEvents via
+ // fs.watch — macOS is the charter): baseline build, hash-moved reporting,
+@@ -39,10 +39,14 @@ function writeWav(path: string): void {
+   writeFileSync(path, Buffer.concat([header, data]));
+ }
+ 
+-const writeSound = (name: string, yaml: string) => {
+-  mkdirSync(join(root, 'songs/creek/tracks'), { recursive: true });
+-  writeFileSync(join(root, `songs/creek/tracks/${name}.yaml`), yaml);
++// The song's tracks so far, which each writeSound writes again as the
++// package, with any other files the texts name.
++let sounds: Record<string, string>;
++const writeSound = (name: string, yaml: string, files?: CompactTexts['files']) => {
++  sounds[name] = yaml;
++  writeCompactSong(root, 'creek', { tracks: sounds, ...(files !== undefined ? { files } : {}) });
+ };
++const pkg = () => join(root, 'songs/creek.field');
+ 
+ const eqYaml = (frequency: number) =>
+   [
+@@ -115,7 +119,8 @@ async function until<T>(get: () => T | undefined, ms = 8000): Promise<T> {
+ beforeEach(async () => {
+   root = mkdtempSync(join(tmpdir(), 'field-watch-'));
+   init({ dir: root, name: 'test-album' });
+-  scaffoldSong(root, 'creek');
++  createSong(root, 'creek');
++  sounds = {};
+   const src = join(root, '..', `field-watch-src-${Math.random()}.wav`);
+   writeWav(src);
+   await importAsset(root, 'creek', src, 'pad');
+@@ -130,22 +135,17 @@ afterEach(() => {
+ describe('watchBuild', { timeout: 20_000 }, () => {
+   it("bounces a song package's generated renders on each pass, and settles", async () => {
+     writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
+-    writeFileSync(
+-      join(root, 'songs/creek/tracks/tone.yaml'),
+-      'name: tone\ninputs:\n  - supercollider:\n      source: tone.scd\n      seed: 1\n      duration: 1\n',
+-    );
+-    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: tone\n');
+-    for (const name of ['pad-eq']) rmSync(join(root, 'songs/creek/tracks', `${name}.yaml`), { force: true });
+-    convertSong(root, 'creek');
++    writeCompactSong(root, 'creek', {
++      tracks: { tone: 'inputs:\n  - supercollider:\n      source: tone.scd\n      seed: 1\n      duration: 1\n' },
++    });
+     const { events, abort, done } = startWatch(['//songs/creek/track:master']);
+     await until(() => events.find((e) => e.kind === 'outcomes'));
+     await quiet(events);
+     abort.abort();
+     await done;
+-    const pkg = join(root, 'songs/creek.field');
+-    const renders = readdirSync(join(pkg, 'renders'));
++    const renders = readdirSync(join(pkg(), 'renders'));
+     expect(renders).toHaveLength(1);
+-    expect(readFileSync(join(pkg, 'tracks/tone/parts/tone.yaml'), 'utf8').split('\n')[0]).toBe(`render: ${renders[0]!.slice(0, -4)}`);
++    expect(readFileSync(join(pkg(), 'tracks/tone/parts/tone.yaml'), 'utf8').split('\n')[0]).toBe(`render: ${renders[0]!.slice(0, -4)}`);
+   });
+ 
+   it('baselines, then reports the label whose output hash moved', async () => {
+@@ -172,7 +172,10 @@ describe('watchBuild', { timeout: 20_000 }, () => {
+     const { events, abort, done } = startWatch(['//songs/creek/track:pad-eq']);
+     await until(() => events.find((e) => e.kind === 'outcomes'));
+ 
+-    writeSound('pad-eq', 'name: [broken\n');
++    // A package's YAML is the writer's, so the break goes in the track's
++    // file in place, as a type of track this Field doesn't read. (Its
++    // reader passes over a file that isn't YAML without a diagnostic.)
++    writeFileSync(join(pkg(), 'tracks/pad-eq/track.yaml'), 'name: pad-eq\ntype: bus\n');
+     const red = await until(() => events.find((e) => e.kind === 'diagnostics'));
+     if (red.kind !== 'diagnostics') return;
+     expect(red.lines.join('\n')).toContain('pad-eq');
+@@ -194,18 +197,17 @@ describe('watchBuild', { timeout: 20_000 }, () => {
+     const { events, abort, done } = startWatch(['//songs/creek/track:pad-eq']);
+     await until(() => events.find((e) => e.kind === 'outcomes'));
+ 
+-    // A dangling send is a warning: the edit must report it AND rebuild —
+-    // the frequency moved in the same write, so a change proves the build
+-    // ran rather than waiting for the file to come clean.
+-    writeSound(
+-      'pad-eq',
+-      ['name: pad-eq', 'sends:', '  verb:', ...eqYaml(400).split('\n').slice(1)].join('\n'),
+-    );
++    // An effect Field doesn't play yet is a warning: the edit must report
++    // it AND rebuild — the frequency moved in the same write, so a change
++    // proves the build ran rather than waiting for the file to come clean.
++    // (A dangling send was the warning here, which a package can't hold.)
++    writeSound('pad-eq', eqYaml(400), { 'tracks/pad-eq/inserts/squash.yaml': ['effect: compressor', 'position: 2'] });
+     const warned = await until(() =>
+       events.find((e) => e.kind === 'diagnostics' && e.lines.join().includes('warning:')),
+     );
+     if (warned.kind !== 'diagnostics') return;
+-    expect(warned.lines.join()).toContain('warning: send "verb" has no receive');
++    expect(warned.lines.join()).toContain('tracks/pad-eq/inserts/squash.yaml: warning:');
++    expect(warned.lines.join()).toContain('which this Field does not play yet');
+     const rebuilt = await until(() =>
+       events.find((e) => e.kind === 'outcomes' && e.changed.length > 0),
+     );
+@@ -223,7 +225,8 @@ describe('watchBuild', { timeout: 20_000 }, () => {
+     // A comment is invisible to the parsed spec — the action key holds,
+     // the output hash holds, and the report says so (watch.md §1.3: a
+     // fmt pass is all cache hits).
+-    writeSound('pad-eq', `# tweaked comment\n${eqYaml(700)}`);
++    const file = join(pkg(), 'tracks/pad-eq/track.yaml');
++    writeFileSync(file, `# tweaked comment\n${readFileSync(file, 'utf8')}`);
+     const quiet = await until(() => {
+       const later = events.filter((e) => e.kind === 'outcomes').slice(1);
+       return later[0];
+@@ -268,7 +271,7 @@ describe('watchBuild', { timeout: 20_000 }, () => {
+   it('a chosen-variant repoint reports with the committed path (#35 P2)', async () => {
+     // A hand-authored generative leaf: two committed takes, chosen: 1.
+     const writeGenerative = (chosen: number): void => {
+-      const songDir = join(root, 'songs/creek');
++      const songDir = pkg();
+       mkdirSync(join(songDir, 'audio/gen1'), { recursive: true });
+       const variants = ['variant one bytes', 'variant two bytes'].map((content, i) => {
+         writeFileSync(join(songDir, `audio/gen1/${i + 1}.wav`), content);
+@@ -381,7 +384,7 @@ describe('watchBuild', { timeout: 20_000 }, () => {
+     // that had simply died would also report no rebuild.
+     const { events, abort, done } = startWatch(['//songs/creek/track:pad-eq']);
+     await until(() => events.find((e) => e.kind === 'outcomes'));
+-    // Settle first: the fixture's own writes (init, scaffoldSong, import)
++    // Settle first: the fixture's own writes (init, createSong, import)
+     // can still be in FSEvents' pipeline when the baseline lands, and a
+     // straggler rebuild would otherwise be blamed on the probe below.
+     await quiet(events);

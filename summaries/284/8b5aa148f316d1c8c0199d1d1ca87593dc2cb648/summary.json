@@ -1,0 +1,183 @@
+{
+ "version": 1,
+ "name": "Song package test migration",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 284,
+  "title": "Move the command tests to song packages, keeping on song directories what only they hold",
+  "head": "8b5aa148f316d1c8c0199d1d1ca87593dc2cb648",
+  "headRef": "migrate-commands",
+  "base": "ed6ba2fe814dd7d3f255cb611236004149610088",
+  "baseRef": "migrate-graph",
+  "basePr": 283
+ },
+ "overview": {
+  "summary": [
+   "The command tests check what you see and what lands on disk when you create, generate, play, edit, export, or synchronize a song. This layer moves their fixtures to song packages: the <code>songs/name.field/</code> directories that the app and CLI share.",
+   "The tests still describe a song with compact track YAML. <code>writeCompactSong</code> turns that description into package files through the existing writer. <code>compactSong</code> validates descriptions in memory when the package writer cannot represent an invalid case.",
+   "Production commands do not change in this layer. Tests that depend on the old layout keep explicit song-directory fixtures until their behavior has a package equivalent."
+  ],
+  "cards": [
+   {
+    "id": "validation",
+    "title": "Review evidence",
+    "html": "<ul class=\"tight\"><li>Type checking passed.</li><li>All 206 tests in the 14 affected files passed, including daemon playback.</li><li>Two deliberate regressions failed their intended tests: warnings blocking watch rebuilds and absolute sample positions treated as ticks.</li></ul>"
+   },
+   {
+    "id": "fixture-branches",
+    "title": "Temporary Git branches",
+    "html": "<p>The original push and pull run has seven failures because the local hook protects <code>main</code>. The exact base fails the same way. The passing run initializes only temporary fixture repositories on <code>review-fixture</code>, through a command-scoped <code>init.defaultBranch</code> setting. The hook stays enforced.</p>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "creation",
+   "title": "Create packages and report their arrangement",
+   "kicker": "Empty songs and musical positions establish the fixture contract.",
+   "intro": [
+    "<code>createSong</code> creates the package that a user starts with. The helper writes the richer test songs. Arrangement tests then check the displayed song length, placement order, levels, and absolute positions against that package."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/create.test.ts",
+     "note": "Compares the new-song YAML with the package writer and separately checks the empty audio directory marker."
+    },
+    {
+     "path": "src/commands/arrangement.test.ts",
+     "note": "Writes placements through the helper; keeps the missing-output case on a song directory.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The absolute-position test fails when the command treats 48,000 samples as ticks. Restoring the conversion makes the test pass."
+      },
+      {
+       "kind": "context",
+       "text": "The invalid meter moves into a track file, because the package stores the song clock in samples. A marker preserves the later meter segment in the variable-meter fixture."
+      }
+     ],
+     "collapsed": false
+    }
+   ]
+  },
+  {
+   "id": "generation",
+   "title": "Generate and choose committed takes",
+   "kicker": "Requests, audio, and provenance move together into a package.",
+   "intro": [
+    "A generative request lives in a track part. Its takes file records the available audio variants and the chosen variant. The migrated tests continue to inspect written files, hashes, worker requests, and the audio path that playback resolves."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/generate.test.ts",
+     "note": "Moves request and take paths into packages, and places preservation comments directly on the request part.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "All 37 generation tests pass with the worker stub, including reference snapshots, take hashes, refusal before generation, and unchanged authored bytes."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/choose.test.ts",
+     "note": "Writes requests as package parts and validates unrepresentable namespace clashes in memory.",
+     "checks": [
+      {
+       "kind": "context",
+       "text": "The filename, takes-formatting, and import namespace cases retain explicit directory fixtures because their package equivalents are deferred."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "inserts",
+   "title": "Edit insert files and validate plugins",
+   "kicker": "Package chains store one insert per file.",
+   "intro": [
+    "An insert changes the sound of a track. Packages store inserts separately from the track header, so the tests read the ordered chain and inspect each written insert file. Plugin validation still checks pinning, repeated identities, state blobs, parameter types, and version warnings."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/insert.test.ts",
+     "note": "Checks insert contents, ordering, and an unchanged track header through the package chain.",
+     "checks": [
+      {
+       "kind": "context",
+       "text": "Identity backfill and the qualified return address keep directory fixtures. These cases depend on behavior that this migration deliberately leaves for later."
+      }
+     ]
+    },
+    {
+     "path": "src/commands/plugins.test.ts",
+     "note": "Uses package fixtures for validation and keeps the pin-writeback describe block on track files."
+    }
+   ]
+  },
+  {
+   "id": "presentation",
+   "title": "Observe playback, exports, and live edits",
+   "kicker": "The package must preserve the command-visible outcomes.",
+   "intro": [
+    "These tests use the package through playback, export, the browser UI, and the file watcher. Timeline audio becomes a child of a placed track, matching the package structure. The watcher still distinguishes errors that stop a build from warnings that allow a rebuild."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/play-daemon.test.ts",
+     "note": "Creates and imports into a package while keeping real null-output daemon transport assertions."
+    },
+    {
+     "path": "src/commands/export.test.ts",
+     "note": "Changes fixture and source paths while retaining destination bytes, versioning, refusal, and format conversion assertions."
+    },
+    {
+     "path": "src/commands/ui-timeline.test.ts",
+     "note": "Moves audio onto tracks and keeps child offsets, sample rates, and generator names visible."
+    },
+    {
+     "path": "src/commands/ui.test.ts",
+     "note": "Creates a package for the occupied-port test, which still checks that no daemon starts."
+    },
+    {
+     "path": "src/commands/watch.test.ts",
+     "note": "Uses package file edits for invalid tracks, unsupported-insert warnings, and comment-only changes.",
+     "checks": [
+      {
+       "kind": "verify",
+       "text": "The warning test fails when warnings enter the stopping gate, because no changed output arrives. The restored arrangement and watch files pass all 21 tests."
+      }
+     ],
+     "collapsed": false
+    }
+   ]
+  },
+  {
+   "id": "remote",
+   "title": "Synchronize packages with real temporary Git repositories",
+   "kicker": "Clone, push, and pull retain their cache and transfer assertions.",
+   "intro": [
+    "The synchronization tests build a package, commit it in a temporary repository, and use a local fake service for artifact transfers. The real Git operations remain in place. A clone or pull must warm the build cache, and a push must offer the artifacts for the committed song."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/commands/clone.test.ts",
+     "note": "Builds package fixtures before cloning; preserves warmed-cache, clean-checkout, LFS, and remote failure checks."
+    },
+    {
+     "path": "src/commands/push.test.ts",
+     "note": "Commits package fixtures and edits the output track header to create a dirty working tree."
+    },
+    {
+     "path": "src/commands/pull.test.ts",
+     "note": "Builds and transfers package fixtures before checking cache warming and an unchanged checkout."
+    }
+   ]
+  }
+ ]
+}
