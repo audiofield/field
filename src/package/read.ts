@@ -174,10 +174,15 @@ function origin(addition: Yaml): { source: string; start: number } {
 // the reader places parts: what a new part's source position counts from.
 // Whether a package's time is the one plain addition every session the
 // app wrote before its first double, cut, or tempo change holds, where a
-// song position is its source position less the addition's start.
+// song position is its source position less the addition's start. An
+// addition at another speed isn't, since it divides each position by its
+// speed.
 export function plainTime(songDirAbs: string): boolean {
   const records = yamlNames(join(songDirAbs, 'time')).map((id) => readYaml(join(songDirAbs, 'time', `${id}.yaml`)) ?? {});
-  return records.length <= 1 && records.every((r) => (r['type'] === undefined || r['type'] === 'addition') && r['replaces'] === undefined);
+  return (
+    records.length <= 1 &&
+    records.every((r) => (r['type'] === undefined || r['type'] === 'addition') && r['replaces'] === undefined && (fraction(r['speed']) ?? 1) === 1)
+  );
 }
 
 // What a package track's files hold, as one text: each YAML file under its

@@ -12,6 +12,7 @@ import { timeHash } from './time.js';
 import { loadProject, type LoadedSong } from '../model/project.js';
 import type { InputEntry, Track } from '../schema/index.js';
 import { refusePackageWrite } from './read.js';
+import { bounceRenders } from './renders.js';
 
 // A song package as the Field app saves one: song.yaml at version 16, one
 // addition in time/, the output in tracks/master/, and each track a folder
@@ -625,6 +626,21 @@ describe('reading a song package', () => {
       expect(audio('track-1').map((e) => [e.at, e.duration, e.source_offset, e.stretch])).toEqual([
         [0, (9 * BAR) / 2, 0, { speed: '2/3', keeps_pitch: false }],
       ]);
+    });
+
+    it('keeps a generated part where it sits on its source through a build, in a song of one addition at another speed', () => {
+      write('time/a.yaml', 'source: s1\nrange: [0]\nat: start\ntempo: 180\nmeter: { numerator: 4, denominator: 4 }\nspeed: 3/2\n');
+      write('tracks/track-2/track.yaml', 'name: track-2\n');
+      lane('master', 'track-2', 'position: 2\n');
+      const part = `at: ${f(48000)}\nduration: ${f(BAR)}\nentry:\n  supercollider: { source: tone.scd, seed: 1, duration: 1 }\n  anchor: absolute\n  at: 48000\n  duration: ${BAR}\n`;
+      write('tracks/track-2/parts/track-2.yaml', part);
+      // Source frame 48000 plays two thirds as far into the song.
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[32000, (2 * BAR) / 3]]);
+      // A build's bounce leaves the part's place on its source as it was,
+      // however many times it runs, since the song's time isn't its source's.
+      for (let i = 0; i < 3; i++) bounceRenders(loadProject(root), []);
+      expect(readFileSync(join(pkg, 'tracks/track-2/parts/track-2.yaml'), 'utf8')).toBe(`# saved: 0000\n${part}`);
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[32000, (2 * BAR) / 3]]);
     });
 
     it('plays a part anchored to its bar unstretched, from where a stretch at another speed puts its bar', () => {
