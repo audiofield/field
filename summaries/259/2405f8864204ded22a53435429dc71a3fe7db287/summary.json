@@ -1,0 +1,193 @@
+{
+ "version": 1,
+ "name": "Song package playback",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 259,
+  "title": "Add a gain insert, and play the Field app's gain, fader, and master output fader through it",
+  "head": "2405f8864204ded22a53435429dc71a3fe7db287",
+  "headRef": "gain-effect",
+  "base": "5f728354fe4f3a2425cafe9afb07d1f15ad632ea",
+  "baseRef": "package-record",
+  "basePr": 258
+ },
+ "overview": {
+  "summary": [
+   "A song package stores the app’s tracks and ordered effect chains. This change makes its gain controls audible in Field by adding a built-in gain insert shared by offline rendering and live playback.",
+   "The reader translates app gain and non-lane fader records into gain inserts. On the output track it places the output fader after the master EQ and before the limiter, so the limiter hears the intended level. Flat bell/shelf EQs are omitted.",
+   "Gains above the app’s +12 dB limit now write as adjacent app-valid gain stages that add to the authored level. Gain also joins EQ and limiting as a mono-preserving stage, so an identity gain no longer changes a parent’s pan law."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Terms used here",
+    "html": "<ul><li><b>Insert:</b> an effect applied at one position in a track’s ordered chain.</li><li><b>Gain:</b> a constant level change, measured in decibels.</li><li><b>Limiter:</b> the effect that caps peaks after earlier chain stages.</li><li><b>Mono inference:</b> the graph’s decision whether a source uses equal-power panning or stereo balance.</li></ul>"
+   },
+   {
+    "id": "review",
+    "title": "Review result",
+    "html": "<p>All three earlier findings remain verified fixed. The gain patch is unchanged across the current base update. CLI build, typecheck, project validation, all 108 focused tests, and original gain conversion/pan/live-parity probes passed without skips using matched native artifacts.</p>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "contract",
+   "title": "Declare gain on both control-plane formats",
+   "kicker": "The authored insert and live-session wire shape gain a new effect",
+   "intro": [
+    "The authored gain insert accepts −96 to +24 dB. Live sessions carry that level to the engine; generated bounds keep native render-plan validation aligned with authoring.",
+    "Gain scales both sides equally, so the mono classifier now preserves a mono source through gain as it does through EQ and limiting."
+   ],
+   "files": [
+    {
+     "path": "src/schema/effects.ts",
+     "note": "Adds the authored gain shape and its canonical YAML key order."
+    },
+    {
+     "path": "src/audiod/session.ts",
+     "note": "Allows gain in a live session’s ordered chain."
+    },
+    {
+     "path": "scripts/gen-plan-limits.ts",
+     "note": "Reads gain bounds from the schema for native validation."
+    },
+    {
+     "path": "native/audiod/src/plan-limits.h",
+     "note": "Generated minimum and maximum gain bounds."
+    },
+    {
+     "path": "native/audiod/src/plan.cpp",
+     "note": "Rejects malformed or out-of-range gain render-plan entries."
+    },
+    {
+     "path": "src/graph/mono.ts",
+     "note": "Keeps a mono source mono through the new gain insert.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 43,
+       "text": "The original identity-gain probe retains equal-power hard-pan output at 0.014142, and docs/tracks.md now lists gain beside EQ/limit as mono-preserving."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "engine",
+   "title": "Apply one gain implementation in both engines",
+   "kicker": "A shared sample-scaling function serves offline and live chains",
+   "intro": [
+    "A gain multiplies every sample by 10 raised to its decibel level divided by 20. The offline renderer applies it in declared chain order, and live chains retain the same level in their rebuildable stage specification.",
+    "The gain stage has no audio state, latency, or tail. Limiter flush output also passes through later gain stages using the normal chain runner."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "A synthetic song with +24 dB on a child and −6 dB on the output rendered byte-identical samples through offline and live evaluation."
+    }
+   ],
+   "files": [
+    {
+     "path": "native/audiod/src/dsp/mixdown.h",
+     "note": "Declares the shared gain operation."
+    },
+    {
+     "path": "native/audiod/src/dsp/mixdown.cpp",
+     "note": "Scales channel samples using a double-precision factor and float output."
+    },
+    {
+     "path": "native/audiod/src/render.cpp",
+     "note": "Dispatches offline gain inserts through the shared operation."
+    },
+    {
+     "path": "native/audiod/src/live.h",
+     "note": "Stores gain levels in live chain specifications and stages."
+    },
+    {
+     "path": "native/audiod/src/live.cpp",
+     "note": "Creates, rebuilds, and runs gain stages in song and input-overlay chains."
+    }
+   ]
+  },
+  {
+   "id": "packages",
+   "title": "Translate app levels into ordered gain stages",
+   "kicker": "Package gains and master faders become audible",
+   "intro": [
+    "A lane’s own fader already belongs to its placement. Other faders and gain records become inserts where they occur in the chain, while powered-off records are omitted. The output fader becomes gain between the master EQ and limiter.",
+    "The app’s gain stops at +12 dB. The writer now splits a higher authored gain into neighboring app-valid stages before the following insert, preserving the total gain and chain order."
+   ],
+   "files": [
+    {
+     "path": "src/package/read.ts",
+     "note": "Reads app gain/fader levels and the output fader into the normalized chain."
+    },
+    {
+     "path": "src/package/eq.ts",
+     "note": "Omits EQs containing only zero-gain bells and shelves; pass filters remain active."
+    },
+    {
+     "path": "src/package/write.ts",
+     "note": "Splits an authored gain above +12 dB into ordered gain files the app can play.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 169,
+       "text": "A checked +24 dB song now reloads as two +12 dB stages and its rendered level stays 0.079433 after conversion."
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "validation",
+   "title": "Exercise levels, chain order, and package lowering",
+   "kicker": "Tests and living documentation describe the supported level controls",
+   "intro": [
+    "The gain tests cover authoring bounds, rendered level, placement before a limiter, and preservation of a mono track’s pan law. Package tests cover gain/fader lowering, power-off behavior, master order, flat EQ removal, conversion of high gains, and current-base recording/read regressions.",
+    "The gain patch is unchanged from the prior clean review. The new base hashes recording captures a chunk at a time and only when an earlier record needs comparison; its integration was read and exercised with package recording and hash tests. Native sources and build inputs match the retained exact-source build. Physical audio/MIDI hardware and other operating systems were not exercised."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "CLI build, typecheck, project-plan validation, whitespace checks, all 108 focused tests, and original gain conversion/pan/live-parity probes passed without skips. The matched stable native daemon and DSP helper were reused. Project validation reported only the inherited conventions-33/CLI-34 notice."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/graph/gain.test.ts",
+     "note": "Exercises schema refusal, gain scaling, and gain-before-limiter behavior."
+    },
+    {
+     "path": "src/package/read.test.ts",
+     "note": "Checks app gain/fader/master levels and adjusts non-flat EQ fixtures."
+    },
+    {
+     "path": "src/package/edit.test.ts",
+     "note": "Expects flat EQs to disappear from the played chain."
+    },
+    {
+     "path": "docs/project-model.md",
+     "note": "Lists the app level controls Field now plays."
+    },
+    {
+     "path": "docs/tracks.md",
+     "note": "Documents the authored gain range and its mono-preserving behavior.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 200,
+       "text": "The mono-source rule now includes gain, matching the classifier and the verified equal-power render."
+      }
+     ]
+    },
+    {
+     "path": "src/package/write.test.ts",
+     "note": "Checks that a +24 dB gain writes as two +12 dB stages before the following limiter."
+    }
+   ]
+  }
+ ]
+}
