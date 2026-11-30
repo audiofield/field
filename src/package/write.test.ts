@@ -259,9 +259,12 @@ describe('field song convert', () => {
 
     convertSong(root, 'creek');
     // Bar 2 at 120 in 4/4 is 2 s in, and the window is a bar long; the
-    // entry stays as the track file wrote it.
+    // part is anchored to its bar, and the entry stays as the track file
+    // wrote it.
     expect(readFileSync(join(root, 'songs/creek.field/tracks/tone/parts/tone.yaml'), 'utf8')).toBe(
       [
+        'anchor: bar',
+        'bar: [2]',
         `at: ${2 * 705600000}`,
         `duration: ${2 * 705600000}`,
         'gain_db: -6',
@@ -319,6 +322,67 @@ describe('field song convert', () => {
     expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
     rmSync(first);
     rmSync(second);
+  });
+
+  it('refuses a generated entry on the output, where a package places only tracks', async () => {
+    writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
+    trackFile('creek', 'master', ['inputs:', '  - supercollider:', '      source: tone.scd', '      seed: 1', '      duration: 1']);
+    expect(() => convertSong(root, 'creek')).toThrow(
+      'songs/creek/tracks/master.yaml: input 1: plays a supercollider: render on the output, where a package places only tracks',
+    );
+  });
+
+  it("gives a generated part an id of its own where an audio part's would take it", async () => {
+    await source('riff', 4800, () => 0.25);
+    writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
+    createTrack(root, 'creek', 'keys');
+    createTrack(root, 'creek', 'keys-1');
+    trackFile('creek', 'keys', ['inputs:', '  - audio: riff']);
+    trackFile('creek', 'keys-1', ['inputs:', '  - supercollider:', '      source: tone.scd', '      seed: 1', '      duration: 1']);
+    trackFile('creek', 'master', ['inputs:', '  - track: keys', '  - track: keys-1']);
+    const before = tracks();
+    convertSong(root, 'creek');
+    const after = tracks();
+    // Each keeps its own: the audio reads back resolved, as audio does,
+    // and the render as its entry.
+    expect(after.get('keys')!.inputs.map((e) => e.audio)).toEqual(['riff']);
+    expect(after.get('keys-1')!.inputs).toEqual(before.get('keys-1')!.inputs);
+  });
+
+  it('carries a notes entry and its written part through a package', async () => {
+    writeFileSync(join(root, 'shared/instruments/pad.scd'), '(\nSynthDef(\\pad, { |freq = 440, gate = 1, out = 0| Out.ar(out, SinOsc.ar(freq) ! 2) });\n)\n');
+    mkdirSync(join(root, 'songs/creek/notes'), { recursive: true });
+    writeFileSync(join(root, 'songs/creek/notes/riff.yaml'), 'length: [1]\nnotes:\n  - {at: [1], length: [0, 1], note: C3}\ncontrols: []\nbends: []\n');
+    createTrack(root, 'creek', 'keys');
+    trackFile('creek', 'keys', ['instrument: pad', 'inputs:', '  - notes: riff', '    at: [2]']);
+    trackFile('creek', 'master', ['inputs:', '  - track: keys']);
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+    const before = tracks();
+    convertSong(root, 'creek');
+    expect(existsSync(join(root, 'songs/creek.field/notes/riff.yaml'))).toBe(true);
+    expect(tracks().get('keys')!.inputs).toEqual(before.get('keys')!.inputs);
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+  });
+
+  it("keeps a generated part's render under any file name, and its place in step with a tempo change", async () => {
+    writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
+    createTrack(root, 'creek', 'tone');
+    trackFile('creek', 'tone', ['inputs:', '  - supercollider:', '      source: tone.scd', '      seed: 1', '      duration: 1', '    at: [2]']);
+    trackFile('creek', 'master', ['inputs:', '  - track: tone']);
+    convertSong(root, 'creek');
+    const pkg = join(root, 'songs/creek.field');
+    const render = join(root, '..', `field-bounce-tone-${Date.now()}.wav`);
+    writeWavFloat32(render, 48000, [Float32Array.from({ length: 100 }, () => 0.25)]);
+    bounceRenders(loadProject(root), [{ label: '//songs/creek/gen:tone', cached: false, outputPath: render, key: 'key-1', sha256: 'unused' }]);
+    rmSync(render);
+    // Renamed, the part still names its render, which stays.
+    renameSync(join(pkg, 'tracks/tone/parts/tone.yaml'), join(pkg, 'tracks/tone/parts/custom.yaml'));
+    // At 60, bar 2 starts 4 s in.
+    writeFileSync(join(pkg, 'time/a.yaml'), 'source: s1\nrange: [0]\nat: start\ntempo: 60\nmeter: { numerator: 4, denominator: 4 }\n');
+    bounceRenders(loadProject(root), []);
+    expect(readdirSync(join(pkg, 'renders'))).toEqual(['key-1.wav']);
+    const part = readFileSync(join(pkg, 'tracks/tone/parts/custom.yaml'), 'utf8');
+    expect(part.split('\n').slice(0, 4)).toEqual(['render: key-1', 'anchor: bar', 'bar: [2]', `at: ${4 * 705600000}`]);
   });
 
   it("bounces a chosen variant on field build, keyed by its hash", async () => {

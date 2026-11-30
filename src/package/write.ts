@@ -160,6 +160,15 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
     song.tracks.flatMap((t) => t.data.inputs.flatMap((e) => (e.receive !== undefined ? [[e.receive, t.data.name] as const] : []))),
   );
   const parentsOf = (name: string) => song.tracks.filter((t) => t.data.inputs.some((e) => e.track === name)).map((t) => t.data.name);
+  // Part ids, and the comp ids that share them, are one namespace across
+  // the song, so each is claimed against every other.
+  const partIds = new Set<string>();
+  const claim = (base: string): string => {
+    let id = base;
+    for (let n = 2; partIds.has(id); n++) id = `${base}-${n}`;
+    partIds.add(id);
+    return id;
+  };
 
   for (const file of song.tracks) {
     const track: Track = file.data;
@@ -276,6 +285,9 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
       // the track file wrote it, with no comp, and the window the Field app
       // places a render in once it plays one (song-packages.md §9.7).
       if (entry.supercollider !== undefined || entry.generative !== undefined || entry.notes !== undefined) {
+        if (isOutput) {
+          return refuse(what, `plays ${entryKind(entry)} on the output, where a package places only tracks — move it onto a track of its own`);
+        }
         if (entry.loop !== undefined) return refuse(what, "loops, which Field doesn't write yet");
         const written = writtenFile.getIn(['inputs', i]);
         const start = entry.anchor === 'absolute' ? entry.at : tempoMap.ticksToSamples(entry.at);
@@ -294,10 +306,9 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
           placed.push({ start, end, what: `input ${i + 1}` });
         }
         files.set(
-          `${folder}/parts/${generatorName(entry, track.name)}.yaml`,
+          `${folder}/parts/${claim(generatorName(entry, track.name))}.yaml`,
           yamlText({
-            at: flicksOf(Math.round(start), rate),
-            ...(end !== undefined ? { duration: flicksOf(Math.round(end), rate) - flicksOf(Math.round(start), rate) } : {}),
+            ...generatedPlacement(entry, tempoMap, meterMap, rate),
             ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
             ...(entry.mute ? { muted: true } : {}),
             entry: (written as { toJSON(): unknown } | undefined)?.toJSON() ?? entry,
@@ -341,7 +352,7 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
         written.add(asset.name);
         files.set(`audio/${asset.name}/audio.yaml`, importRecord(asset, from, track.name));
       }
-      const id = `${track.name}-${i + 1}`;
+      const id = claim(`${track.name}-${i + 1}`);
       const flicks = (samples: number) => flicksOf(samples, rate);
       // Field's slip moves the audio inside a window that stays put, so the
       // window reads the file from source_offset − slip. Before the file's
@@ -393,7 +404,6 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
     files.set(`audio/${asset.name}/audio.yaml`, importRecord(asset, from));
   }
 
-  if (song.parts.size > 0) refuse(`${song.dir}/notes`, "holds written parts, which Field doesn't write yet");
   (song.markers?.data.markers ?? []).forEach((marker, i) => {
     files.set(
       `markers/marker-${i + 1}.yaml`,
@@ -410,6 +420,20 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
 // An import's audio.yaml, for a file of the ledger's shape.
 export function importRecordText(asset: Asset, track?: string): string {
   return importRecord(asset, posix.relative(`audio/${asset.name}`, asset.file), track);
+}
+
+// Where the Field app places a generated part's render: at the entry's
+// start, for its window when it has one, in flicks, and for a musical
+// entry anchored to its bar, so a tempo change moves it there too.
+export function generatedPlacement(entry: InputEntry, tempoMap: TempoMap, meterMap: MeterMap, rate: number): Record<string, unknown> {
+  const toSamples = (t: number) => (entry.anchor === 'absolute' ? t : tempoMap.ticksToSamples(t));
+  const start = flicksOf(Math.round(toSamples(entry.at)), rate);
+  const end = entry.duration !== undefined ? flicksOf(Math.round(toSamples(entry.at + entry.duration)), rate) : undefined;
+  return {
+    ...(entry.anchor === 'musical' ? { anchor: 'bar', bar: musicalPosition(meterMap, entry.at) } : {}),
+    at: start,
+    ...(end !== undefined ? { duration: end - start } : {}),
+  };
 }
 
 // An insert's file, at `position` in its chain.

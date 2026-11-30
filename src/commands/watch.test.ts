@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BuildOutcome, GeneratorRunner } from '../graph/build.js';
 import { sha256Text } from '../hash.js';
 import { TAKES_FILENAME } from '../schema/index.js';
+import { convertSong } from './convert.js';
 import { createSong } from './create.js';
 import { importAsset } from './import.js';
 import { init } from './init.js';
@@ -127,6 +128,26 @@ afterEach(() => {
 });
 
 describe('watchBuild', { timeout: 20_000 }, () => {
+  it("bounces a song package's generated renders on each pass, and settles", async () => {
+    writeFileSync(join(root, 'shared/instruments/tone.scd'), '{ SinOsc.ar(440) }');
+    writeFileSync(
+      join(root, 'songs/creek/tracks/tone.yaml'),
+      'name: tone\ninputs:\n  - supercollider:\n      source: tone.scd\n      seed: 1\n      duration: 1\n',
+    );
+    writeFileSync(join(root, 'songs/creek/tracks/master.yaml'), 'name: master\ninputs:\n  - track: tone\n');
+    for (const name of ['pad-eq']) rmSync(join(root, 'songs/creek/tracks', `${name}.yaml`), { force: true });
+    convertSong(root, 'creek');
+    const { events, abort, done } = startWatch(['//songs/creek/track:master']);
+    await until(() => events.find((e) => e.kind === 'outcomes'));
+    await quiet(events);
+    abort.abort();
+    await done;
+    const pkg = join(root, 'songs/creek.field');
+    const renders = readdirSync(join(pkg, 'renders'));
+    expect(renders).toHaveLength(1);
+    expect(readFileSync(join(pkg, 'tracks/tone/parts/tone.yaml'), 'utf8').split('\n')[0]).toBe(`render: ${renders[0]!.slice(0, -4)}`);
+  });
+
   it('baselines, then reports the label whose output hash moved', async () => {
     const { events, abort, done } = startWatch(['//songs/creek/track:pad-eq']);
     const first = await until(() => events.find((e) => e.kind === 'outcomes'));

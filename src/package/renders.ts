@@ -5,7 +5,8 @@ import { generatorName } from '../generators/stem.js';
 import type { BuildOutcome } from '../graph/build.js';
 import { formatLabel } from '../labels.js';
 import type { LoadedProject } from '../model/project.js';
-import { yamlText } from './write.js';
+import { MeterMap, TempoMap } from '../time/tempo.js';
+import { generatedPlacement, yamlText } from './write.js';
 
 // After a build, each song package's generated parts record the key of
 // the render they place, and the package carries that render as
@@ -17,34 +18,58 @@ import { yamlText } from './write.js';
 export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]): void {
   const byLabel = new Map(outcomes.map((o) => [o.label, o]));
   for (const song of project.songs) {
-    if (song.package === undefined) continue;
+    if (song.package === undefined || song.time === undefined) continue;
     const dir = join(project.root, song.dir);
+    const songRate = song.song?.data.rate ?? project.manifest?.data.sample_rate ?? 48000;
     const named = new Set<string>();
     for (const track of song.tracks) {
-      for (const entry of track.data.inputs) {
-        if (entry.supercollider === undefined && entry.generative === undefined && entry.notes === undefined) continue;
-        const name = generatorName(entry, track.data.name);
-        const partPath = join(dir, 'tracks', track.data.name, 'parts', `${name}.yaml`);
-        if (!existsSync(partPath)) continue;
-        const part = (parseDocument(readFileSync(partPath, 'utf8')).toJS() ?? {}) as Record<string, unknown>;
-        const outcome = byLabel.get(formatLabel({ pkg: `${song.pkg}/gen`, name }));
-        const key = outcome?.outputPath !== undefined ? (outcome.key ?? outcome.sha256) : undefined;
-        if (key === undefined) {
+      const folder = join(dir, 'tracks', track.data.name, 'parts');
+      if (!existsSync(folder)) continue;
+      const rate = track.data.rate ?? songRate;
+      const tempoMap = new TempoMap(track.data.time?.tempo ?? song.time.tempo, rate);
+      const meterMap = new MeterMap(track.data.time?.meter ?? song.time.meter);
+      // The loaded entries, by the gen node each mints, which the parts
+      // name by their entry's id.
+      const entries = new Map(
+        track.data.inputs
+          .filter((e) => e.supercollider !== undefined || e.generative !== undefined || e.notes !== undefined)
+          .map((e) => [generatorName(e, track.data.name), e]),
+      );
+      for (const file of readdirSync(folder).filter((f) => f.endsWith('.yaml'))) {
+        const partPath = join(folder, file);
+        const text = readFileSync(partPath, 'utf8');
+        const part = (parseDocument(text).toJS() ?? {}) as Record<string, unknown>;
+        const raw = part['entry'];
+        if (part['comp'] !== undefined || raw === null || typeof raw !== 'object') {
           if (typeof part['render'] === 'string') named.add(part['render']);
           continue;
         }
-        named.add(key);
-        const render = join(dir, 'renders', `${key}.wav`);
-        if (!existsSync(render)) {
-          mkdirSync(join(dir, 'renders'), { recursive: true });
-          const tmp = `${render}.tmp-${process.pid}`;
-          copyFileSync(outcome!.outputPath!, tmp);
-          renameSync(tmp, render);
+        const id = (raw as Record<string, unknown>)['id'];
+        const name = typeof id === 'string' ? `${track.data.name}-${id}` : track.data.name;
+        const entry = entries.get(name);
+        const outcome = byLabel.get(formatLabel({ pkg: `${song.pkg}/gen`, name }));
+        const key = outcome?.outputPath !== undefined ? (outcome.key ?? outcome.sha256) : typeof part['render'] === 'string' ? part['render'] : undefined;
+        if (key !== undefined) named.add(key);
+        if (outcome?.outputPath !== undefined && key !== undefined) {
+          const render = join(dir, 'renders', `${key}.wav`);
+          if (!existsSync(render)) {
+            mkdirSync(join(dir, 'renders'), { recursive: true });
+            const tmp = `${render}.tmp-${process.pid}`;
+            copyFileSync(outcome.outputPath, tmp);
+            renameSync(tmp, render);
+          }
         }
-        if (part['render'] !== key) {
-          const { render: _old, ...rest } = part;
-          writeFileSync(partPath, yamlText({ render: key, ...rest }));
-        }
+        // The render's key, and the place the app plays it, as the song's
+        // time now has the entry.
+        const { render: _render, anchor: _anchor, bar: _bar, at: _at, duration: _duration, ...rest } = part;
+        const next = yamlText({
+          ...(key !== undefined ? { render: key } : {}),
+          ...(entry !== undefined
+            ? generatedPlacement(entry, tempoMap, meterMap, rate)
+            : Object.fromEntries(Object.entries({ anchor: _anchor, bar: _bar, at: _at, duration: _duration }).filter(([, v]) => v !== undefined))),
+          ...rest,
+        });
+        if (next !== text) writeFileSync(partPath, next);
       }
     }
     const renders = join(dir, 'renders');

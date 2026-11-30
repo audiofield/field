@@ -4,6 +4,7 @@ import { parsePattern } from '../labels.js';
 import { diagnosticErrors, formatDiagnostic, loadProject } from '../model/project.js';
 import { build, type BuildOutcome, type GeneratorRunner } from '../graph/build.js';
 import { buildGraph, expandPattern } from '../graph/graph.js';
+import { bounceRenders } from '../package/renders.js';
 
 // field build --watch (watch.md §2): rebuild the given labels every time
 // the project changes, and say which outputs audibly moved. The loop body
@@ -120,6 +121,12 @@ export async function watchBuild(
         // review).
         if (options.signal?.aborted) return;
         if (stale) continue; // a mid-build change: report nothing, go again
+        // A song package carries its generated renders, as a build does.
+        try {
+          bounceRenders(project, outcomes);
+        } catch (err) {
+          hooks.onError?.(err instanceof Error ? err : new Error(String(err)), 'build');
+        }
         const changed = outcomes.filter((o) => {
           const prev = lastGood.get(o.label);
           return prev !== undefined ? prev !== o.sha256 : fullBaseline;
