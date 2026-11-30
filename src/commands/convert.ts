@@ -33,24 +33,27 @@ export function convertSong(root: string, name: string): { dir: string; version:
   const target = join(root, 'songs', `${name}${SESSION_EXTENSION}`);
   if (existsSync(target)) throw new Error(`songs/${name}${SESSION_EXTENSION} already exists`);
 
-  const { version, files } = packageFiles(project, song);
+  const { version, files, drop } = packageFiles(project, song);
   // The package is built from copies, so until it's in place the song's
   // own files are untouched and a failed or interrupted build leaves
   // nothing but a staging folder the next try replaces.
   const staging = join(work, name);
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging, { recursive: true });
-  for (const [path, text] of files) {
-    mkdirSync(dirname(join(staging, path)), { recursive: true });
-    writeFileSync(join(staging, path), text);
-  }
   // Audio keeps its place: each import's audio.yaml names its file from
   // the folder it already sits in. Notes and each generation's variants
-  // keep theirs too, where the package's generated parts find them.
+  // keep theirs too, where the package's generated parts find them. What
+  // the package holds another way goes, and the package's own files go
+  // in last, so one it writes over a copy replaces it.
   const source = join(root, song.dir);
   for (const carried of ['audio', 'notes', 'artwork.jpg']) {
     const from = join(source, carried);
     if (existsSync(from)) cpSync(from, join(staging, carried), { recursive: true });
+  }
+  for (const path of drop) rmSync(join(staging, path), { force: true });
+  for (const [path, text] of files) {
+    mkdirSync(dirname(join(staging, path)), { recursive: true });
+    writeFileSync(join(staging, path), text);
   }
   // The song moves aside before the package moves in, and goes only
   // once the package is in place, so at every point one of them holds

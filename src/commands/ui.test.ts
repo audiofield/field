@@ -441,6 +441,16 @@ describe('editing a clip in a song package', () => {
       await clean();
     });
 
+    it("keeps it anchored to its time on a track with its own time, whose bars the app would count in the song's", async () => {
+      // Bar 2 of 7/8 at 120 is 1.75 s in, and a 7/8 bar is that long.
+      const seven = 1.75 * RATE;
+      write('tracks/keys/track.yaml', 'name: keys\ninstrument: pad\ntime:\n  meter:\n    - at: 0\n      numerator: 7\n      denominator: 8\n');
+      write('tracks/keys/parts/keys.yaml', `at: ${f(seven)}\nduration: ${f(2 * seven)}\nentry:\n  notes: riff\n  at: [2]\n  duration: [2]\n`);
+      expect(edit('keys', 0, { op: 'move', delta: seven }).ok).toBe(true);
+      expect(read('tracks/keys/parts/keys.yaml')).toBe(`at: ${f(2 * seven)}\nduration: ${f(2 * seven)}\nentry:\n  notes: riff\n  at: [3]\n  duration: [2]\n`);
+      await clean();
+    });
+
     it('splits into a second part whose entry has an id of its own', async () => {
       expect(edit('keys', 0, { op: 'split', offset: BAR }).ok).toBe(true);
       expect(read('tracks/keys/parts/keys-part-2.yaml')).toBe(
