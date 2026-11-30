@@ -1,0 +1,143 @@
+{
+ "version": 1,
+ "name": "Song package interoperability",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 263,
+  "title": "Read the Field app's sends as cables, and write a cable back as a send and its receives",
+  "head": "22d05651a7e27dc01f07f22531c612db5974f8cb",
+  "headRef": "sends",
+  "base": "e28b1464b44380dd6175c90d92c125a389de4903",
+  "baseRef": "tempo-anchor",
+  "basePr": 262
+ },
+ "overview": {
+  "summary": [
+   "Tracks send a copy of their signal to return tracks for shared processing. Field already represents that route as a cable: one named send joins one receive, and the containment graph determines when the signal reaches it. This layer reads the app package’s send inserts and receive files into that model, and writes CLI cables back into the package format.",
+   "The package identifies each wired sender lane with a deterministic file name derived from the sender, its parent track, and the send insert. The reader preserves supported send levels and pre/post insert taps, disables routing loops deterministically, and warns where lane-specific or mid-chain routing needs an approximation. Conversion refuses shapes that cannot be preserved.",
+   "The new head fixes both earlier findings. Send IDs are reserved against effects and prior sends, preserving both return routes during conversion. A placement-only cycle is left to the normal containment validator, which reports the cycle without throwing."
+  ],
+  "cards": [
+   {
+    "id": "terms",
+    "title": "Routing terms",
+    "html": "<ul class=\"tight\"><li><b>Send:</b> an insert that copies its track’s signal to another track.</li><li><b>Receive:</b> the file that wires one lane of that send to its destination.</li><li><b>Cable:</b> Field’s one-label connection between a sender and receiver.</li><li><b>Tap:</b> whether the copy is taken before or after the sender’s played inserts.</li></ul>"
+   },
+   {
+    "id": "validation",
+    "title": "What was exercised",
+    "html": "The locked build, typecheck, plan validation, and 190 focused package, cable, render, cache, and live tests passed. Temporary-project probes preserved the converted return’s 4,800 frames and sample level, and restored the normal containment-cycle diagnostic. Native inputs matched the reused daemon. Physical hardware and the full cross-platform suite were not exercised."
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "identity",
+   "title": "Give both cable ends the same identity",
+   "kicker": "A shared package file-name derivation",
+   "intro": [
+    "A receive file must name the same sender lane and insert as the send that feeds it. The shared helper hashes those three identifiers with NUL separators so the reader and writer cannot disagree about which file establishes a route."
+   ],
+   "checks": [
+    {
+     "kind": "context",
+     "text": "Send levels are limited to the app range of −96 to +6 dB; an absent level starts at −96 dB."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/package/cable.ts",
+     "note": "Defines the shared receive-file name and send-level range."
+    }
+   ]
+  },
+  {
+   "id": "read",
+   "title": "Read sends into the existing cable model",
+   "kicker": "Resolve package wiring and supported tap positions",
+   "intro": [
+    "The reader records send inserts while walking each track’s chain, then joins only receive files whose name and fields identify the sender lane. It chooses pre/post taps, accounts for lane level after a fader, and turns off a deterministic send when routing loops.",
+    "Unsupported mid-chain taps, non-neutral post-pan sends, and partial lane wiring produce file warnings. The lowered tracks then use the same validation, cache keys, offline rendering, and live playback as existing CLI cables."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/read.ts",
+     "note": "Adds send extraction, receive lookup, loop selection, and cable lowering.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 803,
+       "text": "The original placement-only cycle probe now returns the base reader’s track-containment diagnostic without throwing. Routing cycles with sends still select and disable the last send in the focused tests."
+      },
+      {
+       "kind": "verify",
+       "line": 786,
+       "text": "Focused package tests cover a correct receive name, a mismatched lane name, disabled sends, pre/post-fader levels, and deterministic send-loop removal."
+      }
+     ]
+    },
+    {
+     "path": "src/package/read.test.ts",
+     "collapsed": true,
+     "note": "Exercises package send wiring, default levels, taps, routing-loop selection, and the containment-cycle diagnostic."
+    }
+   ]
+  },
+  {
+   "id": "write",
+   "title": "Write a cable as a send and its receives",
+   "kicker": "Preserve a supported CLI route during conversion",
+   "intro": [
+    "Conversion locates both cable ends before emitting package files. It writes a send before or after the source inserts, then creates one receive file for each track that places the sender.",
+    "The writer refuses output-track ends, dangling routes, receive-level/window metadata, and levels outside the package range before the conversion changes the song."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "note": "Emits send inserts and per-lane receive files instead of refusing all cables.",
+     "checks": [
+      {
+       "kind": "verify",
+       "line": 237,
+       "text": "The original insert-1/send-insert-1 collision probe now emits distinct files and preserves both routes. The return renders 4,800 frames at the same sample level before and after conversion."
+      },
+      {
+       "kind": "verify",
+       "line": 242,
+       "text": "The round-trip test writes receives for both placements of a sender and reloads the resulting cable levels and taps."
+      }
+     ]
+    },
+    {
+     "path": "src/package/write.test.ts",
+     "collapsed": true,
+     "note": "Covers cable round trips, unique send IDs, per-lane receives, and unrepresentable route refusals."
+    }
+   ]
+  },
+  {
+   "id": "contract",
+   "title": "Record the mapping and its approximations",
+   "kicker": "Living format guidance and the project decision",
+   "intro": [
+    "The format reference describes the new send/receive files and the limits callers see. The project decision records why an unsupported tap warns instead of creating an extra visible track."
+   ],
+   "checks": [],
+   "files": [
+    {
+     "path": "docs/project-model.md",
+     "collapsed": true,
+     "note": "Documents supported send reads, conversion constraints, and receive-file layout."
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "collapsed": true,
+     "note": "Records the send-as-cable decision and updates the conversion table to match it."
+    }
+   ]
+  }
+ ]
+}

@@ -1,0 +1,709 @@
+diff --git a/docs/project-model.md b/docs/project-model.md
+index 3ee55420..3c3801b8 100644
+--- a/docs/project-model.md
++++ b/docs/project-model.md
+@@ -159,6 +159,7 @@ songs/creek.field/
+ │       ├── track.yaml
+ │       ├── inputs/<child>.yaml    # on a group
+ │       ├── inserts/<id>.yaml      # one effect each, ordered by position
++│       ├── receives/cable-<hash>.yaml  # one instance of a send it hears
+ │       └── parts/<id>.yaml        # where the track places a comp
+ ├── comps/<id>.yaml       # what a comp places: takes, imports, other parts
+ ├── audio/<id>/           # one take or import: audio.yaml and its file
+@@ -185,6 +186,16 @@ on it as on any song:
+   two of its own.
+ - **A level in the chain**, the app's `gain` or a `fader` that isn't
+   the lane's own, plays as a `gain` insert.
++- **A send** is a cable, labeled by the send's insert id. It plays
++  from each lane its track plays in that a file in the receiving track's
++  `receives/` names: `cable-` and the SHA-256 of the sending track, the
++  lane's parent, and the insert, joined by NUL. Its level is its
++  `gain_db`, which starts at -96 dB when the file has none. A send before
++  every insert the track plays taps `pre`, and one after them taps
++  `post`, ahead of the lane's level and pan. A send past the lane's
++  fader adds the lane's level to its own. A send that's off, or that
++  closes a loop of cables and lanes, plays nothing, and Field turns off
++  the same send in a loop that the app does.
+ - **The master section** plays its EQ, then its output fader as a
+   `gain`, then a `limit` at its `ceiling_db`. An EQ whose bands are all
+   bells or shelves at 0 dB plays nothing, so it isn't an insert.
+@@ -195,8 +206,11 @@ on it as on any song:
+ Some of what the app plays, Field doesn't play yet, and `field check`
+ warns about each one, naming its file. The song still builds without it:
+ 
+-- channel effects other than EQ, gain, and a fader, such as a send, a
++- channel effects other than EQ, gain, a fader, and a send, such as a
+   compressor, a delay, or a reverb;
++- a send that taps between the inserts Field plays, which it taps after
++  them, that taps after a pan, or that only some of its track's lanes
++  send from;
+ - the master section's band dynamics and bus compressor, which play
+   through the Fyra Mastering Audio Unit once Field hosts it;
+ - a part that plays at another speed or backwards, or past its window
+@@ -214,8 +228,11 @@ Every song is moving to the package layout (song-packages.md §9). Today
+ where it is. The command refuses, naming each one, what a package can't
+ hold yet:
+ 
+-- a `record:`, `generative:`, `supercollider:`, `notes:`, or `receive:`
+-  entry, and the parts in `notes/`;
++- a `record:`, `generative:`, `supercollider:`, or `notes:` entry,
++  and the parts in `notes/`;
++- a cable to or from the output, with one end, with a level or a window
++  on its receive, or that sends above +6 dB or below -96 dB, the app's
++  range;
+ - a tempo or meter change, and a track's own `time:`;
+ - an `audio:` placement that loops, that pans inside its track, that
+   overlaps another on its track, or that plays a shared asset.
+@@ -233,6 +250,9 @@ Field keeps what only it has in keys and files the app reads past:
+   Field app plays, is kept in step. A placement in samples is a part
+   anchored to its time, the default, and stays put when the tempo
+   changes. Both programs follow the same rule (song-packages.md §9.8).
++- A cable is a send insert at the end of the chain it taps, before
++  the first insert for `pre` and after the last for `post`, with one
++  receive for each lane that plays its track.
+ - An EQ holds `normalize: false`.
+ - field-cli's own effects keep their kinds: `limit`, `plate`, `hall`,
+   and `freeverb`, field-cli's Freeverb. `effect: reverb` is the Field
+diff --git a/docs/projects/song-packages/readme.md b/docs/projects/song-packages/readme.md
+index 3f225d98..e3ee7a39 100644
+--- a/docs/projects/song-packages/readme.md
++++ b/docs/projects/song-packages/readme.md
+@@ -308,7 +308,7 @@ goes where those rules let the app open the song and play the rest:
+ | An `audio:` placement | An import, a comp, and a part, with `fade_in` and `fade_out` on the part | Plays it, without the fades |
+ | A `record:` entry's takes | Takes in `audio/`, one comp holding them, picks for the chosen take | Shows them in the take view and plays the pick |
+ | A MIDI take, a `notes:` part, a `generative:` or `supercollider:` entry | A part holding the entry's key and no `comp`; notes in `notes/`, variants in `audio/<name>/variants.yaml` | Skips the part, so the track plays nothing there |
+-| A cable | A `send` insert on the sender and a receive on the receiver, with `tap: pre` where it taps before the chain | Plays a post-fader send; a pre tap plays as post |
++| A cable | A `send` insert on the sender, at the end of the chain it taps, and a receive on the receiver for each lane that plays the sender (§9.9) | Plays it at the same level and tap |
+ | The song's `length` and `loop` | Keys in `song.yaml` | Ignores them |
+ | A tempo or meter change | One plain addition per stretch, in id order | Plays each stretch at its tempo; a ramp plays as its first tempo |
+ | `normalize: false` on an EQ | The key on the EQ's file | Plays the EQ compensated |
+@@ -437,3 +437,45 @@ written, since stretching is a property of the segment, not of the
+ part. A clip that must never stretch says `anchor: bar`. Rejected:
+ storing only `bar`, which an older Field app build couldn't place; and
+ song-wide bar numbers, which a double or a cut would make wrong.
++
++### 9.9 A send is a cable (DECIDED, 2026-11-29)
++
++The Field app wires a send in two files. The sending track's chain holds
++an `effect: send` insert with its `destination`, `gain_db`, and
++`position`. The receiving track's `receives/` holds one file for each
++lane the sending track plays in, whose name is `cable-` and the SHA-256
++of the source track, the lane's parent, and the insert, joined by NUL,
++and whose keys name all three again. The app plays a send only from a
++lane whose file exists under exactly that name.
++
++field-cli reads such a send as one of its own cables, labeled by the
++insert id, and writes a cable back the same way:
++
++- **The level** is the send's `gain_db`, from -96 to +6 dB, and -96 dB
++  when the file has none, as the app starts a new send. A send that's
++  off plays nothing.
++- **The tap** follows the send's place among the inserts field-cli
++  plays: before all of them is `pre`, after all of them is `post`. The
++  app's new send sits before the lane's fader, which field-cli plays as
++  the lane's level after the track, so a default send is a `post` tap at
++  the same level in both programs. A send past the fader adds that
++  lane's level. A send between two played inserts, or past a pan, warns
++  and taps after the inserts, unpanned.
++- **Instances.** field-cli derives a cable's arrivals from every
++  placement of its sender, so a send that only some lanes send from
++  warns and sends from all of them. The app adds a cable for each new
++  lane, so this only arises from a file removed by hand.
++- **Loops.** The app breaks a loop of lanes and cables by turning off
++  the loop's last send, ordered by insert id and then track id, finding
++  loops in a fixed order. field-cli finds and breaks them in the same
++  order and warns on each send it turns off, so the song plays the same
++  and `field check` names the send.
++- **Writing.** A `pre` send is written at position 0.5 and a `post` send
++  after the last insert, ahead of the fader the app adds after every
++  insert. A cable to or from the output, with one end, with a level or
++  a window on its receive, or outside the app's range is refused,
++  because the app couldn't play it as field-cli does.
++
++Rejected: reading a mid-chain send as a second track that renders the
++inserts before it, which would play the tap exactly but give one send a
++track of its own that neither program shows.
+diff --git a/src/package/cable.ts b/src/package/cable.ts
+new file mode 100644
+index 00000000..8a519647
+--- /dev/null
++++ b/src/package/cable.ts
+@@ -0,0 +1,13 @@
++import { createHash } from 'node:crypto';
++
++// The name of the file that wires one instance of a send: the receiving
++// track's `receives/<name>.yaml` for the sending track `source` as it plays
++// under `parent`, fed by its send insert `insert`. The app plays a cable
++// only from a file of exactly this name, so both programs derive it the
++// same way.
++export function cableName(source: string, parent: string, insert: string): string {
++  return `cable-${createHash('sha256').update(`${source}\0${parent}\0${insert}`).digest('hex')}`;
++}
++
++// The app's send level: -96 dB, where a new send starts, up to +6 dB.
++export const SEND_GAIN = { min: -96, max: 6, initial: -96 } as const;
+diff --git a/src/package/read.test.ts b/src/package/read.test.ts
+index 3d0528e6..2bfc7c29 100644
+--- a/src/package/read.test.ts
++++ b/src/package/read.test.ts
+@@ -438,6 +438,81 @@ describe('reading a song package', () => {
+     );
+   });
+ 
++  describe('sends', () => {
++    const cable = (source: string, parent: string, insert: string) =>
++      `cable-${createHash('sha256').update(`${source}\0${parent}\0${insert}`).digest('hex')}`;
++    const receive = (dest: string, source: string, parent: string, insert: string, name = cable(source, parent, insert)) =>
++      write(`tracks/${dest}/receives/${name}.yaml`, `source: ${source}\nparent: ${parent}\ninsert: ${insert}\n`);
++    const tracks = (...names: string[]) => {
++      for (const name of names) write(`tracks/${name}/track.yaml`, `name: ${name}\n`);
++    };
++
++    it('plays a send where its cable names the lane, at its level, tapped after the inserts before the fader', () => {
++      tracks('keys', 'room');
++      write('tracks/keys/inserts/eq.yaml', 'effect: eq\nposition: 1\n');
++      write('tracks/keys/inserts/gain.yaml', 'effect: gain\nposition: 1.2\ngain_db: -3\n');
++      write('tracks/keys/inserts/fader.yaml', 'effect: fader\nposition: 2\ncontrol: lane\n');
++      write('tracks/keys/inserts/verb.yaml', 'effect: send\nposition: 1.5\ngain_db: -12\ndestination: room\n');
++      // No gain_db: the app's send starts at -96 dB.
++      write('tracks/keys/inserts/quiet.yaml', 'effect: send\nposition: 1.6\ndestination: room\n');
++      lane('master', 'keys');
++      lane('master', 'room', 'position: 2\n');
++      receive('room', 'keys', 'master', 'verb');
++      receive('room', 'keys', 'master', 'quiet');
++      expect(track('keys').sends).toEqual({ verb: { gain_db: -12, tap: 'post' }, quiet: { gain_db: -96, tap: 'post' } });
++      expect(track('room').inputs.filter((e) => e.receive !== undefined).map((e) => e.receive)).toEqual(['verb', 'quiet']);
++    });
++
++    it("plays nothing from a cable whose name isn't its lane's, or a send that's off", () => {
++      tracks('keys', 'room');
++      write('tracks/keys/inserts/verb.yaml', 'effect: send\nposition: 1\ngain_db: -12\ndestination: room\n');
++      write('tracks/keys/inserts/off.yaml', 'effect: send\nposition: 2\npower: false\ngain_db: 0\ndestination: room\n');
++      lane('master', 'keys');
++      lane('master', 'room', 'position: 2\n');
++      receive('room', 'keys', 'master', 'verb', cable('keys', 'group', 'verb'));
++      receive('room', 'keys', 'master', 'off');
++      expect(track('keys').sends).toEqual({});
++      expect(track('room').inputs.filter((e) => e.receive !== undefined)).toEqual([]);
++    });
++
++    it('taps before the inserts, and past the fader adds the lane level', () => {
++      tracks('keys', 'room');
++      write('tracks/keys/inserts/gain.yaml', 'effect: gain\nposition: 1\ngain_db: -3\n');
++      write('tracks/keys/inserts/fader.yaml', 'effect: fader\nposition: 2\ncontrol: lane\n');
++      write('tracks/keys/inserts/pre.yaml', 'effect: send\nposition: 0.5\ngain_db: -6\ndestination: room\n');
++      write('tracks/keys/inserts/post.yaml', 'effect: send\nposition: 2.5\ngain_db: -6\ndestination: room\n');
++      lane('master', 'keys', 'position: 1\ngain_db: -4\n');
++      lane('master', 'room', 'position: 2\n');
++      receive('room', 'keys', 'master', 'pre');
++      receive('room', 'keys', 'master', 'post');
++      expect(track('keys').sends).toEqual({ pre: { gain_db: -6, tap: 'pre' }, post: { gain_db: -10, tap: 'post' } });
++    });
++
++    it('leaves a loop of placements alone to the containment check', async () => {
++      tracks('a', 'b');
++      lane('master', 'a');
++      lane('a', 'b');
++      lane('b', 'a');
++      expect((await messages()).some((m) => m.includes('track containment cycle'))).toBe(true);
++    });
++
++    it('turns off the last send in a loop, as the Field app breaks one', async () => {
++      tracks('a', 'b');
++      write('tracks/a/inserts/to-b.yaml', 'effect: send\nposition: 1\ngain_db: -6\ndestination: b\n');
++      write('tracks/b/inserts/to-a.yaml', 'effect: send\nposition: 1\ngain_db: -6\ndestination: a\n');
++      lane('master', 'a');
++      lane('master', 'b', 'position: 2\n');
++      receive('b', 'a', 'master', 'to-b');
++      receive('a', 'b', 'master', 'to-a');
++      // `to-b` sorts after `to-a`, so it's the one off.
++      expect(track('a').sends).toEqual({});
++      expect(track('b').sends).toEqual({ 'to-a': { gain_db: -6, tap: 'post' } });
++      expect(await messages()).toContain(
++        'songs/creek.field/tracks/a/inserts/to-b.yaml: warning: closes a loop through its cables and lanes, so it plays nothing, as the Field app turns off the last send in a loop',
++      );
++    });
++  });
++
+   it('warns of a loop past the 4096 repetitions the app plays, and plays those', async () => {
+     take('take-1', 100, () => 0.25);
+     write('tracks/track-1/track.yaml', 'name: track-1\n');
+diff --git a/src/package/read.ts b/src/package/read.ts
+index c2d185cf..977edad3 100644
+--- a/src/package/read.ts
++++ b/src/package/read.ts
+@@ -3,7 +3,9 @@ import { basename, dirname, join, posix, resolve } from 'node:path';
+ import { parseDocument } from 'yaml';
+ import { isSlug } from '../ids.js';
+ import { SONG_OUTPUT_NAME } from '../labels.js';
++import { labelName } from '../schema/common.js';
+ import { playedWindows, type Audio, type Comp, type Loop, type Pick, type Placement } from './arrangement.js';
++import { cableName, SEND_GAIN } from './cable.js';
+ import { CHANNEL_BANDS, eqInsert, MASTER_BANDS } from './eq.js';
+ import { MeterMap, TempoMap, type MeterEvent } from '../time/tempo.js';
+ import { convertFrames, FLICKS_PER_SECOND, framesOf } from './flicks.js';
+@@ -326,6 +328,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+       )
+       .map(({ child, file }) => lane(parent, child, file));
+ 
++  const sendsOf = new Map<string, SendInsert[]>();
+   for (const id of tracks) {
+     const path = `${songDir}/tracks/${id}/track.yaml`;
+     if (!isSlug(id) || id === SONG_OUTPUT_NAME) {
+@@ -339,7 +342,9 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+     }
+     const ownRate = version >= 6 && RATES.has(num(record['rate']) ?? 0) ? (record['rate'] as number) : undefined;
+     const rate = ownRate ?? songRate;
+-    const inserts = channelInserts(at, `tracks/${id}`, false, warn, error);
++    const sends: SendInsert[] = [];
++    sendsOf.set(id, sends);
++    const inserts = channelInserts(at, `tracks/${id}`, false, warn, error, sends);
+     const lanes = lanesOf(id, id);
+     const audioInputs = trackAudio(id, rate);
+     out.push({
+@@ -371,6 +376,8 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
+     },
+   });
+ 
++  if (version >= RECEIVES_VERSION) wireCables(out, sendsOf, at, outputId, warn);
++
+   // Markers sit on a source; a loop or a skip is the app's and plays no
+   // part.
+   const markers: Yaml[] = [];
+@@ -657,9 +664,18 @@ function fieldInsert(data: Yaml): Yaml {
+   return typeof data['plugin'] === 'string' ? rest : { effect: FIELD_EFFECTS[effect as string], ...rest };
+ }
+ 
+-function channelInserts(at: (rel: string) => string, folder: string, onMaster: boolean, warn: Report, error: Report): Yaml[] {
++function channelInserts(
++  at: (rel: string) => string,
++  folder: string,
++  onMaster: boolean,
++  warn: Report,
++  error: Report,
++  sends: SendInsert[] = [],
++): Yaml[] {
+   const inserts: Yaml[] = [];
+   let ownEqs = 0;
++  let afterFader = false;
++  let afterPan = false;
+   for (const { id, data } of chain(at, folder)) {
+     const file = `${folder}/inserts/${id}.yaml`;
+     const effect = data['effect'] as string;
+@@ -677,7 +693,27 @@ function channelInserts(at: (rel: string) => string, folder: string, onMaster: b
+       if (eq !== undefined) inserts.push(eq);
+       continue;
+     }
+-    if ((effect === 'fader' || effect === 'pan') && data['control'] === 'lane') continue;
++    // A send taps the chain where it sits and passes it on unchanged. One
++    // that's off still closes a loop, so it's kept for that, silent.
++    if (effect === 'send' && !onMaster) {
++      sends.push({
++        id,
++        file,
++        destination: str(data['destination']),
++        gainDb: Math.min(SEND_GAIN.max, Math.max(SEND_GAIN.min, num(data['gain_db']) ?? SEND_GAIN.initial)),
++        on: data['power'] !== false,
++        insertsBefore: inserts.length,
++        insertsAfter: 0,
++        afterFader,
++        afterPan,
++      });
++      continue;
++    }
++    if ((effect === 'fader' || effect === 'pan') && data['control'] === 'lane') {
++      if (effect === 'fader') afterFader = true;
++      else afterPan = true;
++      continue;
++    }
+     if (data['power'] === false) continue;
+     // The app's gain and a fader that isn't the lane's both set a level in
+     // the chain, which Field's gain plays.
+@@ -691,9 +727,181 @@ function channelInserts(at: (rel: string) => string, folder: string, onMaster: b
+       effect === 'pan' && (num(data['pan']) ?? 0) === 0 && (num(data['width']) ?? 1) === 1 && (num(data['stereoize']) ?? 0) === 0;
+     if (!neutral) warn(file, `is a ${effect}, ${NOT_YET}`);
+   }
++  for (const send of sends) send.insertsAfter = inserts.length - send.insertsBefore;
+   return inserts;
+ }
+ 
++// The package version from which the app reads a track's receives.
++const RECEIVES_VERSION = 9;
++
++// A send insert as its chain places it: what it feeds, at what level, and
++// which of the chain's played inserts and lane controls come before it.
++interface SendInsert {
++  id: string;
++  file: string;
++  destination: string | undefined;
++  gainDb: number;
++  on: boolean;
++  insertsBefore: number;
++  insertsAfter: number;
++  afterFader: boolean;
++  afterPan: boolean;
++}
++
++interface Cable {
++  source: string;
++  send: SendInsert;
++  destination: string;
++  parent: string;
++}
++
++// The app's sends, wired by their cables, as field-cli's sends and
++// receives. A send plays from each lane its track plays in that a cable
++// names, a file in the receiving track's receives/ named for that lane and
++// that send, whose keys name both again. A loop of placements and cables
++// turns off its last send, as the app finds and breaks loops, until none
++// is left.
++function wireCables(out: { path: string; data: Yaml }[], sendsOf: Map<string, SendInsert[]>, at: (rel: string) => string, outputId: string, warn: Report): void {
++  const byName = new Map(out.map((t) => [t.data['name'] as string, t.data]));
++  const parentsOf = new Map<string, string[]>();
++  for (const t of out) {
++    for (const entry of t.data['inputs'] as Yaml[]) {
++      const child = entry['track'];
++      if (typeof child !== 'string') continue;
++      const parents = parentsOf.get(child) ?? [];
++      if (!parents.includes(t.data['name'] as string)) parents.push(t.data['name'] as string);
++      parentsOf.set(child, parents);
++    }
++  }
++
++  const cables: Cable[] = [];
++  for (const source of [...sendsOf.keys()].sort(textOrder)) {
++    for (const send of sendsOf.get(source)!) {
++      const destination = send.destination;
++      if (destination === undefined || destination === SONG_OUTPUT_NAME || !byName.has(destination)) continue;
++      for (const parent of parentsOf.get(source) ?? []) {
++        // The output's folder, master or before version 16 main, is the id
++        // a cable names it by.
++        const named = parent === SONG_OUTPUT_NAME ? outputId : parent;
++        const name = cableName(source, named, send.id);
++        const record = readYaml(at(`tracks/${destination}/receives/${name}.yaml`));
++        if (record?.['source'] === source && record['parent'] === named && record['insert'] === send.id) {
++          cables.push({ source, send, destination, parent });
++        }
++      }
++    }
++  }
++
++  const sendKey = (c: Cable) => [c.send.id, c.source] as const;
++  const after = (a: readonly [string, string], b: readonly [string, string]) => textOrder(a[0], b[0]) || textOrder(a[1], b[1]);
++  const off = new Set<SendInsert>();
++  for (;;) {
++    const cycle = routingLoop(parentsOf, cables.filter((c) => !off.has(c.send)));
++    // A loop of placements alone is the validator's to report, and the app
++    // stops looking once the loop it finds holds no send.
++    if (cycle === undefined || cycle.length === 0) break;
++    const last = cycle.reduce((a, b) => (after(sendKey(b), sendKey(a)) > 0 ? b : a));
++    off.add(last.send);
++    warn(last.send.file, 'closes a loop through its cables and lanes, so it plays nothing, as the Field app turns off the last send in a loop');
++  }
++
++  const labels = new Map<SendInsert, string>();
++  const ids = [...sendsOf.values()].flat().map((x) => x.id);
++  for (const [source, sends] of sendsOf) {
++    for (const send of sends) {
++      const unique = ids.filter((x) => x === send.id).length === 1;
++      labels.set(
++        send,
++        unique && labelName.safeParse(send.id).success ? send.id : cableName(source, '', send.id).replace(/^cable-/, 'send-').slice(0, 17),
++      );
++    }
++  }
++
++  for (const [source, sends] of sendsOf) {
++    for (const send of sends) {
++      const wired = cables.filter((c) => c.send === send);
++      if (wired.length === 0 || off.has(send) || !send.on) continue;
++      const label = labels.get(send)!;
++      const parents = parentsOf.get(source) ?? [];
++      if (wired.length < parents.length) {
++        warn(send.file, "sends from only some of the lanes that play its track, which this Field does not play yet — it sends from all of them");
++      }
++      // Field taps a track before its inserts or after them, ahead of the
++      // lane's level and pan, which is where the app puts a new send.
++      const between = send.insertsBefore > 0 && send.insertsAfter > 0;
++      if (between) warn(send.file, "taps between its track's inserts, which this Field does not play yet — it taps after them");
++      const tap = send.insertsBefore === 0 && send.insertsAfter > 0 ? 'pre' : 'post';
++      // Past the lane's fader, the app sends at that lane's level too.
++      let gainDb = send.gainDb;
++      if (send.afterFader) {
++        const levels = wired.map((c) => laneOf(byName.get(c.parent)!, source)?.['gain_db'] ?? 0) as number[];
++        if (levels.some((l) => l !== levels[0])) {
++          warn(send.file, "taps after its fader, which sets another level in each lane that plays its track — this Field sends at the first lane's level");
++        }
++        gainDb += levels[0]!;
++      }
++      if (send.afterPan && wired.some((c) => (laneOf(byName.get(c.parent)!, source)?.['pan'] ?? 0) !== 0)) {
++        warn(send.file, `taps after its pan, which this Field does not pan a send by yet`);
++      }
++      const track = byName.get(source)!;
++      track['sends'] = { ...map(track['sends']), [label]: { ...(gainDb !== 0 ? { gain_db: gainDb } : {}), ...(tap === 'pre' ? { tap } : {}) } };
++      (byName.get(wired[0]!.destination)!['inputs'] as Yaml[]).push({ receive: label });
++    }
++  }
++}
++
++// Ids as the app compares them for routing: as plain text.
++const textOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
++
++function laneOf(parent: Yaml, child: string): Yaml | undefined {
++  return (parent['inputs'] as Yaml[]).find((e) => e['track'] === child);
++}
++
++// The first loop the app finds: from each track in id order, along its
++// edges in the order of what they reach, a placement before a cable, and
++// cables by their send. Each edge leads from a child to the track that
++// places it, or from a sending track to the one it feeds.
++function routingLoop(parentsOf: Map<string, string[]>, cables: Cable[]): Cable[] | undefined {
++  type Edge = { to: string; cable?: Cable };
++  const edges = new Map<string, Edge[]>();
++  const add = (from: string, edge: Edge) => edges.set(from, [...(edges.get(from) ?? []), edge]);
++  for (const [child, parents] of parentsOf) for (const parent of parents) add(child, { to: parent });
++  for (const cable of cables) add(cable.source, { to: cable.destination, cable });
++  const order = (e: Edge): string[] => [e.to, e.cable === undefined ? '0' : '1', e.cable?.send.id ?? '', e.cable?.source ?? ''];
++  const compare = (a: Edge, b: Edge) => {
++    const [x, y] = [order(a), order(b)];
++    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return textOrder(x[i]!, y[i]!);
++    return 0;
++  };
++
++  const finished = new Set<string>();
++  const path: string[] = [];
++  const walked: Edge[] = [];
++  const visit = (node: string): Edge[] | undefined => {
++    if (finished.has(node)) return undefined;
++    path.push(node);
++    try {
++      for (const edge of [...(edges.get(node) ?? [])].sort(compare)) {
++        const back = path.indexOf(edge.to);
++        if (back >= 0) return [...walked.slice(back), edge];
++        walked.push(edge);
++        const found = visit(edge.to);
++        walked.pop();
++        if (found !== undefined) return found;
++      }
++      return undefined;
++    } finally {
++      path.pop();
++      finished.add(node);
++    }
++  };
++  for (const node of [...edges.keys()].sort(textOrder)) {
++    const found = visit(node);
++    if (found !== undefined) return found.flatMap((e) => (e.cable !== undefined ? [e.cable] : []));
++  }
++  return undefined;
++}
++
+ // The master section: its EQ, then its dynamics and bus compressor, then
+ // the output fader, then the limiter. Before version 13 the master kept
+ // these as eq, dynamics, and limit records.
+diff --git a/src/package/write.test.ts b/src/package/write.test.ts
+index f4ea5964..acdb3e12 100644
+--- a/src/package/write.test.ts
++++ b/src/package/write.test.ts
+@@ -1,4 +1,5 @@
+-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
++import { createHash } from 'node:crypto';
++import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+ import { tmpdir } from 'node:os';
+ import { join } from 'node:path';
+ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+@@ -236,6 +237,99 @@ describe('field song convert', () => {
+     expect(tracks().get('hi')!.inputs[0]).toMatchObject({ at: 192000, duration: 192000 });
+   });
+ 
++  it("writes a cable as the app's send and one receive for each lane that plays the sender, and reads it back", async () => {
++    await source('riff', 48000, (i) => Math.sin(i / 20) * 0.5);
++    createTrack(root, 'creek', 'keys');
++    createTrack(root, 'creek', 'group');
++    createTrack(root, 'creek', 'room');
++    trackFile('creek', 'keys', [
++      'inserts:',
++      '  - effect: gain',
++      '    gain_db: -3',
++      'sends:',
++      '  verb:',
++      '    gain_db: -12',
++      '  dry:',
++      '    gain_db: -20',
++      '    tap: pre',
++      'inputs:',
++      '  - audio: riff',
++    ]);
++    trackFile('creek', 'group', ['inputs:', '  - track: keys']);
++    trackFile('creek', 'room', ['inserts:', '  - effect: freeverb', '    mix: 1', 'inputs:', '  - receive: verb', '  - receive: dry']);
++    trackFile('creek', 'master', ['inputs:', '  - track: keys', '  - track: group', '  - track: room']);
++    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
++    const before = tracks();
++
++    convertSong(root, 'creek');
++    const pkg = join(root, 'songs/creek.field');
++    // After the gain at 1 for a post tap, and before it for a pre one.
++    expect(readFileSync(join(pkg, 'tracks/keys/inserts/verb.yaml'), 'utf8')).toBe(
++      'effect: send\nposition: 2\npower: true\ngain_db: -12\ndestination: room\n',
++    );
++    expect(readFileSync(join(pkg, 'tracks/keys/inserts/dry.yaml'), 'utf8')).toContain('position: 0.5\n');
++    // keys plays under master and under group, so each of its sends has
++    // two cables, named for the lane and the send.
++    const name = (parent: string, insert: string) =>
++      `cable-${createHash('sha256').update(`keys\0${parent}\0${insert}`).digest('hex')}.yaml`;
++    expect(readdirSync(join(pkg, 'tracks/room/receives')).sort()).toEqual(
++      [name('master', 'verb'), name('group', 'verb'), name('master', 'dry'), name('group', 'dry')].sort(),
++    );
++    expect(readFileSync(join(pkg, 'tracks/room/receives', name('group', 'verb')), 'utf8')).toBe(
++      'source: keys\nparent: group\ninsert: verb\n',
++    );
++
++    const after = tracks();
++    expect(after.get('keys')!.sends).toEqual(before.get('keys')!.sends);
++    expect(after.get('room')!.inputs.filter((e) => e.receive !== undefined).map((e) => e.receive).sort()).toEqual(['dry', 'verb']);
++  });
++
++  it("gives each send a file of its own when its label is another insert's id", async () => {
++    await source('riff', 4800, () => 0.25);
++    createTrack(root, 'creek', 'keys');
++    createTrack(root, 'creek', 'room');
++    // The gain is written as insert-1, and a second send is already named
++    // for the first's fallback.
++    trackFile('creek', 'keys', [
++      'inserts:',
++      '  - effect: gain',
++      '    gain_db: -3',
++      'sends:',
++      '  insert-1:',
++      '    gain_db: -6',
++      '  send-insert-1:',
++      '    gain_db: -9',
++      'inputs:',
++      '  - audio: riff',
++    ]);
++    trackFile('creek', 'room', ['inputs:', '  - receive: insert-1', '  - receive: send-insert-1']);
++    trackFile('creek', 'master', ['inputs:', '  - track: keys', '  - track: room']);
++    convertSong(root, 'creek');
++    const inserts = readdirSync(join(root, 'songs/creek.field/tracks/keys/inserts')).sort();
++    expect(inserts).toEqual(['insert-1.yaml', 'send-insert-1.yaml', 'send-send-insert-1.yaml']);
++    expect(Object.values(tracks().get('keys')!.sends).map((s) => s.gain_db).sort((a, b) => a - b)).toEqual([-9, -6]);
++    expect(tracks().get('room')!.inputs.filter((e) => e.receive !== undefined)).toHaveLength(2);
++  });
++
++  it("refuses a cable a package can't hold: to the output, past +6 dB, or with one end", async () => {
++    await source('riff', 1000, () => 0.25);
++    createTrack(root, 'creek', 'keys');
++    createTrack(root, 'creek', 'room');
++    trackFile('creek', 'keys', ['sends:', '  verb:', '    gain_db: 9', 'inputs:', '  - audio: riff']);
++    trackFile('creek', 'room', ['inputs:', '  - receive: verb']);
++    trackFile('creek', 'master', ['inputs:', '  - track: keys', '  - track: room']);
++    expect(() => convertSong(root, 'creek')).toThrow(
++      `songs/creek/tracks/keys.yaml: the send "verb": sends at 9 dB, and the app's send reaches from -96 to +6 dB`,
++    );
++    trackFile('creek', 'keys', ['sends:', '  verb:', 'inputs:', '  - audio: riff']);
++    trackFile('creek', 'room', ['inputs: []']);
++    trackFile('creek', 'master', ['inputs:', '  - track: keys', '  - track: room', '  - receive: verb']);
++    expect(() => convertSong(root, 'creek')).toThrow(`the send "verb": feeds the output, which can't receive in a package`);
++    trackFile('creek', 'master', ['inputs:', '  - track: keys', '  - track: room']);
++    expect(() => convertSong(root, 'creek')).toThrow('the send "verb": has no receive, and a package names the track a send feeds');
++    expect(existsSync(join(root, 'songs/creek.field'))).toBe(false);
++  });
++
+   it("writes a gain above the app's +12 dB as gains that add to it, which read back as the level", async () => {
+     await source('riff', 1000, () => 0.25);
+     createTrack(root, 'creek', 'keys');
+diff --git a/src/package/write.ts b/src/package/write.ts
+index fdd76b07..41ce019a 100644
+--- a/src/package/write.ts
++++ b/src/package/write.ts
+@@ -5,6 +5,7 @@ import { SONG_OUTPUT_NAME } from '../labels.js';
+ import type { LoadedProject, LoadedSong } from '../model/project.js';
+ import { isHostedInsert, type Asset, type EqBand, type InputEntry, type Insert, type Track } from '../schema/index.js';
+ import { MeterMap, musicalPosition, TempoMap } from '../time/tempo.js';
++import { cableName, SEND_GAIN } from './cable.js';
+ import { CHANNEL_BANDS } from './eq.js';
+ import { flicksOf } from './flicks.js';
+ 
+@@ -151,6 +152,13 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+   const assets = new Map((song.assets?.data.assets ?? []).map((a) => [a.name, a]));
+   const written = new Set<string>();
+   const trackNames = new Set(song.tracks.map((t) => t.data.name));
++  // Each cable's two ends: the track that sends on it and the one that
++  // receives it, and the tracks whose lanes play each track.
++  const senders = new Map(song.tracks.flatMap((t) => Object.keys(t.data.sends ?? {}).map((label) => [label, t.data.name] as const)));
++  const receivers = new Map(
++    song.tracks.flatMap((t) => t.data.inputs.flatMap((e) => (e.receive !== undefined ? [[e.receive, t.data.name] as const] : []))),
++  );
++  const parentsOf = (name: string) => song.tracks.filter((t) => t.data.inputs.some((e) => e.track === name)).map((t) => t.data.name);
+ 
+   for (const file of song.tracks) {
+     const track: Track = file.data;
+@@ -172,7 +180,6 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+       }),
+     );
+     if (track.time !== undefined) refuse(file.path, "has a local time:, which Field doesn't write yet");
+-    if (Object.keys(track.sends ?? {}).length > 0) refuse(file.path, "sends on a cable, which Field doesn't write yet");
+ 
+     let eqs = 0;
+     track.inserts.forEach((insert, i) => {
+@@ -198,6 +205,44 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+       }
+     });
+ 
++    // A send is an insert at the end of the chain it taps: before it for a
++    // pre tap, and for a post tap after it and ahead of the fader the app
++    // adds after every insert. It feeds the receiving track by one cable
++    // for each lane that plays this one, which the receiver holds.
++    const chainIds = new Set(
++      [...files.keys()].filter((k) => k.startsWith(`${folder}/inserts/`)).map((k) => posix.basename(k, '.yaml')),
++    );
++    for (const [label, send] of Object.entries(track.sends ?? {})) {
++      const receiver = receivers.get(label);
++      const where = `${file.path}: the send "${label}"`;
++      if (isOutput) {
++        refuse(where, "is on the output, which a package's output can't carry");
++        continue;
++      }
++      if (receiver === undefined) {
++        refuse(where, 'has no receive, and a package names the track a send feeds');
++        continue;
++      }
++      if (receiver === SONG_OUTPUT_NAME) {
++        refuse(where, "feeds the output, which can't receive in a package");
++        continue;
++      }
++      if (send.gain_db < SEND_GAIN.min || send.gain_db > SEND_GAIN.max) {
++        refuse(where, `sends at ${send.gain_db} dB, and the app's send reaches from ${SEND_GAIN.min} to +${SEND_GAIN.max} dB`);
++        continue;
++      }
++      // The label, unless another insert on the chain or an earlier send
++      // took it, since one file holds each.
++      let id = label;
++      for (let n = 1; chainIds.has(id); n++) id = n === 1 ? `send-${label}` : `send-${label}-${n}`;
++      chainIds.add(id);
++      const position = send.tap === 'pre' ? 0.5 : track.inserts.length + 1;
++      files.set(`${folder}/inserts/${id}.yaml`, yamlText({ effect: 'send', position, power: true, gain_db: send.gain_db, destination: receiver }));
++      for (const parent of parentsOf(track.name)) {
++        files.set(`tracks/${receiver}/receives/${cableName(track.name, parent, id)}.yaml`, yamlText({ source: track.name, parent, insert: id }));
++      }
++    }
++
+     const seen = new Map<string, number>();
+     lanes.forEach((entry, i) => {
+       const child = entry.track!;
+@@ -214,6 +259,15 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
+       if (entry.audio !== undefined && isOutput) {
+         return refuse(what, 'plays audio on the output, where a package places only tracks — move it onto a track of its own');
+       }
++      // A receive is written from its send's end, and the app sums a cable
++      // into the track whole.
++      if (entry.receive !== undefined) {
++        if (!senders.has(entry.receive)) return refuse(what, `receives "${entry.receive}", which no track sends on`);
++        if (entry.gain_db !== 0 || entry.mute || entry.duration !== undefined || entry.fade_in !== 0 || entry.fade_out !== 0) {
++          return refuse(what, `sets a level or a window on the cable "${entry.receive}", which a package's cable can't hold`);
++        }
++        return;
++      }
+       if (entry.audio === undefined) {
+         if (entry.record !== undefined) return refuse(what, "is a record: entry, which Field doesn't write yet");
+         return refuse(what, `plays ${entryKind(entry)}, which Field doesn't write yet`);
