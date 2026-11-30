@@ -144,6 +144,54 @@ describe('choosing an audio take in a song package', () => {
   });
 });
 
+// A take landed by `field record` onto vox, `value` its every sample.
+async function landOnVox(id: string, value: number, recorded: string): Promise<void> {
+  const dir = join(root, '.field/recording', id);
+  mkdirSync(dir, { recursive: true });
+  writeWavFloat32(join(dir, 'take.wav'), 48000, [new Float32Array(24000).fill(value)]);
+  const take: Take = {
+    id,
+    file: `.field/recording/${id}/take.wav`,
+    track: '//songs/creek/track:vox',
+    device: 'Interface',
+    input: 1,
+    sample_rate: 48000,
+    timeline_rate: 48000,
+    channels: 1,
+    bit_depth: 32,
+    format: 'float',
+    input_latency: 0,
+    output_latency: 0,
+    started_wall: recorded,
+    started_at_samples: 9600,
+    daemon: '0.12.0',
+    complete: true,
+    frames: 24000,
+    dropped: 0,
+    song: 'creek',
+  };
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(take));
+  await landTake(root, take);
+}
+
+describe('choosing an audio take on a track that kept a record entry with no takes', () => {
+  it("chooses among the takes landed since, in the comps that hold them", async () => {
+    // The track's record entry had no takes when the song was written, so
+    // it stays a part holding the entry, and takes land beside it as the
+    // app's.
+    writeCompactSong(root, 'creek', { tracks: { vox: ['inputs:', '  - record:'] } });
+    await landOnVox(first, 0.1, '2026-09-07T10:00:00.000-04:00');
+    await landOnVox(second, 0.2, '2026-09-07T10:05:00.000-04:00');
+    const played = () => inputsOf('vox').flatMap((e) => (e.audio !== undefined ? [e.audio] : []));
+    expect(played()).toEqual([second]);
+
+    expect(await chooseTake(root, 'creek', 'vox', first)).toMatchObject({ previous: second });
+    expect(played()).toEqual([first]);
+    expect(inputsOf('vox').some((e) => e.record !== undefined)).toBe(true);
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+  });
+});
+
 describe('choosing a MIDI take in a song package', () => {
   it("sets chosen in its record entry's takes file", async () => {
     writeFileSync(join(root, 'shared/instruments/pad.scd'), '// a voice\n');

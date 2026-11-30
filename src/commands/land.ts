@@ -636,11 +636,18 @@ export async function chooseTake(
   const project = loadProject(root);
   const song = songNamed(project, songName);
   if (song === undefined) throw new Error(`song "${songName}" does not exist`);
-  const minted = song.tracks.some((t) =>
+  const owner = song.tracks.find((t) =>
     t.data.inputs.some((e) => e.record !== undefined && generatorName(e, t.data.name) === node),
   );
-  if (!minted && song.package !== undefined && song.tracks.some((t) => t.data.name === node && t.data.instrument === undefined)) {
-    return choosePackageTake(join(root, song.dir), node, takeName);
+  const minted = owner !== undefined;
+  // An audio track in a package keeps its takes as the app's, in comps,
+  // whether or not it still holds a record entry with no takes of its own,
+  // so its takes are chosen there by the track's name.
+  if (song.package !== undefined) {
+    const track = owner ?? song.tracks.find((t) => t.data.name === node);
+    if (track !== undefined && track.data.instrument === undefined) {
+      return choosePackageTake(join(root, song.dir), track.data.name, takeName);
+    }
   }
   if (!minted) throw new Error(`no record entry "${node}" in ${songName}`);
   const takesPath = recordTakesPath(join(root, song.dir), node);
