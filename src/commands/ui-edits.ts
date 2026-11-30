@@ -358,10 +358,10 @@ const bandDefaults = eqBandSchema.omit({ type: true, frequency: true }).parse({}
 // their defaults, as a person would write it. The eq arrives as the
 // Fyra channel layout — the fixed homes a hand reaches for — flat, so
 // adding it changes nothing until a band moves.
-export function applyInsertAdd(raw: string, effect: EffectName): EditOutcome {
-  const doc = parseDocument(raw);
-  const fresh =
-    effect === 'eq'
+// A new insert of an effect in its minimal spelling, as applyInsertAdd
+// writes it, for a song package's chain as for a track file's.
+export function freshInsert(effect: EffectName): Record<string, unknown> {
+  return effect === 'eq'
       ? {
           effect: 'eq',
           bands: [
@@ -374,10 +374,30 @@ export function applyInsertAdd(raw: string, effect: EffectName): EditOutcome {
           ],
         }
       : { effect };
+}
+
+export function applyInsertAdd(raw: string, effect: EffectName): EditOutcome {
+  const doc = parseDocument(raw);
+  const fresh = freshInsert(effect);
   if (doc.getIn(['inserts']) === undefined) doc.setIn(['inserts'], doc.createNode([fresh]));
   else doc.addIn(['inserts'], doc.createNode(fresh));
   canonicalizeDocument(doc, trackOrder);
   return { ok: true, text: stringifyDocument(doc) };
+}
+
+// An insert edit's parameters checked against its effect's schema: the
+// keys the gesture set, validated, and the effect's defaults, which a
+// key set back to is left out. A song package's insert file takes these
+// as a track file's insert does.
+export function checkInsertEdit(
+  effect: string,
+  set: Record<string, unknown>,
+): { ok: true; values: Record<string, unknown>; defaults: Record<string, unknown> } | { ok: false; message: string } {
+  if (!(effect in effectParamSchemas)) return { ok: false, message: 'plugin inserts are read-only here' };
+  const parsed = effectParamSchemas[effect as EffectName].safeParse(set);
+  if (!parsed.success) return { ok: false, message: `bad ${effect} parameters` };
+  const validated = parsed.data as Record<string, unknown>;
+  return { ok: true, values: Object.fromEntries(Object.keys(set).map((k) => [k, validated[k]])), defaults: effectDefaults[effect as EffectName] };
 }
 
 // Edit one insert's parameters. The effect is read from the document

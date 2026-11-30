@@ -37,10 +37,24 @@ export interface PackageDiagnostic {
 
 // The song as Field's own files would hold it, before their schemas
 // parse it.
+// Where a track's lanes and inserts come from in the package, by their
+// places in its inputs and inserts, so an edit to one writes the file the
+// Field app reads it from. An entry with none, a clip a track's parts make
+// or an insert the master section derives, has no one file to write.
+export interface InsertOrigin {
+  file: string;
+  kind: 'field' | 'gain' | 'eq';
+  effect: string; // the app's own effect kind, for its range
+}
+export interface PackageOrigins {
+  inputs: (string | undefined)[];
+  inserts: (InsertOrigin | undefined)[];
+}
+
 export interface PackageSong {
   version: number;
   song: Record<string, unknown>;
-  tracks: { path: string; data: Record<string, unknown> }[];
+  tracks: { path: string; data: Record<string, unknown>; origins?: PackageOrigins }[];
   assets: Record<string, unknown>[];
   markers: Record<string, unknown>[];
   diagnostics: PackageDiagnostic[];
@@ -131,6 +145,24 @@ function origin(addition: Yaml): { source: string; start: number } {
 export function plainTime(songDirAbs: string): boolean {
   const records = yamlNames(join(songDirAbs, 'time')).map((id) => readYaml(join(songDirAbs, 'time', `${id}.yaml`)) ?? {});
   return records.length <= 1 && records.every((r) => (r['type'] === undefined || r['type'] === 'addition') && r['replaces'] === undefined);
+}
+
+// What a package track's files hold, as one text: each YAML file under its
+// folder, its lanes, inserts, and parts, by path and content. It stands
+// for the track's own file where field ui checks that a view isn't stale,
+// since a package track has no one file to hash.
+export function trackFingerprint(folderAbs: string): string {
+  const files: string[] = [];
+  const walk = (dir: string, rel: string) => {
+    for (const name of readdirSync(dir).sort()) {
+      if (name.startsWith('.')) continue;
+      const abs = join(dir, name);
+      if (statSync(abs).isDirectory()) walk(abs, `${rel}${name}/`);
+      else if (name.endsWith('.yaml')) files.push(`${rel}${name}\n${readFileSync(abs, 'utf8')}`);
+    }
+  };
+  if (existsSync(folderAbs)) walk(folderAbs, '');
+  return `# package track\n${files.join('\0')}`;
 }
 
 export function songOrigin(songDirAbs: string): { source: string; start: number } {
@@ -362,6 +394,8 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       ...Object.fromEntries(LANE_WINDOW.filter((k) => file[k] !== undefined).map((k) => [k, file[k]])),
     };
   };
+  const laneFiles = new Map<Yaml, string>();
+  const insertOrigins = new Map<Yaml, InsertOrigin>();
   // A parent's lanes, in the order the app sorts them: position, then
   // number, then the child's id.
   const lanesOf = (parent: string, folder: string): Yaml[] =>
@@ -370,7 +404,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
         const file = readYaml(at(`tracks/${folder}/inputs/${name}.yaml`)) ?? {};
         // A second placement of one child names it, since its file's name
         // can't; the app takes such a file for a lane that waits.
-        return { child: tracks.includes(name) ? name : (str(file['track']) ?? name), file };
+        return { child: tracks.includes(name) ? name : (str(file['track']) ?? name), file, name };
       })
       .filter(({ child }) => tracks.includes(child) && child !== parent)
       .sort(
@@ -379,7 +413,11 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
           (int(a.file['number']) ?? 0) - (int(b.file['number']) ?? 0) ||
           (a.child < b.child ? -1 : a.child > b.child ? 1 : 0),
       )
-      .map(({ child, file }) => lane(parent, child, file));
+      .map(({ child, file, name }) => {
+        const entry = lane(parent, child, file);
+        laneFiles.set(entry, `tracks/${folder}/inputs/${name}.yaml`);
+        return entry;
+      });
 
   // field-cli's own entries, a render, notes, or a generated take, as
   // parts that hold the entry as the track file wrote it and no comp, so
@@ -460,7 +498,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     const rate = ownRate ?? songRate;
     const sends: SendInsert[] = [];
     sendsOf.set(id, sends);
-    const inserts = channelInserts(at, `tracks/${id}`, false, warn, error, sends);
+    const inserts = channelInserts(at, `tracks/${id}`, false, warn, error, sends, insertOrigins);
     const lanes = lanesOf(id, id);
     const audioInputs = trackAudio(id, rate);
     const generated = trackGenerated(id, rate);
@@ -488,12 +526,18 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     path: `${songDir}/tracks/${outputId}/track.yaml`,
     data: {
       name: SONG_OUTPUT_NAME,
-      inserts: masterInserts(at, `tracks/${outputId}`, version, masterRecord, warn, error),
+      inserts: masterInserts(at, `tracks/${outputId}`, version, masterRecord, warn, error, insertOrigins),
       inputs: masterLanes,
     },
   });
 
   if (version >= RECEIVES_VERSION) wireCables(out, sendsOf, at, outputId, warn);
+  for (const t of out) {
+    t.origins = {
+      inputs: (t.data['inputs'] as Yaml[]).map((e) => laneFiles.get(e)),
+      inserts: (t.data['inserts'] as Yaml[]).map((i) => insertOrigins.get(i)),
+    };
+  }
 
   // Markers sit on a source; a loop or a skip is the app's and plays no
   // part.
@@ -1022,8 +1066,13 @@ function channelInserts(
   warn: Report,
   error: Report,
   sends: SendInsert[] = [],
+  origins?: Map<Yaml, InsertOrigin>,
 ): Yaml[] {
   const inserts: Yaml[] = [];
+  const keep = (insert: Yaml, file: string, kind: InsertOrigin['kind'], effect: string) => {
+    inserts.push(insert);
+    origins?.set(insert, { file, kind, effect });
+  };
   let ownEqs = 0;
   let afterFader = false;
   let afterPan = false;
@@ -1031,7 +1080,7 @@ function channelInserts(
     const file = `${folder}/inserts/${id}.yaml`;
     const effect = data['effect'] as string;
     if (typeof data['plugin'] === 'string' || effect in FIELD_EFFECTS) {
-      inserts.push(fieldInsert(data));
+      keep(fieldInsert(data), file, 'field', effect);
       continue;
     }
     if (effect === 'eq') {
@@ -1041,7 +1090,7 @@ function channelInserts(
       // An extra EQ, the master's included, has a channel's eight bands;
       // the master section's own five live in its mastering record.
       const eq = eqInsert(data, CHANNEL_BANDS);
-      if (eq !== undefined) inserts.push(eq);
+      if (eq !== undefined) keep(eq, file, 'eq', effect);
       continue;
     }
     // A send taps the chain where it sits and passes it on unchanged. One
@@ -1070,7 +1119,7 @@ function channelInserts(
     // the chain, which Field's gain plays.
     if (effect === 'gain' || effect === 'fader') {
       const gain = Math.min(effect === 'gain' ? 12 : 6, Math.max(-96, num(data['gain_db']) ?? 0));
-      if (gain !== 0) inserts.push({ effect: 'gain', gain_db: gain });
+      if (gain !== 0) keep({ effect: 'gain', gain_db: gain }, file, 'gain', effect);
       continue;
     }
     if (effect === 'mastering') continue; // the master's, read there
@@ -1263,9 +1312,10 @@ function masterInserts(
   record: Yaml,
   warn: Report,
   error: Report,
+  origins?: Map<Yaml, InsertOrigin>,
 ): Yaml[] {
   const records = chain(at, folder);
-  const inserts = channelInserts(at, folder, true, warn, error).filter(() => version >= 13);
+  const inserts = channelInserts(at, folder, true, warn, error, [], origins).filter(() => version >= 13);
   const mastering = records.find((r) => r.data['effect'] === (version >= 13 ? 'mastering' : 'eq'));
   const firstOf = (effect: string) => records.find((r) => r.data['effect'] === effect)?.data;
   const section = version >= 13 ? (mastering?.data ?? undefined) : undefined;

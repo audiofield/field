@@ -335,8 +335,16 @@ stays as it was:
   `variants.yaml`. A record entry's take can't be chosen in a package,
   since a package can't hold a `record:` entry yet.
 
-Edits in `field ui` don't write a package yet. They refuse one and name
-it, and `field fmt` leaves its files alone.
+- **`field ui`** edits a package's mix in the files the Field app
+  keeps it in: a lane's level, pan, and mute in its parent's
+  `inputs/<child>.yaml`, and field-cli's own effects in each insert's
+  file, keeping each file's other keys and comments. An insert it adds
+  goes at the end of the chain, ahead of the lane's fader and pan, and
+  one it removes takes its file with it. A write that would add an error
+  is put back. It doesn't yet move, split, or stretch a clip, or edit an
+  EQ, a level insert, or a plugin in a package, and it says so.
+
+`field fmt` leaves a package's files alone.
 
 ## Tracks
 

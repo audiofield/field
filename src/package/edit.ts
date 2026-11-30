@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseDocument } from 'yaml';
+import { isScalar, parseDocument, type Document } from 'yaml';
 import { SONG_OUTPUT_NAME } from '../labels.js';
 import type { WavHeader } from '../audio/wav.js';
 import type { Insert } from '../schema/index.js';
@@ -86,6 +86,15 @@ export interface ChainRecord {
   record: Record<string, unknown>;
 }
 
+// The positions of a chain's lane controls, its fader and pan.
+function laneControls(dir: string): number[] {
+  return (existsSync(dir) ? readdirSync(dir) : [])
+    .filter((f) => f.endsWith('.yaml') && !f.startsWith('.'))
+    .map((f) => readMap(join(dir, f)))
+    .filter((r) => r['control'] === 'lane' && typeof r['position'] === 'number' && Number.isFinite(r['position']))
+    .map((r) => r['position'] as number);
+}
+
 export function packageChain(songDir: string, track: string): ChainRecord[] {
   const dir = join(trackFolder(songDir, track), 'inserts');
   return (existsSync(dir) ? readdirSync(dir) : [])
@@ -114,7 +123,12 @@ export function addPackageInsert(songDir: string, track: string, insert: Insert,
   const before = index > 0 ? chain[index - 1] : undefined;
   const after = chain[index];
   const lo = before?.position;
-  const hi = after?.position;
+  // At the chain's end, the next thing in the app's chain is the lane's
+  // fader or pan, which field-cli plays as the lane's level after the
+  // track: an insert added there goes ahead of them, so the app plays it
+  // before the fader too.
+  const lane = laneControls(dir).filter((p) => lo === undefined || p > lo);
+  const hi = after?.position ?? (lane.length > 0 ? Math.min(...lane) : undefined);
   const position =
     lo === undefined
       ? hi === undefined || !Number.isFinite(hi)
@@ -162,4 +176,49 @@ export function writePackageTake(
   const raised = new Date(Math.max(now.getTime(), highest + 1)).toISOString();
   mkdirSync(parts, { recursive: true });
   writeFileSync(join(parts, `${take.id}.yaml`), yamlText({ ...take.part, raised: { at: raised, device: 'field' } }));
+}
+
+// A lane's level, pan, and mute, set in its file as the app keeps them,
+// each left out at its default, and the file's other keys and comments as
+// they were.
+export function editPackageLane(
+  songDir: string,
+  file: string,
+  set: { gain_db?: number | undefined; pan?: number | undefined; mute?: boolean | undefined },
+): void {
+  const path = join(songDir, file);
+  const doc = parseDocument(readFileSync(path, 'utf8'));
+  const defaults: Record<string, unknown> = { gain_db: 0, pan: 0, mute: false };
+  for (const [key, value] of Object.entries(set)) {
+    if (value === undefined) continue;
+    if (value === defaults[key]) doc.delete(key);
+    else setKeeping(doc, key, value);
+  }
+  writeFileSync(path, doc.toString({ lineWidth: 0 }));
+}
+
+// An insert's settings, set in its file, each left out where it's the
+// effect's default, and the file's other keys and comments as they were.
+export function editPackageInsert(songDir: string, file: string, set: Record<string, unknown>, defaults: Record<string, unknown>): void {
+  const path = join(songDir, file);
+  const doc = parseDocument(readFileSync(path, 'utf8'));
+  for (const [key, value] of Object.entries(set)) {
+    if (value === undefined || JSON.stringify(value) === JSON.stringify(defaults[key])) doc.delete(key);
+    else setKeeping(doc, key, value);
+  }
+  writeFileSync(path, doc.toString({ lineWidth: 0 }));
+}
+
+// A key's value set on the node that holds it where that node is a
+// scalar and so is the value, so a comment on its line stays, as a track
+// file's edit keeps one.
+function setKeeping(doc: Document, key: string, value: unknown): void {
+  const node = doc.get(key, true);
+  if (isScalar(node) && (value === null || typeof value !== 'object')) node.value = value;
+  else doc.set(key, doc.createNode(value));
+}
+
+// An insert taken out of its chain: its file goes, as the app removes one.
+export function removePackageInsert(songDir: string, file: string): void {
+  rmSync(join(songDir, file));
 }

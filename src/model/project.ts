@@ -8,7 +8,7 @@ import { generatorFor } from '../generators/index.js';
 import { entryRef, expandLoop, generatorName, mintsGenerator, partRenders, placedWindow } from '../generators/stem.js';
 import { validateInstrument } from '../generators/voice-render.js';
 import { isSlug } from '../ids.js';
-import { packageVersion, readPackage } from '../package/read.js';
+import { type PackageOrigins, packageVersion, readPackage, trackFingerprint } from '../package/read.js';
 import { MARKERS_FILENAME, markersFileOrder, markersFileSchema, type MarkersFile } from '../schema/markers.js';
 import { notesFileOrder, notesFileSchema, type NotesFile } from '../schema/notes.js';
 import { notesLength, placementAnchor, resolveNotes, takeAnchor } from '../time/notes.js';
@@ -111,7 +111,9 @@ export interface LoadedSong {
   // (song-packages.md): its files were read into the ones above, which
   // carry the package's paths and no text of their own. Nothing writes
   // a package yet, so every command that edits a song refuses one.
-  package?: { version: number } | undefined;
+  // A song package's version, and where each track's lanes and inserts
+  // come from in it, by track name.
+  package?: { version: number; origins?: Map<string, PackageOrigins> } | undefined;
   // The song's parts (sequencer.md §3.2): songs/<song>/notes/<name>.yaml,
   // keyed by name, whether or not an entry places them.
   parts: Map<string, LoadedFile<NotesFile>>;
@@ -1726,7 +1728,10 @@ function loadGenerated(project: LoadedProject, song: LoadedSong, dir: string): v
 // open.
 function loadPackageSong(project: LoadedProject, song: LoadedSong, dirAbs: string, version: number): void {
   const read = readPackage(dirAbs, song.dir, version);
-  song.package = { version };
+  song.package = {
+    version,
+    origins: new Map(read.tracks.flatMap((t) => (t.origins !== undefined ? [[String(t.data['name']), t.origins] as const] : []))),
+  };
   project.diagnostics.push(...read.diagnostics);
   const parsed = <T>(path: string, data: unknown, schema: z.ZodType<T>, order: KeyOrder): LoadedFile<T> | undefined => {
     const result = schema.safeParse(data);
@@ -1744,7 +1749,13 @@ function loadPackageSong(project: LoadedProject, song: LoadedSong, dirAbs: strin
   song.assets = parsed(`${song.dir}/audio`, { assets: read.assets }, assetsFileSchema, assetsFileOrder);
   for (const track of read.tracks) {
     const loaded = parsed(track.path, track.data, trackSchema, trackOrder) as LoadedFile<Track> | undefined;
-    if (loaded) song.tracks.push(loaded);
+    // Its text is what its files hold, and which lane and insert sits at
+    // each place, which another track's files can change, so a view built
+    // from it knows when either changes underneath it.
+    if (loaded) {
+      const places = JSON.stringify(track.origins ?? null);
+      song.tracks.push({ ...loaded, raw: `${trackFingerprint(join(project.root, dirname(track.path)))}\0${places}` });
+    }
   }
   if (read.markers.length > 0) {
     song.markers = parsed(`${song.dir}/markers`, { markers: read.markers }, markersFileSchema, markersFileOrder);

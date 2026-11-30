@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -24,12 +24,16 @@ import {
   applyMove,
   applySplit,
   applyStretch,
+  checkInsertEdit,
+  freshInsert,
 } from './ui-edits.js';
 import type { UiSnapshot } from './ui-protocol.js';
 import { ownerClock, projectTimeline } from './ui-timeline.js';
 import { formatPosition, musicalContext, type MusicalContext } from './transport.js';
 import { watchLiveSession } from './watch-live.js';
+import { addPackageInsert, editPackageInsert, editPackageLane, packageChain, removePackageInsert } from '../package/edit.js';
 import { packageHolding } from '../package/read.js';
+import type { Insert } from '../schema/index.js';
 
 // `field ui <song>` (ui.md): a local web face over what already exists —
 // the project's YAML and the daemon's socket — served from field's own
@@ -466,7 +470,9 @@ export async function runUi(root: string, songName: string, options: UiOptions =
     }
     const holding = packageHolding(absolute);
     if (holding !== undefined) {
-      socket.send(JSON.stringify({ type: 'error', message: 'not written: this song is a song package from the Field app, which the UI can\'t edit yet' }));
+      socket.send(
+        JSON.stringify({ type: 'error', message: "not written: the UI can't move, split, or stretch a clip in a song package from the Field app yet" }),
+      );
       return false;
     }
     writeFileSync(absolute, text);
@@ -520,7 +526,75 @@ export async function runUi(root: string, songName: string, options: UiOptions =
     return null;
   };
 
+  // A song package's mix is spread over the files the Field app keeps it
+  // in, a lane's level in its parent's inputs/ and each insert in its own
+  // file, so an edit writes that one file. As writeChecked does for a
+  // track file, the song is loaded again after the write, and a write that
+  // adds an error is put back as it was.
+  const packageWrite = async (socket: WebSocket, project: LoadedProject, files: string[], change: () => void) => {
+    const isError = (d: Diagnostic) => d.severity !== 'warning';
+    const before = new Set(project.diagnostics.filter(isError).map(formatDiagnostic));
+    const kept = files.map((f) => ({ f, text: existsSync(f) ? readFileSync(f, 'utf8') : undefined }));
+    try {
+      change();
+    } catch (err) {
+      socket.send(JSON.stringify({ type: 'error', message: `not written: ${(err as Error).message}` }));
+      return;
+    }
+    const added = loadProject(root).diagnostics.filter(isError).find((d) => !before.has(formatDiagnostic(d)));
+    if (added !== undefined) {
+      for (const { f, text } of kept) {
+        if (text === undefined) rmSync(f, { force: true });
+        else writeFileSync(f, text);
+      }
+      socket.send(JSON.stringify({ type: 'error', message: `not written: ${added.message}` }));
+      return;
+    }
+    await pushSnapshot();
+  };
+  // A package track's lanes and inserts, by where each comes from.
+  // The view's places in it hold only while its files are as the view saw
+  // them, so a stale gesture refreshes rather than edits what's there now.
+  const packageTrack = async (socket: WebSocket, file: string | undefined, sha256: string) => {
+    const { project, song, main } = mainFile();
+    if (song.package === undefined) return undefined;
+    const owner = file === undefined ? main : song.tracks.find((t) => t.path === file);
+    const origins = owner !== undefined ? song.package.origins?.get(owner.data.name) : undefined;
+    if (owner === undefined || origins === undefined) {
+      socket.send(JSON.stringify({ type: 'error', message: `no such track file: ${file}` }));
+      return null;
+    }
+    if (sha256Text(owner.raw) !== sha256) {
+      socket.send(JSON.stringify({ type: 'error', message: 'file changed underneath — refreshed' }));
+      await pushSnapshot();
+      return null;
+    }
+    return { project, song, owner, origins, dir: join(root, song.dir) };
+  };
+  // A clip in a song package is its parts and comps, which the UI can't
+  // rewrite yet.
+  const refusePackageClip = (socket: WebSocket): boolean => {
+    if (mainFile().song.package === undefined) return false;
+    socket.send(
+      JSON.stringify({ type: 'error', message: "not written: the UI can't move, split, or stretch a clip in a song package from the Field app yet" }),
+    );
+    return true;
+  };
+
   const handleEdit = async (socket: WebSocket, msg: z.infer<typeof editSchema>) => {
+    const pkg = await packageTrack(socket, msg.file, msg.sha256);
+    if (pkg === null) return;
+    if (pkg !== undefined) {
+      const lane = pkg.origins.inputs[msg.entry];
+      if (lane === undefined) {
+        socket.send(
+          JSON.stringify({ type: 'error', message: "not written: in a song package, the UI sets a lane's level, pan, and mute, and not a clip's yet" }),
+        );
+        return;
+      }
+      await packageWrite(socket, pkg.project, [join(pkg.dir, lane)], () => editPackageLane(pkg.dir, lane, msg.set));
+      return;
+    }
     const resolved = await resolvePlacement(socket, msg);
     if (resolved === null) return;
     const { project, absolute, raw } = resolved;
@@ -542,6 +616,7 @@ export async function runUi(root: string, songName: string, options: UiOptions =
   };
 
   const handleMove = async (socket: WebSocket, msg: z.infer<typeof moveSchema>) => {
+    if (refusePackageClip(socket)) return;
     const resolved = await resolvePlacement(socket, msg);
     if (resolved === null) return;
     const { owner, absolute, raw } = resolved;
@@ -566,6 +641,7 @@ export async function runUi(root: string, songName: string, options: UiOptions =
   };
 
   const handleSplit = async (socket: WebSocket, msg: z.infer<typeof splitSchema>) => {
+    if (refusePackageClip(socket)) return;
     const resolved = await resolvePlacement(socket, msg);
     if (resolved === null) return;
     const { owner, absolute, raw } = resolved;
@@ -598,6 +674,7 @@ export async function runUi(root: string, songName: string, options: UiOptions =
   };
 
   const handleStretch = async (socket: WebSocket, msg: z.infer<typeof stretchSchema>) => {
+    if (refusePackageClip(socket)) return;
     const resolved = await resolvePlacement(socket, msg);
     if (resolved === null) return;
     const { owner, absolute, raw } = resolved;
@@ -680,18 +757,63 @@ export async function runUi(root: string, songName: string, options: UiOptions =
   };
 
   const handleInsertAdd = async (socket: WebSocket, msg: z.infer<typeof insertAddSchema>) => {
+    const pkg = await packageTrack(socket, msg.file, msg.sha256);
+    if (pkg === null) return;
+    if (pkg !== undefined) {
+      // At the chain's end, ahead of the lane's fader and pan.
+      const id = `insert-${randomUUID()}`;
+      const track = pkg.owner.data.name;
+      const file = join(pkg.dir, 'tracks', track === SONG_OUTPUT_NAME ? 'master' : track, 'inserts', `${id}.yaml`);
+      await packageWrite(socket, pkg.project, [file], () => {
+        addPackageInsert(pkg.dir, track, freshInsert(msg.effect) as Insert, packageChain(pkg.dir, track).length, id);
+      });
+      return;
+    }
     const resolved = await resolveTrackFile(socket, msg);
     if (resolved === null) return;
     await runInsertOp(socket, resolved, applyInsertAdd(resolved.raw, msg.effect));
   };
 
   const handleInsertEdit = async (socket: WebSocket, msg: z.infer<typeof insertEditSchema>) => {
+    const pkg = await packageTrack(socket, msg.file, msg.sha256);
+    if (pkg === null) return;
+    if (pkg !== undefined) {
+      const origin = pkg.origins.inserts[msg.entry];
+      // field-cli's own effects keep their settings as their file's keys;
+      // an EQ keeps banks the app writes, which this edit would lose.
+      if (origin === undefined || origin.kind !== 'field') {
+        socket.send(
+          JSON.stringify({ type: 'error', message: "not written: in a song package, the UI edits field-cli's own effects, and not an EQ, a level, or a plugin yet" }),
+        );
+        return;
+      }
+      const checked = checkInsertEdit(origin.effect, msg.set);
+      if (!checked.ok) {
+        socket.send(JSON.stringify({ type: 'error', message: checked.message }));
+        return;
+      }
+      await packageWrite(socket, pkg.project, [join(pkg.dir, origin.file)], () =>
+        editPackageInsert(pkg.dir, origin.file, checked.values, checked.defaults),
+      );
+      return;
+    }
     const resolved = await resolveTrackFile(socket, msg);
     if (resolved === null) return;
     await runInsertOp(socket, resolved, applyInsertEdit(resolved.raw, msg.entry, msg.set));
   };
 
   const handleInsertRemove = async (socket: WebSocket, msg: z.infer<typeof insertRemoveSchema>) => {
+    const pkg = await packageTrack(socket, msg.file, msg.sha256);
+    if (pkg === null) return;
+    if (pkg !== undefined) {
+      const origin = pkg.origins.inserts[msg.entry];
+      if (origin === undefined) {
+        socket.send(JSON.stringify({ type: 'error', message: "not written: this insert comes from the master section, which the UI can't remove" }));
+        return;
+      }
+      await packageWrite(socket, pkg.project, [join(pkg.dir, origin.file)], () => removePackageInsert(pkg.dir, origin.file));
+      return;
+    }
     const resolved = await resolveTrackFile(socket, msg);
     if (resolved === null) return;
     await runInsertOp(socket, resolved, applyInsertRemove(resolved.raw, msg.entry));
