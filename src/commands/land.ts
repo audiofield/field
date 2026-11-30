@@ -222,7 +222,7 @@ function beginLanding(root: string, take: AnyTake): Landing {
     song.package !== undefined ? { doc: new Document({ assets: [] }), assets: [] } : openLedger(songDir);
   if (
     assets.some((a) => a.name === take.id) ||
-    takenSongNames(songDir).has(take.id) ||
+    takenSongNames(songDir, { audio: false }).has(take.id) ||
     (song.package !== undefined &&
       (packageTakeTaken(songDir, trackName, take.id, captureOf(root, take)) ||
         (song.recordTakes.get(node.node)?.data.takes ?? []).some((t) => t.asset === take.id)))

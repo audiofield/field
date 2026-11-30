@@ -196,6 +196,15 @@ export async function importAsset(
     if (existsSync(join(folder, 'audio.yaml'))) {
       throw new Error(`audio "${assetName}" already exists in "${song}" (use --name)`);
     }
+    // One namespace per song, as below: a generation's or a record
+    // entry's takes live in audio/<name>/ too, with no audio.yaml of
+    // their own, so the folder alone doesn't say the name is free.
+    if (takenSongNames(songDir).has(assetName)) {
+      throw new Error(
+        `"${assetName}" is already a generator's name in ` +
+          `"${song}" — a song's names are one namespace (use --name)`,
+      );
+    }
     const made = !existsSync(folder);
     mkdirSync(folder, { recursive: true });
     try {
