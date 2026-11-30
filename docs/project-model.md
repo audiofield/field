@@ -322,7 +322,10 @@ Field keeps what only it has in keys and files the app reads past:
   is a part with no `comp` that holds the entry under `entry:`, as a
   render's part does, since the asset's file lives in `shared/`, outside
   the package, where a comp can't reach it (song-packages.md §9.17).
-  field-cli reads it back as the same entry. `field build` copies the
+  field-cli reads it back as the same entry. A placement with no
+  `duration` of its own gets the part's `duration` from the asset's
+  length after the entry's read, so a song whose time has several
+  segments places it before any build. `field build` copies the
   asset's file into `renders/<sha256>.wav`, keyed by the SHA-256 the
   shared ledger pins it with, and records `render: <sha256>` in the part,
   so the Field app plays it as it plays any render.
@@ -426,8 +429,9 @@ stays as it was:
   `generative:` entry, at the song's start.
 - **`field choose`** picks a generation's take in its
   `variants.yaml`, and a MIDI record entry's take in its `takes.yaml`.
-  For an audio track, `<song>/<track>` names the track, and the take
-  must be one recorded on it. A comp on the track that holds the take
+  For an audio track, `<song>/<track>` names the track, or a record
+  entry on it with no takes of its own, and the take must be one
+  recorded on it. A comp on the track that holds the take
   and picks among its takes, as a converted record entry's does, has
   each pick moved onto the take, keeping the comp and its other takes. A
   take `field record` landed is a comp of its own with no pick. Either

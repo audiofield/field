@@ -8,7 +8,7 @@ import type { LoadedProject } from '../model/project.js';
 import type { InputEntry } from '../schema/index.js';
 import { MeterMap, TempoMap } from '../time/tempo.js';
 import { plainTime, yamlNames } from './read.js';
-import { documentText, generatedPlacement } from './write.js';
+import { documentText, generatedPlacement, sharedPlacement } from './write.js';
 
 // After a build, each song package's generated parts record the key of
 // the render they place, and the package carries that render as
@@ -94,7 +94,9 @@ export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]):
         // time now has the entry, set in the file as it stands, so its
         // other keys and its comments stay as they were.
         const owned = entry !== undefined && plain ? PLACED : ['render'];
-        const want = { ...(key !== undefined ? { render: key } : {}), ...(entry !== undefined && plain ? generatedPlacement(entry, tempoMap, meterMap, rate, track.data.time === undefined) : {}) };
+        const placement = (e: InputEntry) =>
+          (shared !== undefined ? sharedPlacement(project, e, tempoMap, meterMap, rate, track.data.time === undefined) : generatedPlacement(e, tempoMap, meterMap, rate, track.data.time === undefined));
+        const want = { ...(key !== undefined ? { render: key } : {}), ...(entry !== undefined && plain ? placement(entry) : {}) };
         setOwned(doc, doc.contents, owned, want);
         const next = documentText(doc);
         if (next !== text) writeFileSync(partPath, next);

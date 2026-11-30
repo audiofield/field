@@ -1184,6 +1184,25 @@ describe('a written package, read back', () => {
     expect(loadProject(root).diagnostics.filter((d) => d.file.startsWith('songs/brook'))).toEqual([]);
   });
 
+  it('places a shared asset with no window of its own after a tempo change, before any build has carried it', () => {
+    // A second of audio at bar 2, where 120 bpm becomes 60: two seconds in.
+    const wav = join(root, 'shared/samples/hit.wav');
+    mkdirSync(dirname(wav), { recursive: true });
+    writeWavFloat32(wav, 48000, [new Float32Array(48000).fill(0.25)]);
+    const bytes = readFileSync(wav);
+    writeFileSync(
+      join(root, 'shared/assets.yaml'),
+      `assets:\n  - name: hit\n    file: samples/hit.wav\n    sha256: ${createHash('sha256').update(bytes).digest('hex')}\n    bytes: ${bytes.length}\n`,
+    );
+    writeCompactSong(root, 'brook', {
+      song: ['time:', '  tempo:', '    - { at: 0, bpm: 120 }', '    - { at: 3840, bpm: 60 }', '  meter:', '    - { at: 0, numerator: 4, denominator: 4 }'],
+      tracks: { drums: ['inputs:', '  - audio: //shared/asset:hit', '    at: [2]'] },
+    });
+    const [hit] = brook().tracks.find((t) => t.data.name === 'drums')!.data.inputs;
+    expect(hit).toMatchObject({ audio: '//shared/asset:hit', anchor: 'absolute', at: 96000, duration: 48000 });
+    expect(hit!.mute).toBe(false);
+  });
+
   it('keeps a record entry with no takes yet as a part holding the entry', () => {
     const texts = { tracks: { vocal: ['inputs:', '  - id: lead', '    record:', '    at: [2]'] } };
     writeCompactSong(root, 'brook', texts);
