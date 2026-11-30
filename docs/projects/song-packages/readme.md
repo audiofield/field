@@ -5,31 +5,24 @@ priority: now
 
 # Song packages
 
-**Status:** Layer 1 of §6, the reader for songs of one segment and the
-refusal to write, is built. Every song now moves to the package layout
-(§9): the writer and `field song convert` are built (§9.4 step 1), and
-`field track create`, `field import`, `field insert`, `field record`,
-`field generate`, and `field choose` write a package in place (step 3).
-Sends read and write as cables (§9.9), and generated parts carry their
-entries and bounce their renders to `renders/` (§9.7). Songs of several
-segments read and write through the full time order (§9.10), and
-loops crossfade in both programs and convert (§9.11), and `field ui`
-edits a package's mix and moves, splits, and trims its clips (§9.14).
-The reader reads field-cli's own keys for a
-track's own time, a pan inside a track, a tempo ramp, and a MIDI take
-(§9.13). `field song create` makes a package, and bloom has moved (§9.4
-step 2). Tests writing their songs as packages, then retiring the old
-layout with `field song convert` (§9.12), are next. `field ui` edits a
-package's clips (§9.14), and a segment at another speed plays its parts'
-audio stretched (§9.15). MIDI takes record and land into a package,
-`field choose` picks a package's take, plugin pins go in insert files,
-`field fmt` covers field-cli's own files there, and a song left in the
-old layout is an error behind a switch until the loader goes (§9.16).
-A package also holds a shared asset's placement and a record entry with
-no takes, and reports what a hand edit breaks in it (§9.17).
-Every session on the author's devices, ten
-at versions 16 and 17, passes `field check` and builds, and three tracks
-match the app's frame counts exactly (§8).
+**Status:** Every song is a package (§9), and the old layout is gone
+(§9.4 step 5, §9.12). field-cli reads a song only from
+`songs/<name>.field/`, and reports any other directory under `songs/` as
+a song it no longer reads. `field song create` makes a package, bloom
+has moved, and every command that writes a song writes its package in
+place: `field track create`, `field import`, `field insert`,
+`field record`, `field generate`, `field choose`, `field plugins pin`,
+`field fmt`, and `field ui`. `field song convert` is gone, and the tests
+describe their songs in compact YAML that a test helper writes as
+packages through the package writer. The reader reads songs of several
+segments through the full time order (§9.10), sends as cables (§9.9),
+generated parts with their renders (§9.7), loops that crossfade (§9.11),
+field-cli's own keys (§9.13), segments at another speed (§9.15), and
+what a package holds in place of the old layout (§9.16, §9.17). Every
+session on the author's devices, ten at versions 16 and 17, passes
+`field check` and builds, and three tracks match the app's frame counts
+exactly (§8). §6's step 5, the inserts the app plays that field-cli
+doesn't yet, is what's left.
 
 **Goal:** a session the Field app on iPhone or iPad saves opens in Field
 as it is: `field check` passes, and `field build` and `field play` play
@@ -359,7 +352,9 @@ These need a decision before the layer that writes each one:
    settled for it.
 5. **The old layout's loader goes**, with `field song convert` and every
    command's path for the old layout (§9.12). The tests write their songs
-   as packages first, a few files to a layer.
+   as packages first, a few files to a layer. Built: field-cli loads only
+   packages, `field song convert` and `scaffoldSong` are gone, and no
+   command keeps a path for the old layout.
 
 ### 9.5 The Field app passes through an effect it doesn't play (DECIDED, 2026-11-29, Justin)
 
@@ -624,13 +619,37 @@ forever.
 The tests' half changed on 2026-11-29. The tests keep writing compact
 one-file-per-track YAML, because it is short to write, and a test helper, `writeCompactSong` in
 `src/testing/compact-song.ts`, writes it as a package through the writer
-`field song convert` uses, `packageFiles`. Production still keeps no
-reader of the old layout. The helper reads its texts in memory through
-the pipeline every song loads through, `readSong`, so a test reads its
-song as field-cli reads any other, and the compact fill and the writer
-move into test code when the loader goes. Rejected: a helper for each
-kind of package file, which would need a second writer kept in step with
+`field song convert` used, `packageFiles`. Production keeps no reader
+of the old layout. The helper reads its texts in memory through the
+pipeline every song loads through, `readSong`, so a test reads its song
+as field-cli reads any other. Rejected: a helper for each kind of
+package file, which would need a second writer kept in step with
 `packageFiles`.
+
+As built, when the loader went:
+
+- **The compact fill moved into test code**, `compactFill` in
+  `src/testing/compact-song.ts`, since only the helper reads it. The
+  writer, `packageFiles`, stays in `src/package/write.ts`, because the
+  commands that write a package use the module's other functions.
+- **A package is known by its folder's name.** `packageVersion` answers
+  for a directory whose name ends in `.field`, at the version its
+  `song.yaml` and `app.yaml` give, or the newest version when they give
+  none of 5 or more. So a package whose `song.yaml` isn't valid YAML is
+  still a package, and its reader reports the file, where before it fell
+  to the old loader. Any other directory under `songs/` is the error
+  §9.16 describes, with nothing in it read.
+- **What the compact form can say and a package can't** stays in the
+  tests' compact form alone: an `audio:` entry's `fade_in: 0`, since a
+  package's part plays the app's fade-in, and a second root, since a
+  package's output places every track no other track places, so a level
+  answer through more than one root comes only from a song read in
+  memory.
+- **Gone with the layout:** `field ui`'s edits of a track file and the
+  check of an edit as it would load, `field insert add`'s prompts for
+  the ids of a chain's existing instances (a package's chain refuses
+  until each has one), and the check that a track's `name:` matches its
+  file.
 
 ### 9.13 field-cli's own keys, read but not converted (2026-11-29)
 
@@ -897,14 +916,10 @@ layout is an error.
 - **A leftover old-layout song.** `songs/<name>/` without the `.field`
   extension is a `field check` error naming its directory, and nothing
   in it is read, so a package beside it is the song, and the check that
-  a song can't be in both layouts goes. The tests still write the old
-  layout until their migration finishes, so for now a switch,
-  `oldLayoutSongs.refused` in `src/model/project.ts`, turns the error
-  on. It is off by default, a test sets it to check the error, and the
-  layer that deletes the old loader removes the switch with it. A
-  module flag was chosen over an environment variable, which a user's
-  shell could set, and over a load option, which `field check` has no
-  way to pass.
+  a song can't be in both layouts goes. While the tests still wrote the
+  old layout, a switch, `oldLayoutSongs.refused`, turned the error on;
+  the layer that deleted the old loader removed the switch, and the
+  error is unconditional.
 
 Rejected:
 
