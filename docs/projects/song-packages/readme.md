@@ -308,7 +308,7 @@ goes where those rules let the app open the song and play the rest:
 | An `audio:` placement | An import, a comp, and a part, with `fade_in` and `fade_out` on the part | Plays it, without the fades |
 | A `record:` entry's takes | Takes in `audio/`, one comp holding them, picks for the chosen take | Shows them in the take view and plays the pick |
 | A MIDI take, a `notes:` part, a `generative:` or `supercollider:` entry | A part holding the entry's key and no `comp`; notes in `notes/`, variants in `audio/<name>/variants.yaml` | Skips the part, so the track plays nothing there |
-| A cable | A `send` insert on the sender and a receive on the receiver, with `tap: pre` where it taps before the chain | Plays a post-fader send; a pre tap plays as post |
+| A cable | A `send` insert on the sender, at the end of the chain it taps, and a receive on the receiver for each lane that plays the sender (§9.9) | Plays it at the same level and tap |
 | The song's `length` and `loop` | Keys in `song.yaml` | Ignores them |
 | A tempo or meter change | One plain addition per stretch, in id order | Plays each stretch at its tempo; a ramp plays as its first tempo |
 | `normalize: false` on an EQ | The key on the EQ's file | Plays the EQ compensated |
@@ -437,3 +437,45 @@ written, since stretching is a property of the segment, not of the
 part. A clip that must never stretch says `anchor: bar`. Rejected:
 storing only `bar`, which an older Field app build couldn't place; and
 song-wide bar numbers, which a double or a cut would make wrong.
+
+### 9.9 A send is a cable (DECIDED, 2026-11-29)
+
+The Field app wires a send in two files. The sending track's chain holds
+an `effect: send` insert with its `destination`, `gain_db`, and
+`position`. The receiving track's `receives/` holds one file for each
+lane the sending track plays in, whose name is `cable-` and the SHA-256
+of the source track, the lane's parent, and the insert, joined by NUL,
+and whose keys name all three again. The app plays a send only from a
+lane whose file exists under exactly that name.
+
+field-cli reads such a send as one of its own cables, labeled by the
+insert id, and writes a cable back the same way:
+
+- **The level** is the send's `gain_db`, from -96 to +6 dB, and -96 dB
+  when the file has none, as the app starts a new send. A send that's
+  off plays nothing.
+- **The tap** follows the send's place among the inserts field-cli
+  plays: before all of them is `pre`, after all of them is `post`. The
+  app's new send sits before the lane's fader, which field-cli plays as
+  the lane's level after the track, so a default send is a `post` tap at
+  the same level in both programs. A send past the fader adds that
+  lane's level. A send between two played inserts, or past a pan, warns
+  and taps after the inserts, unpanned.
+- **Instances.** field-cli derives a cable's arrivals from every
+  placement of its sender, so a send that only some lanes send from
+  warns and sends from all of them. The app adds a cable for each new
+  lane, so this only arises from a file removed by hand.
+- **Loops.** The app breaks a loop of lanes and cables by turning off
+  the loop's last send, ordered by insert id and then track id, finding
+  loops in a fixed order. field-cli finds and breaks them in the same
+  order and warns on each send it turns off, so the song plays the same
+  and `field check` names the send.
+- **Writing.** A `pre` send is written at position 0.5 and a `post` send
+  after the last insert, ahead of the fader the app adds after every
+  insert. A cable to or from the output, with one end, with a level or
+  a window on its receive, or outside the app's range is refused,
+  because the app couldn't play it as field-cli does.
+
+Rejected: reading a mid-chain send as a second track that renders the
+inserts before it, which would play the tap exactly but give one send a
+track of its own that neither program shows.

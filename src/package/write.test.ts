@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -234,6 +235,99 @@ describe('field song convert', () => {
     // and bar 2 of a 96 kHz track is sample 192000, a bar long.
     expect(tracks().get('keys')!.inputs[0]).toMatchObject({ at: 0, duration: 48000 });
     expect(tracks().get('hi')!.inputs[0]).toMatchObject({ at: 192000, duration: 192000 });
+  });
+
+  it("writes a cable as the app's send and one receive for each lane that plays the sender, and reads it back", async () => {
+    await source('riff', 48000, (i) => Math.sin(i / 20) * 0.5);
+    createTrack(root, 'creek', 'keys');
+    createTrack(root, 'creek', 'group');
+    createTrack(root, 'creek', 'room');
+    trackFile('creek', 'keys', [
+      'inserts:',
+      '  - effect: gain',
+      '    gain_db: -3',
+      'sends:',
+      '  verb:',
+      '    gain_db: -12',
+      '  dry:',
+      '    gain_db: -20',
+      '    tap: pre',
+      'inputs:',
+      '  - audio: riff',
+    ]);
+    trackFile('creek', 'group', ['inputs:', '  - track: keys']);
+    trackFile('creek', 'room', ['inserts:', '  - effect: freeverb', '    mix: 1', 'inputs:', '  - receive: verb', '  - receive: dry']);
+    trackFile('creek', 'master', ['inputs:', '  - track: keys', '  - track: group', '  - track: room']);
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+    const before = tracks();
+
+    convertSong(root, 'creek');
+    const pkg = join(root, 'songs/creek.field');
+    // After the gain at 1 for a post tap, and before it for a pre one.
+    expect(readFileSync(join(pkg, 'tracks/keys/inserts/verb.yaml'), 'utf8')).toBe(
+      'effect: send\nposition: 2\npower: true\ngain_db: -12\ndestination: room\n',
+    );
+    expect(readFileSync(join(pkg, 'tracks/keys/inserts/dry.yaml'), 'utf8')).toContain('position: 0.5\n');
+    // keys plays under master and under group, so each of its sends has
+    // two cables, named for the lane and the send.
+    const name = (parent: string, insert: string) =>
+      `cable-${createHash('sha256').update(`keys\0${parent}\0${insert}`).digest('hex')}.yaml`;
+    expect(readdirSync(join(pkg, 'tracks/room/receives')).sort()).toEqual(
+      [name('master', 'verb'), name('group', 'verb'), name('master', 'dry'), name('group', 'dry')].sort(),
+    );
+    expect(readFileSync(join(pkg, 'tracks/room/receives', name('group', 'verb')), 'utf8')).toBe(
+      'source: keys\nparent: group\ninsert: verb\n',
+    );
+
+    const after = tracks();
+    expect(after.get('keys')!.sends).toEqual(before.get('keys')!.sends);
+    expect(after.get('room')!.inputs.filter((e) => e.receive !== undefined).map((e) => e.receive).sort()).toEqual(['dry', 'verb']);
+  });
+
+  it("gives each send a file of its own when its label is another insert's id", async () => {
+    await source('riff', 4800, () => 0.25);
+    createTrack(root, 'creek', 'keys');
+    createTrack(root, 'creek', 'room');
+    // The gain is written as insert-1, and a second send is already named
+    // for the first's fallback.
+    trackFile('creek', 'keys', [
+      'inserts:',
+      '  - effect: gain',
+      '    gain_db: -3',
+      'sends:',
+      '  insert-1:',
+      '    gain_db: -6',
+      '  send-insert-1:',
+      '    gain_db: -9',
+      'inputs:',
+      '  - audio: riff',
+    ]);
+    trackFile('creek', 'room', ['inputs:', '  - receive: insert-1', '  - receive: send-insert-1']);
+    trackFile('creek', 'master', ['inputs:', '  - track: keys', '  - track: room']);
+    convertSong(root, 'creek');
+    const inserts = readdirSync(join(root, 'songs/creek.field/tracks/keys/inserts')).sort();
+    expect(inserts).toEqual(['insert-1.yaml', 'send-insert-1.yaml', 'send-send-insert-1.yaml']);
+    expect(Object.values(tracks().get('keys')!.sends).map((s) => s.gain_db).sort((a, b) => a - b)).toEqual([-9, -6]);
+    expect(tracks().get('room')!.inputs.filter((e) => e.receive !== undefined)).toHaveLength(2);
+  });
+
+  it("refuses a cable a package can't hold: to the output, past +6 dB, or with one end", async () => {
+    await source('riff', 1000, () => 0.25);
+    createTrack(root, 'creek', 'keys');
+    createTrack(root, 'creek', 'room');
+    trackFile('creek', 'keys', ['sends:', '  verb:', '    gain_db: 9', 'inputs:', '  - audio: riff']);
+    trackFile('creek', 'room', ['inputs:', '  - receive: verb']);
+    trackFile('creek', 'master', ['inputs:', '  - track: keys', '  - track: room']);
+    expect(() => convertSong(root, 'creek')).toThrow(
+      `songs/creek/tracks/keys.yaml: the send "verb": sends at 9 dB, and the app's send reaches from -96 to +6 dB`,
+    );
+    trackFile('creek', 'keys', ['sends:', '  verb:', 'inputs:', '  - audio: riff']);
+    trackFile('creek', 'room', ['inputs: []']);
+    trackFile('creek', 'master', ['inputs:', '  - track: keys', '  - track: room', '  - receive: verb']);
+    expect(() => convertSong(root, 'creek')).toThrow(`the send "verb": feeds the output, which can't receive in a package`);
+    trackFile('creek', 'master', ['inputs:', '  - track: keys', '  - track: room']);
+    expect(() => convertSong(root, 'creek')).toThrow('the send "verb": has no receive, and a package names the track a send feeds');
+    expect(existsSync(join(root, 'songs/creek.field'))).toBe(false);
   });
 
   it("writes a gain above the app's +12 dB as gains that add to it, which read back as the level", async () => {

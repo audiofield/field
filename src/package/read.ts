@@ -3,7 +3,9 @@ import { basename, dirname, join, posix, resolve } from 'node:path';
 import { parseDocument } from 'yaml';
 import { isSlug } from '../ids.js';
 import { SONG_OUTPUT_NAME } from '../labels.js';
+import { labelName } from '../schema/common.js';
 import { playedWindows, type Audio, type Comp, type Loop, type Pick, type Placement } from './arrangement.js';
+import { cableName, SEND_GAIN } from './cable.js';
 import { CHANNEL_BANDS, eqInsert, MASTER_BANDS } from './eq.js';
 import { MeterMap, TempoMap, type MeterEvent } from '../time/tempo.js';
 import { convertFrames, FLICKS_PER_SECOND, framesOf } from './flicks.js';
@@ -326,6 +328,7 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       )
       .map(({ child, file }) => lane(parent, child, file));
 
+  const sendsOf = new Map<string, SendInsert[]>();
   for (const id of tracks) {
     const path = `${songDir}/tracks/${id}/track.yaml`;
     if (!isSlug(id) || id === SONG_OUTPUT_NAME) {
@@ -339,7 +342,9 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
     }
     const ownRate = version >= 6 && RATES.has(num(record['rate']) ?? 0) ? (record['rate'] as number) : undefined;
     const rate = ownRate ?? songRate;
-    const inserts = channelInserts(at, `tracks/${id}`, false, warn, error);
+    const sends: SendInsert[] = [];
+    sendsOf.set(id, sends);
+    const inserts = channelInserts(at, `tracks/${id}`, false, warn, error, sends);
     const lanes = lanesOf(id, id);
     const audioInputs = trackAudio(id, rate);
     out.push({
@@ -370,6 +375,8 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
       inputs: masterLanes,
     },
   });
+
+  if (version >= RECEIVES_VERSION) wireCables(out, sendsOf, at, outputId, warn);
 
   // Markers sit on a source; a loop or a skip is the app's and plays no
   // part.
@@ -657,9 +664,18 @@ function fieldInsert(data: Yaml): Yaml {
   return typeof data['plugin'] === 'string' ? rest : { effect: FIELD_EFFECTS[effect as string], ...rest };
 }
 
-function channelInserts(at: (rel: string) => string, folder: string, onMaster: boolean, warn: Report, error: Report): Yaml[] {
+function channelInserts(
+  at: (rel: string) => string,
+  folder: string,
+  onMaster: boolean,
+  warn: Report,
+  error: Report,
+  sends: SendInsert[] = [],
+): Yaml[] {
   const inserts: Yaml[] = [];
   let ownEqs = 0;
+  let afterFader = false;
+  let afterPan = false;
   for (const { id, data } of chain(at, folder)) {
     const file = `${folder}/inserts/${id}.yaml`;
     const effect = data['effect'] as string;
@@ -677,7 +693,27 @@ function channelInserts(at: (rel: string) => string, folder: string, onMaster: b
       if (eq !== undefined) inserts.push(eq);
       continue;
     }
-    if ((effect === 'fader' || effect === 'pan') && data['control'] === 'lane') continue;
+    // A send taps the chain where it sits and passes it on unchanged. One
+    // that's off still closes a loop, so it's kept for that, silent.
+    if (effect === 'send' && !onMaster) {
+      sends.push({
+        id,
+        file,
+        destination: str(data['destination']),
+        gainDb: Math.min(SEND_GAIN.max, Math.max(SEND_GAIN.min, num(data['gain_db']) ?? SEND_GAIN.initial)),
+        on: data['power'] !== false,
+        insertsBefore: inserts.length,
+        insertsAfter: 0,
+        afterFader,
+        afterPan,
+      });
+      continue;
+    }
+    if ((effect === 'fader' || effect === 'pan') && data['control'] === 'lane') {
+      if (effect === 'fader') afterFader = true;
+      else afterPan = true;
+      continue;
+    }
     if (data['power'] === false) continue;
     // The app's gain and a fader that isn't the lane's both set a level in
     // the chain, which Field's gain plays.
@@ -691,7 +727,179 @@ function channelInserts(at: (rel: string) => string, folder: string, onMaster: b
       effect === 'pan' && (num(data['pan']) ?? 0) === 0 && (num(data['width']) ?? 1) === 1 && (num(data['stereoize']) ?? 0) === 0;
     if (!neutral) warn(file, `is a ${effect}, ${NOT_YET}`);
   }
+  for (const send of sends) send.insertsAfter = inserts.length - send.insertsBefore;
   return inserts;
+}
+
+// The package version from which the app reads a track's receives.
+const RECEIVES_VERSION = 9;
+
+// A send insert as its chain places it: what it feeds, at what level, and
+// which of the chain's played inserts and lane controls come before it.
+interface SendInsert {
+  id: string;
+  file: string;
+  destination: string | undefined;
+  gainDb: number;
+  on: boolean;
+  insertsBefore: number;
+  insertsAfter: number;
+  afterFader: boolean;
+  afterPan: boolean;
+}
+
+interface Cable {
+  source: string;
+  send: SendInsert;
+  destination: string;
+  parent: string;
+}
+
+// The app's sends, wired by their cables, as field-cli's sends and
+// receives. A send plays from each lane its track plays in that a cable
+// names, a file in the receiving track's receives/ named for that lane and
+// that send, whose keys name both again. A loop of placements and cables
+// turns off its last send, as the app finds and breaks loops, until none
+// is left.
+function wireCables(out: { path: string; data: Yaml }[], sendsOf: Map<string, SendInsert[]>, at: (rel: string) => string, outputId: string, warn: Report): void {
+  const byName = new Map(out.map((t) => [t.data['name'] as string, t.data]));
+  const parentsOf = new Map<string, string[]>();
+  for (const t of out) {
+    for (const entry of t.data['inputs'] as Yaml[]) {
+      const child = entry['track'];
+      if (typeof child !== 'string') continue;
+      const parents = parentsOf.get(child) ?? [];
+      if (!parents.includes(t.data['name'] as string)) parents.push(t.data['name'] as string);
+      parentsOf.set(child, parents);
+    }
+  }
+
+  const cables: Cable[] = [];
+  for (const source of [...sendsOf.keys()].sort(textOrder)) {
+    for (const send of sendsOf.get(source)!) {
+      const destination = send.destination;
+      if (destination === undefined || destination === SONG_OUTPUT_NAME || !byName.has(destination)) continue;
+      for (const parent of parentsOf.get(source) ?? []) {
+        // The output's folder, master or before version 16 main, is the id
+        // a cable names it by.
+        const named = parent === SONG_OUTPUT_NAME ? outputId : parent;
+        const name = cableName(source, named, send.id);
+        const record = readYaml(at(`tracks/${destination}/receives/${name}.yaml`));
+        if (record?.['source'] === source && record['parent'] === named && record['insert'] === send.id) {
+          cables.push({ source, send, destination, parent });
+        }
+      }
+    }
+  }
+
+  const sendKey = (c: Cable) => [c.send.id, c.source] as const;
+  const after = (a: readonly [string, string], b: readonly [string, string]) => textOrder(a[0], b[0]) || textOrder(a[1], b[1]);
+  const off = new Set<SendInsert>();
+  for (;;) {
+    const cycle = routingLoop(parentsOf, cables.filter((c) => !off.has(c.send)));
+    // A loop of placements alone is the validator's to report, and the app
+    // stops looking once the loop it finds holds no send.
+    if (cycle === undefined || cycle.length === 0) break;
+    const last = cycle.reduce((a, b) => (after(sendKey(b), sendKey(a)) > 0 ? b : a));
+    off.add(last.send);
+    warn(last.send.file, 'closes a loop through its cables and lanes, so it plays nothing, as the Field app turns off the last send in a loop');
+  }
+
+  const labels = new Map<SendInsert, string>();
+  const ids = [...sendsOf.values()].flat().map((x) => x.id);
+  for (const [source, sends] of sendsOf) {
+    for (const send of sends) {
+      const unique = ids.filter((x) => x === send.id).length === 1;
+      labels.set(
+        send,
+        unique && labelName.safeParse(send.id).success ? send.id : cableName(source, '', send.id).replace(/^cable-/, 'send-').slice(0, 17),
+      );
+    }
+  }
+
+  for (const [source, sends] of sendsOf) {
+    for (const send of sends) {
+      const wired = cables.filter((c) => c.send === send);
+      if (wired.length === 0 || off.has(send) || !send.on) continue;
+      const label = labels.get(send)!;
+      const parents = parentsOf.get(source) ?? [];
+      if (wired.length < parents.length) {
+        warn(send.file, "sends from only some of the lanes that play its track, which this Field does not play yet — it sends from all of them");
+      }
+      // Field taps a track before its inserts or after them, ahead of the
+      // lane's level and pan, which is where the app puts a new send.
+      const between = send.insertsBefore > 0 && send.insertsAfter > 0;
+      if (between) warn(send.file, "taps between its track's inserts, which this Field does not play yet — it taps after them");
+      const tap = send.insertsBefore === 0 && send.insertsAfter > 0 ? 'pre' : 'post';
+      // Past the lane's fader, the app sends at that lane's level too.
+      let gainDb = send.gainDb;
+      if (send.afterFader) {
+        const levels = wired.map((c) => laneOf(byName.get(c.parent)!, source)?.['gain_db'] ?? 0) as number[];
+        if (levels.some((l) => l !== levels[0])) {
+          warn(send.file, "taps after its fader, which sets another level in each lane that plays its track — this Field sends at the first lane's level");
+        }
+        gainDb += levels[0]!;
+      }
+      if (send.afterPan && wired.some((c) => (laneOf(byName.get(c.parent)!, source)?.['pan'] ?? 0) !== 0)) {
+        warn(send.file, `taps after its pan, which this Field does not pan a send by yet`);
+      }
+      const track = byName.get(source)!;
+      track['sends'] = { ...map(track['sends']), [label]: { ...(gainDb !== 0 ? { gain_db: gainDb } : {}), ...(tap === 'pre' ? { tap } : {}) } };
+      (byName.get(wired[0]!.destination)!['inputs'] as Yaml[]).push({ receive: label });
+    }
+  }
+}
+
+// Ids as the app compares them for routing: as plain text.
+const textOrder = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+function laneOf(parent: Yaml, child: string): Yaml | undefined {
+  return (parent['inputs'] as Yaml[]).find((e) => e['track'] === child);
+}
+
+// The first loop the app finds: from each track in id order, along its
+// edges in the order of what they reach, a placement before a cable, and
+// cables by their send. Each edge leads from a child to the track that
+// places it, or from a sending track to the one it feeds.
+function routingLoop(parentsOf: Map<string, string[]>, cables: Cable[]): Cable[] | undefined {
+  type Edge = { to: string; cable?: Cable };
+  const edges = new Map<string, Edge[]>();
+  const add = (from: string, edge: Edge) => edges.set(from, [...(edges.get(from) ?? []), edge]);
+  for (const [child, parents] of parentsOf) for (const parent of parents) add(child, { to: parent });
+  for (const cable of cables) add(cable.source, { to: cable.destination, cable });
+  const order = (e: Edge): string[] => [e.to, e.cable === undefined ? '0' : '1', e.cable?.send.id ?? '', e.cable?.source ?? ''];
+  const compare = (a: Edge, b: Edge) => {
+    const [x, y] = [order(a), order(b)];
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return textOrder(x[i]!, y[i]!);
+    return 0;
+  };
+
+  const finished = new Set<string>();
+  const path: string[] = [];
+  const walked: Edge[] = [];
+  const visit = (node: string): Edge[] | undefined => {
+    if (finished.has(node)) return undefined;
+    path.push(node);
+    try {
+      for (const edge of [...(edges.get(node) ?? [])].sort(compare)) {
+        const back = path.indexOf(edge.to);
+        if (back >= 0) return [...walked.slice(back), edge];
+        walked.push(edge);
+        const found = visit(edge.to);
+        walked.pop();
+        if (found !== undefined) return found;
+      }
+      return undefined;
+    } finally {
+      path.pop();
+      finished.add(node);
+    }
+  };
+  for (const node of [...edges.keys()].sort(textOrder)) {
+    const found = visit(node);
+    if (found !== undefined) return found.flatMap((e) => (e.cable !== undefined ? [e.cable] : []));
+  }
+  return undefined;
 }
 
 // The master section: its EQ, then its dynamics and bus compressor, then
