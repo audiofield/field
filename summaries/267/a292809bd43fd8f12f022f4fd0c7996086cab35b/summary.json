@@ -1,0 +1,134 @@
+{
+ "version": 1,
+ "name": "Song package compatibility",
+ "project": "song-packages",
+ "pr": {
+  "repo": "audiofield/field",
+  "number": 267,
+  "title": "Crossfade a loop's seams as the Field app does, and write a looping placement into a song package as the app's loop",
+  "head": "a292809bd43fd8f12f022f4fd0c7996086cab35b",
+  "headRef": "loops",
+  "base": "e7706836f501cf4a2924d48a0d0404633fd2de84",
+  "baseRef": "loop-seams",
+  "basePr": 266
+ },
+ "overview": {
+  "summary": [
+   "Field repeats an audio placement to fill a longer window. This change makes each repeat use the app’s crossfade rule: the earlier repeat reads farther into its source while the next fades in, so supported loops can be written into song packages.",
+   "The intended overlap is limited by the requested fade, half the next repeat’s slot, and the audio remaining in the source. A slot is the time between consecutive repeat starts. With no source tail, the seam should dip out and back in; a zero fade joins the repeats directly.",
+   "The review requests changes for one source-length regression. Actual builds do not supply frame counts for explicit <code>every</code> loops, so the new expansion can place an outgoing fade after the source has already ended."
+  ],
+  "cards": [
+   {
+    "id": "result",
+    "title": "Review result",
+    "html": "<p><b>One open P2 finding.</b> An independent native render confirms a hard cut at the source end for explicit-repeat audio and child-track loops. The equivalent source-length loop provides a control.</p>"
+   },
+   {
+    "id": "checks",
+    "title": "Checks at this head",
+    "html": "<p>The build, TypeScript check, project validation, and 361 focused tests passed at <code>a292809</code>. The native daemon matches the tracked native inputs. Live playback and the app were not exercised.</p>"
+   }
+  ]
+ },
+ "groups": [
+  {
+   "id": "contract",
+   "title": "Choose one loop seam rule",
+   "kicker": "The playback and conversion contract",
+   "intro": [
+    "A truncate loop ends each repeat near the next start. Previously the CLI faded each repeat out before that start and the next one in afterward. The chosen behavior now uses source audio after the slot to overlap the two repeats, matching the package loop rule.",
+    "Overlay mode continues to let repetitions ring to the window’s end. The CLI keeps its 480-sample default fade; conversion refuses modes and timing that the package cannot preserve."
+   ],
+   "checks": [
+    {
+     "kind": "context",
+     "text": "When no audio remains after a slot, the intended fallback is a dip rather than an overlap into silence. The next group identifies where real builds currently lose that distinction."
+    }
+   ],
+   "files": [
+    {
+     "path": "docs/build-graph.md",
+     "note": "Explains how loops expand into ordinary rendering windows and how the crossfade is bounded."
+    },
+    {
+     "path": "docs/projects/clip-looping/readme.md",
+     "note": "Records the updated seam decision beside the earlier loop design."
+    },
+    {
+     "path": "docs/projects/song-packages/readme.md",
+     "note": "Records the shared playback rule and the cases conversion must refuse."
+    }
+   ]
+  },
+  {
+   "id": "seams",
+   "title": "Expand repeats using source tails",
+   "kicker": "Resolved windows and validation",
+   "intro": [
+    "The stem planner turns a loop into ordinary audio windows. It extends an outgoing window by the overlap and gives the incoming window a matching fade. The overlap is capped at half the following slot, so it remains inside that slot.",
+    "Validation now reads committed-source headers for all loops, including those with an explicit repeat interval. This lets validation distinguish a usable source tail from a source that ends at its slot. That information must also reach the build planner."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The focused stem and model suites passed. The base expansion was checked against the new behavior, and an independent native project compared explicit and source-length repeat intervals."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/generators/stem.ts",
+     "note": "Computes overlap lengths and maps them onto repeat durations and fades.",
+     "checks": [
+      {
+       "kind": "flag",
+       "line": 313,
+       "text": "The graph supplies no frame count for explicit-every loops, and this branch treats an unknown length as unlimited tail. A 12,000-frame constant source with every=12,000 and fade=480 gets a 12,480-frame outgoing window: sample 11,999 is 1 and sample 12,000 is 0. A child-track source fails the same way. Resolve the actual source length before choosing an overlap or fallback dip."
+      }
+     ]
+    },
+    {
+     "path": "src/model/project.ts",
+     "note": "Reads source lengths for loop-fade validation even when every is explicit."
+    },
+    {
+     "path": "src/generators/stem.test.ts",
+     "note": "Checks overlap windows, direct joins with zero fade, and source-end dips."
+    },
+    {
+     "path": "src/model/project.test.ts",
+     "note": "Keeps the fade-fit rejection tied to a source with no tail available to overlap."
+    }
+   ]
+  },
+  {
+   "id": "package",
+   "title": "Write loops the package can play",
+   "kicker": "Serialization and round trips",
+   "intro": [
+    "A package part holds the placement and its loop settings; a comp holds the audio it reads. The writer converts repeat and fade lengths to flicks, the app’s time unit, and retains the source tail so the earlier repetition can read beyond its slot.",
+    "Conversion rejects overlay loops, source files at another sample rate, and musical repeat grids whose starts cannot be represented by one fixed interval. Supported audio loops now pass through the writer instead of being refused together with every other loop."
+   ],
+   "checks": [
+    {
+     "kind": "verify",
+     "text": "The native round-trip test passed for a 30,000-frame source repeating every 12,000 frames. It compares audio outside the final 240-sample app fade. All 361 tests in the focused stem, model, and package suites passed."
+    }
+   ],
+   "files": [
+    {
+     "path": "src/package/write.ts",
+     "note": "Writes repeat and fade settings, preserves source tails, and refuses unrepresentable loop cases."
+    },
+    {
+     "path": "src/package/write.test.ts",
+     "note": "Exercises a supported loop through conversion and compares its native render."
+    },
+    {
+     "path": "docs/project-model.md",
+     "note": "Documents supported looping audio placements and their package representation."
+    }
+   ]
+  }
+ ]
+}
