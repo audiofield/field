@@ -530,8 +530,11 @@ Not yet:
   with a warning, because a generator placed twice would need a second
   name, and its takes are found by its name. For the same reason, one
   whose window crosses a cut or a repeat plays up to the first edit, read
-  from where its first piece starts. One in a cut plays nowhere, and the
-  bounce leaves its `at` on its source as it was.
+  from where its first piece starts, in its render's own frames. One in a
+  cut plays nothing, as a muted entry that still claims its takes, and the
+  bounce leaves its `at` on its source as it was. A generated part with no
+  window of its own reaches as far as its whole render does: its chosen
+  variant's length, or its SuperCollider render's declared one.
 - **A tempo or meter change past everything the song places** plays
   nothing in the app, whose last addition reaches only as far as the
   furthest part or marker on its source, so it doesn't survive a round

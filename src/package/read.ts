@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import { parseDocument } from 'yaml';
+import { readWavHeader } from '../audio/wav.js';
 import { isSlug } from '../ids.js';
 import { SONG_OUTPUT_NAME } from '../labels.js';
 import { labelName } from '../schema/common.js';
@@ -400,16 +401,21 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
           isOne(order.stretches[piece.stretch]!.speed),
         );
         const first = pieces[0];
+        const { anchor: _anchor, at: _at, duration: _duration, source_offset: offset, ...rest } = entry;
+        // Cut, it plays nothing, and its entry stays, muted, so its takes
+        // are still its own.
         if (first === undefined) {
           warn(file, "sits where the song's time cuts, so it plays nowhere");
-          return [];
+          return [{ ...rest, anchor: 'absolute', at: 0, ...(offset !== undefined ? { source_offset: offset } : {}), mute: true }];
         }
         const whole = first.sourceStart === BigInt(start) && (length === undefined || first.sourceEnd === BigInt(end));
         if (pieces.length > 1 || !whole) {
           warn(file, "crosses where the song's time cuts or repeats it, which this Field plays only up to the first edit");
         }
-        const { anchor: _anchor, at: _at, duration: _duration, source_offset: offset, ...rest } = entry;
-        const skipped = Number(first.sourceStart) - start + (int(offset) ?? 0);
+        // The span its first piece skips counts the render's own frames,
+        // as its offset into it does.
+        const fileRate = renderFacts(at, trackId, entry).rate ?? rate;
+        const skipped = Math.round(((Number(first.sourceStart) - start) * fileRate) / rate) + (int(offset) ?? 0);
         const open = length === undefined && pieces.length === 1 && first.sourceEnd >= BigInt(end);
         return [
           {
@@ -729,6 +735,30 @@ export function readPackage(songDirAbs: string, songDir: string, version: number
 
 const isOne = (f: { numerator: bigint; denominator: bigint }) => f.numerator === f.denominator;
 
+// What a generated entry's render is, where the package says: a chosen
+// variant's file, at its own rate and length, or a SuperCollider render's
+// declared length, at its track's rate. A notes render's length is only
+// known once it renders.
+function renderFacts(at: (rel: string) => string, track: string, entry: Yaml): { rate?: number; flicks?: number } {
+  const id = str(entry['id']);
+  const name = id !== undefined ? `${track}-${id}` : track;
+  if (entry['generative'] !== undefined) {
+    const record = readYaml(at(`audio/${name}/variants.yaml`)) ?? {};
+    const chosen = int(record['chosen']);
+    const variant = chosen !== undefined ? map(list(record['variants'])[chosen - 1]) : {};
+    const file = str(variant['file']);
+    if (file === undefined) return {};
+    try {
+      const header = readWavHeader(at(file));
+      return { rate: header.sampleRate, flicks: Math.round((header.frames * FLICKS_PER_SECOND) / header.sampleRate) };
+    } catch {
+      return {};
+    }
+  }
+  const seconds = num(map(entry['supercollider'])['duration']);
+  return seconds !== undefined ? { flicks: Math.round(seconds * FLICKS_PER_SECOND) } : {};
+}
+
 // The song's time order from its records, with the extent each source
 // plays to when an addition's range names no end: the furthest end of a
 // part or a marker on it, as the app finds it.
@@ -753,7 +783,9 @@ function timeOrder(at: (rel: string) => string, additions: { id: string; data: Y
     for (const id of yamlNames(at(`tracks/${track}/parts`))) {
       const part = readYaml(at(`tracks/${track}/parts/${id}.yaml`)) ?? {};
       const start = int(part['at']) ?? 0;
-      reach(str(part['source']) ?? 's1', start + (int(part['duration']) ?? 0));
+      // A generated part with no window of its own plays its whole render.
+      const length = int(part['duration']) ?? (part['comp'] === undefined ? renderFacts(at, track, map(part['entry'])).flicks : undefined);
+      reach(str(part['source']) ?? 's1', start + (length ?? 0));
     }
   }
   for (const id of yamlNames(at('markers'))) {

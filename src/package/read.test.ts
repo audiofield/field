@@ -389,7 +389,8 @@ describe('reading a song package', () => {
       rmSync(join(pkg, 'time/b.yaml'));
       generated(BAR);
       write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(BAR)}, ${f(2 * BAR)}]\n`);
-      expect(placed()).toEqual([]);
+      // Cut, it stays, muted, so its takes are still its own.
+      expect(track('track-2').inputs.map((e) => [e.at, e.mute])).toEqual([[0, true]]);
       expect(await messages()).toContain(
         "songs/creek.field/tracks/track-2/parts/track-2.yaml: warning: sits where the song's time cuts, so it plays nowhere",
       );
@@ -415,6 +416,39 @@ describe('reading a song package', () => {
         `at: ${f(BAR + BAR / 2)}\nduration: ${f(BAR)}\nentry:\n  supercollider: { source: tone.scd, seed: 1, duration: 1 }\n  anchor: absolute\n  at: ${BAR + BAR / 2}\n  duration: ${BAR}\n`,
       );
       expect(track('track-2').inputs.map((e) => [e.at, e.duration, e.source_offset])).toEqual([[BAR, BAR / 2, BAR / 2]]);
+    });
+
+    it("skips a generated window's cut start in its render's own frames, and reaches its whole render", async () => {
+      write('tracks/track-2/track.yaml', 'name: track-2\n');
+      lane('master', 'track-2', 'position: 2\n');
+      // A chosen variant at 44.1 kHz on the 48 kHz track.
+      const variant = join(pkg, 'audio/track-2/1.wav');
+      mkdirSync(dirname(variant), { recursive: true });
+      writeWavFloat32(variant, 44100, [new Float32Array(441000)]);
+      write(
+        'audio/track-2/variants.yaml',
+        `gen: track-2\nchosen: 1\nvariants:\n  - file: audio/track-2/1.wav\n    model: test\n    seed: 1\n    sha256: ${createHash('sha256').update(readFileSync(variant)).digest('hex')}\n    generated_at: 2026-11-29T00:00:00.000Z\n`,
+      );
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `at: ${f(BAR + BAR / 2)}\nduration: ${f(BAR)}\nentry:\n  generative: { prompt: pad, duration_seconds: 10 }\n  anchor: absolute\n  at: ${BAR + BAR / 2}\n  duration: ${BAR}\n`,
+      );
+      write('time/r.yaml', `type: removal\nsegment: a\nrange: [${f(BAR)}, ${f(2 * BAR)}]\n`);
+      // Half a bar, 1 s, is 44100 of the variant's own frames.
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration, e.source_offset])).toEqual([[BAR, BAR / 2, 44100]]);
+      // With no window of its own past bar 4, where nothing else reaches,
+      // it plays its whole 10 s render, which the song's end reaches too.
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `at: ${f(4 * BAR)}\nentry:\n  generative: { prompt: pad, duration_seconds: 10 }\n  anchor: absolute\n  at: ${4 * BAR}\n`,
+      );
+      expect(track('track-2').inputs.map((e) => [e.at, e.duration])).toEqual([[3 * BAR, 480000]]);
+      // Wholly in the cut, it plays nothing and still claims its takes.
+      write(
+        'tracks/track-2/parts/track-2.yaml',
+        `at: ${f(BAR + BAR / 4)}\nduration: ${f(BAR / 4)}\nentry:\n  generative: { prompt: pad, duration_seconds: 10 }\n  anchor: absolute\n  at: ${BAR + BAR / 4}\n  duration: ${BAR / 4}\n`,
+      );
+      expect((await messages()).filter((m) => !m.includes('warning'))).toEqual([]);
     });
 
     it('closes up the bars a removal cuts', () => {
