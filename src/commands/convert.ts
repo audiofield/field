@@ -40,19 +40,21 @@ export function convertSong(root: string, name: string): { dir: string; version:
   const staging = join(work, name);
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging, { recursive: true });
-  for (const [path, text] of files) {
-    mkdirSync(dirname(join(staging, path)), { recursive: true });
-    writeFileSync(join(staging, path), text);
-  }
   // Audio keeps its place: each import's audio.yaml names its file from
   // the folder it already sits in. Notes and each generation's variants
-  // keep theirs too, where the package's generated parts find them.
+  // keep theirs too, where the package's generated parts find them. The
+  // package's own files go in after, so a file it rewrites, as a MIDI
+  // take's takes file, replaces its copy.
   const source = join(root, song.dir);
   for (const carried of ['audio', 'notes', 'artwork.jpg']) {
     const from = join(source, carried);
     if (existsSync(from)) cpSync(from, join(staging, carried), { recursive: true });
   }
   for (const path of drop) rmSync(join(staging, path), { force: true });
+  for (const [path, text] of files) {
+    mkdirSync(dirname(join(staging, path)), { recursive: true });
+    writeFileSync(join(staging, path), text);
+  }
   // The song moves aside before the package moves in, and goes only
   // once the package is in place, so at every point one of them holds
   // the audio.

@@ -321,11 +321,40 @@ export function packageFiles(project: LoadedProject, song: LoadedSong): PackageF
       // §9.2). An entry with no takes plays nothing, and a package's track
       // records without one, so it has nothing to write.
       if (entry.record !== undefined) {
-        if (track.instrument !== undefined) return refuse(what, "records MIDI, which Field doesn't write yet");
         if (isOutput) return refuse(what, 'records on the output, where a package places only tracks — record onto a track of its own');
         if (entry.pan !== 0) return refuse(what, "pans inside its track, which a package can't hold");
         const node = generatorName(entry, track.name);
         const record = song.recordTakes.get(node)?.data;
+        // A MIDI take plays through the track's instrument, which the app
+        // can't, so its entry is a part as a render is, with its takes file
+        // holding each take's pin (song-packages.md §9.12).
+        if (track.instrument !== undefined) {
+          if (entry.loop !== undefined) return refuse(what, "loops, which Field doesn't write yet");
+          if (record !== undefined) {
+            files.set(
+              `audio/${node}/takes.yaml`,
+              yamlText({
+                record: record.record,
+                ...(record.chosen !== undefined ? { chosen: record.chosen } : {}),
+                takes: record.takes.map((row) => {
+                  const asset = assets.get(row.asset);
+                  return asset !== undefined ? { ...row, file: asset.file, sha256: asset.sha256, bytes: asset.bytes } : row;
+                }),
+              }),
+            );
+            for (const row of record.takes) written.add(row.asset);
+          }
+          files.set(
+            `${folder}/parts/${claim(node)}.yaml`,
+            yamlText({
+              ...generatedPlacement(entry, tempoMap, meterMap, rate),
+              ...(entry.gain_db !== 0 ? { gain_db: entry.gain_db } : {}),
+              ...(entry.mute ? { muted: true } : {}),
+              entry: (writtenFile.getIn(['inputs', i]) as { toJSON(): unknown } | undefined)?.toJSON() ?? entry,
+            }),
+          );
+          return;
+        }
         drop.push(`audio/${node}/takes.yaml`);
         const rows = record?.takes ?? [];
         if (rows.length === 0) return;

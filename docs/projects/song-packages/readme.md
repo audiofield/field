@@ -585,3 +585,20 @@ where its sound ends, over the 5 ms seam fade, in field-cli's own loops
 and in a package's, even where an import's file ends there. The Field app
 stopped such a sound at its file's end with no fade, so it is to fade it
 out too.
+
+### 9.12 A MIDI take pins in its takes file (2026-11-30)
+
+A MIDI take is a notes file, which a song pins in its ledger,
+`assets.yaml`. A package has no `assets.yaml`: its ledger is each
+`audio/<id>/audio.yaml`, and those hold the app's audio. So a MIDI take in
+a package pins in its own row of its entry's `takes.yaml`, which carries
+the notes file's `file`, `sha256`, and `bytes`, as a generation's variants
+pin theirs in `variants.yaml`. The loader adds each such row to the song's
+ledger, where every check and lookup of a take's file finds it. The entry
+is a part holding it, as a render's is (§9.7), and the Field app skips it
+until it plays renders by their keys.
+
+Rejected: an `audio.yaml` of a field-cli type, such as `notes`, which puts a
+kind the app doesn't know in a folder it reads, and could open the song
+read-only.
+

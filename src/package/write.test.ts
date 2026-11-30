@@ -547,6 +547,37 @@ describe('field song convert', () => {
     expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
   });
 
+  it('writes a MIDI record entry as a part holding it, with each take pinned in its takes file', async () => {
+    writeFileSync(join(root, 'shared/instruments/pad.scd'), '(\nSynthDef(\\pad, { |freq = 440, gate = 1, out = 0| Out.ar(out, SinOsc.ar(freq) ! 2) });\n)\n');
+    createTrack(root, 'creek', 'keys');
+    trackFile('creek', 'keys', ['instrument: pad', 'inputs:', '  - record:']);
+    const take = 'take-20261010-100000';
+    const notes = `audio/keys/${take}.notes.yaml`;
+    mkdirSync(join(root, 'songs/creek/audio/keys'), { recursive: true });
+    const text = 'length: 3840\nnotes:\n  - {at: 0, length: 960, note: 60, velocity: 100}\ncontrols: []\nbends: []\n';
+    writeFileSync(join(root, 'songs/creek', notes), text);
+    const sha256 = createHash('sha256').update(text).digest('hex');
+    writeFileSync(
+      join(root, 'songs/creek/assets.yaml'),
+      `assets:\n  - name: ${take}\n    file: ${notes}\n    sha256: ${sha256}\n    bytes: ${Buffer.byteLength(text)}\n`,
+    );
+    writeFileSync(
+      join(root, 'songs/creek/audio/keys/takes.yaml'),
+      `record: keys\nchosen: ${take}\ntakes:\n  - asset: ${take}\n    started_at_samples: 0\n    started_at_ticks: 0\n    latency: 0\n    sources: [keys]\n    recorded_at: 2026-10-10T10:00:00.000-04:00\n`,
+    );
+    trackFile('creek', 'master', ['inputs:', '  - track: keys']);
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+    const before = tracks();
+
+    convertSong(root, 'creek');
+    const pkg = join(root, 'songs/creek.field');
+    // The takes file holds the take's pin, the package's only ledger for it.
+    expect(readFileSync(join(pkg, 'audio/keys/takes.yaml'), 'utf8')).toContain(`file: ${notes}\n    sha256: ${sha256}\n`);
+    expect(readFileSync(join(pkg, 'tracks/keys/parts/keys.yaml'), 'utf8')).toContain('entry:\n  record: null\n');
+    expect(tracks().get('keys')!.inputs).toEqual(before.get('keys')!.inputs);
+    expect((await check(root)).diagnostics.filter((d) => d.severity !== 'warning')).toEqual([]);
+  });
+
   it("writes a cable as the app's send and one receive for each lane that plays the sender, and reads it back", async () => {
     await source('riff', 48000, (i) => Math.sin(i / 20) * 0.5);
     createTrack(root, 'creek', 'keys');
