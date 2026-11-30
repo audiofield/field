@@ -1749,9 +1749,13 @@ function loadPackageSong(project: LoadedProject, song: LoadedSong, dirAbs: strin
   song.assets = parsed(`${song.dir}/audio`, { assets: read.assets }, assetsFileSchema, assetsFileOrder);
   for (const track of read.tracks) {
     const loaded = parsed(track.path, track.data, trackSchema, trackOrder) as LoadedFile<Track> | undefined;
-    // Its text is what its files hold, so a view built from it knows when
-    // they change underneath it.
-    if (loaded) song.tracks.push({ ...loaded, raw: trackFingerprint(join(project.root, dirname(track.path))) });
+    // Its text is what its files hold, and which lane and insert sits at
+    // each place, which another track's files can change, so a view built
+    // from it knows when either changes underneath it.
+    if (loaded) {
+      const places = JSON.stringify(track.origins ?? null);
+      song.tracks.push({ ...loaded, raw: `${trackFingerprint(join(project.root, dirname(track.path)))}\0${places}` });
+    }
   }
   if (read.markers.length > 0) {
     song.markers = parsed(`${song.dir}/markers`, { markers: read.markers }, markersFileSchema, markersFileOrder);

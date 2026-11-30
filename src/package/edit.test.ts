@@ -151,6 +151,16 @@ describe('editing a song package', () => {
     expect(text()).not.toBe(before);
   });
 
+  it("changes the output's text when another track's going moves its lanes, though its own files don't change", () => {
+    write('tracks/keys/track.yaml', 'name: keys\n');
+    write('tracks/master/inputs/keys.yaml', 'position: 4\nnumber: 2\n');
+    const master = () => loadProject(root).songs[0]!.tracks.find((t) => t.data.name === 'master')!.raw;
+    const before = master();
+    // bass's lane file stays, but bass is gone, so keys is now lane 0.
+    rmSync(join(pkg, 'tracks/bass'), { recursive: true });
+    expect(master()).not.toBe(before);
+  });
+
   it("writes an older package's output in tracks/main/, where its version keeps it", async () => {
     write('song.yaml', 'name: creek\nversion: 15\nrate: 48000\n');
     write('app.yaml', 'version: 15\n');
