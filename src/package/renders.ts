@@ -8,7 +8,11 @@ import type { LoadedProject } from '../model/project.js';
 import type { InputEntry } from '../schema/index.js';
 import { MeterMap, TempoMap } from '../time/tempo.js';
 import { plainTime, yamlNames } from './read.js';
-import { documentText, generatedPlacement, sharedPlacement } from './write.js';
+import { flicksOf } from './flicks.js';
+import { documentText, generatedPlacement, sharedLength, sharedPlacement } from './write.js';
+
+const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isSafeInteger(v) ? v : undefined);
+const map = (v: unknown): Record<string, unknown> => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
 // After a build, each song package's generated parts record the key of
 // the render they place, and the package carries that render as
@@ -93,10 +97,23 @@ export function bounceRenders(project: LoadedProject, outcomes: BuildOutcome[]):
         // The render's key, and the place the app plays it, as the song's
         // time now has the entry, set in the file as it stands, so its
         // other keys and its comments stay as they were.
-        const owned = entry !== undefined && plain ? PLACED : ['render'];
         const placement = (e: InputEntry) =>
           (shared !== undefined ? sharedPlacement(project, e, tempoMap, meterMap, rate, track.data.time === undefined) : generatedPlacement(e, tempoMap, meterMap, rate, track.data.time === undefined));
-        const want = { ...(key !== undefined ? { render: key } : {}), ...(entry !== undefined && plain ? placement(entry) : {}) };
+        // In a song whose time was edited, a shared asset's part with no
+        // window of its own still plays its file to the end, so its length
+        // follows the file the shared ledger pins now, from where the
+        // part's entry reads it.
+        const own = raw as Record<string, unknown>;
+        const sharedSpan =
+          shared !== undefined && !plain && own['duration'] === undefined && map(own['loop'])['enabled'] !== true
+            ? sharedLength(project, audio as string, (num(own['source_offset']) ?? 0) - (num(own['slip']) ?? 0), rate)
+            : undefined;
+        const owned = entry !== undefined && plain ? PLACED : sharedSpan !== undefined ? ['render', 'duration'] : ['render'];
+        const want = {
+          ...(key !== undefined ? { render: key } : {}),
+          ...(entry !== undefined && plain ? placement(entry) : {}),
+          ...(sharedSpan !== undefined ? { duration: flicksOf(sharedSpan, rate) } : {}),
+        };
         setOwned(doc, doc.contents, owned, want);
         const next = documentText(doc);
         if (next !== text) writeFileSync(partPath, next);

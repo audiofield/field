@@ -931,7 +931,9 @@ the package reader reports too.
   Where the entry has no window of its own, the part's `duration` is the
   asset's length after the entry's read, from the shared ledger or the
   WAV's header, since a song of several time records reaches and places
-  a part by its window before any render is in `renders/`.
+  a part by its window before any render is in `renders/`. Each build
+  renews that `duration` from the file the ledger pins then, as it
+  renews a render's key, so a longer file in its place plays whole.
   `field build` carries the asset's file to `renders/<sha256>.wav`,
   keyed by the SHA-256 the shared ledger pins it with, as a chosen
   variant is keyed, and records `render: <sha256>` in the part, so the

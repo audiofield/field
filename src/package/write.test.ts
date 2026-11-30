@@ -1184,7 +1184,7 @@ describe('a written package, read back', () => {
     expect(loadProject(root).diagnostics.filter((d) => d.file.startsWith('songs/brook'))).toEqual([]);
   });
 
-  it('places a shared asset with no window of its own after a tempo change, before any build has carried it', () => {
+  it('places a shared asset with no window of its own after a tempo change, before any build has carried it, and for as long as its file plays now', () => {
     // A second of audio at bar 2, where 120 bpm becomes 60: two seconds in.
     const wav = join(root, 'shared/samples/hit.wav');
     mkdirSync(dirname(wav), { recursive: true });
@@ -1201,6 +1201,18 @@ describe('a written package, read back', () => {
     const [hit] = brook().tracks.find((t) => t.data.name === 'drums')!.data.inputs;
     expect(hit).toMatchObject({ audio: '//shared/asset:hit', anchor: 'absolute', at: 96000, duration: 48000 });
     expect(hit!.mute).toBe(false);
+
+    // A longer file in its place plays whole from the next build on, as a
+    // render whose recipe changed does.
+    writeWavFloat32(wav, 48000, [new Float32Array(96000).fill(0.25)]);
+    const longer = readFileSync(wav);
+    writeFileSync(
+      join(root, 'shared/assets.yaml'),
+      `assets:\n  - name: hit\n    file: samples/hit.wav\n    sha256: ${createHash('sha256').update(longer).digest('hex')}\n    bytes: ${longer.length}\n`,
+    );
+    bounceRenders(loadProject(root), []);
+    const [again] = brook().tracks.find((t) => t.data.name === 'drums')!.data.inputs;
+    expect(again).toMatchObject({ at: 96000, duration: 96000 });
   });
 
   it('keeps a record entry with no takes yet as a part holding the entry', () => {

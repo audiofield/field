@@ -325,7 +325,8 @@ Field keeps what only it has in keys and files the app reads past:
   field-cli reads it back as the same entry. A placement with no
   `duration` of its own gets the part's `duration` from the asset's
   length after the entry's read, so a song whose time has several
-  segments places it before any build. `field build` copies the
+  segments places it before any build, and each build renews it from the
+  file the shared ledger pins then. `field build` copies the
   asset's file into `renders/<sha256>.wav`, keyed by the SHA-256 the
   shared ledger pins it with, and records `render: <sha256>` in the part,
   so the Field app plays it as it plays any render.

@@ -739,8 +739,7 @@ export function generatedPlacement(
 // Where a shared asset's part plays, as a render's does, and with no
 // window of its own for as long as the asset's file plays from the
 // entry's read, so a song whose time has several records places it before
-// a build has carried the file to renders/. Its length comes from the
-// shared ledger, or the WAV's header where the ledger leaves it out.
+// a build has carried the file to renders/.
 export function sharedPlacement(
   project: LoadedProject,
   entry: InputEntry,
@@ -751,9 +750,20 @@ export function sharedPlacement(
 ): Record<string, unknown> {
   const placement = generatedPlacement(entry, tempoMap, meterMap, rate, songBars);
   if (entry.duration !== undefined || entry.loop?.enabled) return placement;
-  const name = sharedAssetName(entry.audio ?? '');
+  const length = sharedLength(project, entry.audio ?? '', entry.source_offset - entry.slip, rate);
+  if (length === undefined) return placement;
+  const start = Math.round(entry.anchor === 'absolute' ? entry.at : tempoMap.ticksToSamples(entry.at));
+  return { ...placement, duration: flicksOf(start + length, rate) - flicksOf(start, rate) };
+}
+
+// How many samples of a track at `rate` a shared asset's file plays from
+// `read`, a sample of its own, as the shared ledger has the file now, or
+// its WAV header where the ledger leaves the facts out. Undefined for an
+// asset the ledger lacks or a file that can't be read.
+export function sharedLength(project: LoadedProject, ref: string, read: number, rate: number): number | undefined {
+  const name = sharedAssetName(ref);
   const asset = project.shared?.data.assets.find((a) => a.name === name);
-  if (asset === undefined) return placement;
+  if (asset === undefined) return undefined;
   let facts: { frames: number; rate: number } | undefined =
     asset.frames !== undefined && asset.sample_rate !== undefined ? { frames: asset.frames, rate: asset.sample_rate } : undefined;
   if (facts === undefined) {
@@ -761,13 +771,10 @@ export function sharedPlacement(
       const header = readWavHeader(join(project.root, 'shared', asset.file));
       facts = { frames: header.frames, rate: header.sampleRate };
     } catch {
-      return placement;
+      return undefined;
     }
   }
-  const read = entry.source_offset - entry.slip;
-  const length = Math.round((Math.max(0, facts.frames - read) * rate) / facts.rate);
-  const start = Math.round(entry.anchor === 'absolute' ? entry.at : tempoMap.ticksToSamples(entry.at));
-  return { ...placement, duration: flicksOf(start + length, rate) - flicksOf(start, rate) };
+  return Math.round((Math.max(0, facts.frames - read) * rate) / facts.rate);
 }
 
 // The song's time as the app's segments: one plain addition of s1 for
